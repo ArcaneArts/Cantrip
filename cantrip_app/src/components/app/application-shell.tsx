@@ -224,6 +224,11 @@ export function App() {
     projectRevealLabel,
     showContentTitlebar,
   } = useShellEnvironment();
+  const applicationInventory = useApplicationInventory({
+    isPopout,
+    projectResourcesLive,
+  });
+  const { bootstrap, settings, workers } = applicationInventory;
   const {
     appMode,
     destinationWriteRef,
@@ -279,6 +284,7 @@ export function App() {
     // ownership. Absence before that import does not mean a retired window.
     explorerFileTarget ? null : selectedProjectId,
     seedWorkspaceSelection,
+    { supportsLiveUpdates: bootstrap.data?.capabilities.workspaceOwnershipLive },
   );
   const workspaceSelection = workspaceConnection.workspaceSelection;
   const projectAlertCounts = useProjectAlertCounts();
@@ -670,11 +676,6 @@ export function App() {
     openCreatedTab,
     queryClient,
   });
-  const applicationInventory = useApplicationInventory({
-    isPopout,
-    projectResourcesLive,
-  });
-  const { bootstrap, settings, workers } = applicationInventory;
   const councilAvailable = bootstrap.data?.capabilities.council === true;
   const councilWorkspace = useCouncilWorkspace(
     councilAvailable && appMode === "council",

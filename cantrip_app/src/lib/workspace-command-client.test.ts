@@ -101,6 +101,19 @@ function setup() {
   };
 }
 
+it("reads again when an in-flight layout read predates a live revision hint", async () => {
+  const { client, transport, setServer } = setup();
+  const previous = deferred<WorkspaceOwnership>();
+  vi.mocked(transport.read).mockImplementationOnce(() => previous.promise);
+  const read = client.refresh();
+  const live = client.refreshToRevision(1);
+  setServer({ ...layout(), revision: 1 });
+  previous.resolve(layout());
+  await Promise.all([read, live]);
+  expect(transport.read).toHaveBeenCalledTimes(2);
+  expect(client.getSnapshot().authoritative.revision).toBe(1);
+});
+
 it.each(["success", "rejected"] as const)(
   "retains the legacy renderer until migration settles: %s",
   async (outcome) => {

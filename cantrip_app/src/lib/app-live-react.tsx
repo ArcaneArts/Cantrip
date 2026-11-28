@@ -10,6 +10,7 @@ import {
 import {
   AppLiveClient,
   type AppLiveClientStatus,
+  type AppLiveEvent,
   type ClientControlHandler,
 } from "@/lib/app-live-client";
 
@@ -33,15 +34,20 @@ export function useAppLiveScope(scope: AppLiveScope | null): void {
   }, [client, scopeKey]);
 }
 
-export function useAppLiveStatus(): AppLiveClientStatus {
+export function useAppLiveStatus(
+  listener?: (status: AppLiveClientStatus) => void,
+): AppLiveClientStatus {
   const client = useContext(AppLiveContext);
   const [status, setStatus] = useState<AppLiveClientStatus>(
     () => client?.status() ?? "stopped",
   );
   useEffect(() => {
     if (!client) return;
-    return client.subscribeStatus(setStatus);
-  }, [client]);
+    return client.subscribeStatus((next) => {
+      setStatus(next);
+      listener?.(next);
+    });
+  }, [client, listener]);
   return status;
 }
 
@@ -51,4 +57,9 @@ export function useAppLiveClientControl(handler: ClientControlHandler): void {
     if (!client) return;
     return client.registerClientControlHandler(handler);
   }, [client, handler]);
+}
+
+export function useAppLiveEvent(handler: (event: AppLiveEvent) => void): void {
+  const client = useContext(AppLiveContext);
+  useEffect(() => client?.subscribeEvents(handler), [client, handler]);
 }

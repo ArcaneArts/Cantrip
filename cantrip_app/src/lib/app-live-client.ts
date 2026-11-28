@@ -24,7 +24,7 @@ const CONNECT_TIMEOUT_MS = 15_000;
 const MAX_CONTROL_ACKNOWLEDGEMENTS = 256;
 const CURSOR_PERSIST_INTERVAL_MS = 200;
 
-type AppLiveEvent = Extract<AppLiveServerMessage, { type: "event" }>;
+export type AppLiveEvent = Extract<AppLiveServerMessage, { type: "event" }>;
 type AppLiveReadyMessage = Extract<AppLiveServerMessage, { type: "ready" }>;
 
 export type AppLiveClientStatus =
@@ -182,6 +182,7 @@ export class AppLiveClient {
     Promise<ClientControlAcknowledgement>
   >();
   readonly #listeners = new Set<(snapshot: AppLiveClientSnapshot) => void>();
+  readonly #eventListeners = new Set<(event: AppLiveEvent) => void>();
   readonly #options: AppLiveClientOptions;
   readonly #pendingRequests = new Map<string, PendingRequest>();
   readonly #scopeReferences = new Map<string, ScopeReference>();
@@ -341,6 +342,11 @@ export class AppLiveClient {
     this.#statusListeners.add(listener);
     listener(this.#status);
     return () => this.#statusListeners.delete(listener);
+  }
+
+  subscribeEvents(listener: (event: AppLiveEvent) => void): () => void {
+    this.#eventListeners.add(listener);
+    return () => this.#eventListeners.delete(listener);
   }
 
   flushCursorPersistence(): void {
@@ -763,6 +769,7 @@ export class AppLiveClient {
     if (this.#lastCursor !== null && event.cursor <= this.#lastCursor) return;
     this.#advanceCursor(event.cursor);
     this.#options.onEvent(event);
+    for (const listener of this.#eventListeners) listener(event);
   }
 
   #recoverNewScopes(scopes: AppLiveScope[], cursor: number): void {

@@ -129,6 +129,7 @@ async fn bootstrap(
     if config.council_enabled {
         body["capabilities"]["council"] = json!(true);
     }
+    body["capabilities"]["workspaceOwnershipLive"] = json!(service.live.publishing_enabled());
     // Environment configuration always supplies licenseWhitelistEnabled, so
     // Node's licenseWhitelistConfigured flag is true even when it is false.
     response(200, body)

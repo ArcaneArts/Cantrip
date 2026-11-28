@@ -182,6 +182,7 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
           ]
         : [["project-github-conversion"], ["projects"]];
     case "project-tab-layout":
+      if (event.payload?.kind === "workspace-ownership") return [];
       return projectId
         ? [["project-tab-layout", projectId]]
         : event.scope.kind === "current-user"
