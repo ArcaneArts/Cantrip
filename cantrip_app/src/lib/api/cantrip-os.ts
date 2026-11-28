@@ -254,10 +254,13 @@ export async function prepareCantripOsProvision(
   return () => submitCantripOsProvision(binding, prepared, identity);
 }
 
-export async function getCantripOsRunSources(projectId: string) {
-  return z
-    .array(cantripOsRunSourceSchema)
-    .parse(
-      await request(`/api/projects/${route(projectId)}/cantrip-os/run-sources`),
-    );
+export async function getCantripOsRunSources(
+  projectId: string,
+  signal?: AbortSignal,
+) {
+  return z.array(cantripOsRunSourceSchema).parse(
+    await request(`/api/projects/${route(projectId)}/cantrip-os/run-sources`, {
+      signal,
+    }),
+  );
 }
