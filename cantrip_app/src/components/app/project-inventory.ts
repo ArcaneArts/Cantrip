@@ -115,7 +115,10 @@ export function useProjectInventory({
       projectListRefreshInterval(projectResourcesLive, query.state.data),
   });
   const standaloneChats = useQuery({
-    enabled: !isPopout,
+    enabled:
+      !isPopout &&
+      (appMode === "chat" ||
+        Boolean(settings.data?.preferences.lastStandaloneChatId)),
     queryFn: getStandaloneChats,
     queryKey: ["standalone-chats"],
     refetchInterval: projectResourcesLive ? false : 10_000,
