@@ -1,4 +1,4 @@
-import { type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { CantripOsRunSource } from "@cantrip/protocol";
 import { RunConfigurationControl } from "./run-configuration-control";
@@ -21,10 +21,13 @@ export function runSourceSelection(source: CantripOsRunSource) {
 export function RunSourceControl(
   props: ComponentProps<typeof RunConfigurationControl>,
 ) {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const sources = useQuery({
     queryKey: ["cantrip-os-run-sources", props.projectId],
-    queryFn: () => getCantripOsRunSources(props.projectId),
-    refetchInterval: 5000,
+    queryFn: ({ signal }) => getCantripOsRunSources(props.projectId, signal),
+    staleTime: (query) => (query.state.data?.length === 0 ? 30_000 : 0),
+    refetchInterval: (query) =>
+      pickerOpen || query.state.data?.length !== 0 ? 5_000 : false,
     retry: false,
   });
   const groups = new Map<string, CantripOsRunSource>();
@@ -86,5 +89,15 @@ export function RunSourceControl(
       runtimes[index]?.error?.message ??
       (!source.available ? "The captured Linux source is unavailable." : null),
   }));
-  return <RunConfigurationControl {...props} additionalCatalogs={catalogs} />;
+  return (
+    <RunConfigurationControl
+      {...props}
+      additionalCatalogs={catalogs}
+      onPickerOpenChange={(open) => {
+        setPickerOpen(open);
+        if (open) void sources.refetch({ cancelRefetch: false });
+        props.onPickerOpenChange?.(open);
+      }}
+    />
+  );
 }
