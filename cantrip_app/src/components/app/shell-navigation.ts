@@ -576,13 +576,15 @@ export function useShellStartupNavigation({
     setSelectedStandaloneChatId,
     startupNavigationResolvedRef,
   } = navigation;
+  const deferredStandaloneChatId = useRef<string | null>(null);
+  const standaloneChatsSettled =
+    standaloneChats.isSuccess || standaloneChats.isError;
   useEffect(() => {
     if (
       startupNavigationResolvedRef.current ||
       !settings.isSuccess ||
       !projects.isSuccess ||
-      !projectWorkspaces.isSuccess ||
-      (!standaloneChats.isSuccess && !standaloneChats.isError)
+      !projectWorkspaces.isSuccess
     ) {
       return;
     }
@@ -611,6 +613,11 @@ export function useShellStartupNavigation({
       savedProjectId: popoutProjectId ?? preferences.lastIdeProjectId,
       standaloneChatIds: (standaloneChats.data ?? []).map(({ id }) => id),
     });
+    const pendingStandaloneChatId = standaloneChatsSettled
+      ? null
+      : preferences.lastStandaloneChatId;
+    if (destination.mode === "chat" && pendingStandaloneChatId) return;
+    deferredStandaloneChatId.current = pendingStandaloneChatId;
     startupNavigationResolvedRef.current = true;
     setAppMode(destination.mode);
     setSelectedStandaloneChatId(destination.standaloneChatId);
@@ -644,9 +651,21 @@ export function useShellStartupNavigation({
     settings.data,
     settings.isSuccess,
     standaloneChats.data,
-    standaloneChats.isError,
-    standaloneChats.isSuccess,
+    standaloneChatsSettled,
     startupNavigationResolvedRef,
+  ]);
+
+  useEffect(() => {
+    const savedId = deferredStandaloneChatId.current;
+    if (!standaloneChatsSettled || !savedId) return;
+    deferredStandaloneChatId.current = null;
+    if (standaloneChats.data?.some(({ id }) => id === savedId)) {
+      setSelectedStandaloneChatId((selectedId) => selectedId ?? savedId);
+    }
+  }, [
+    setSelectedStandaloneChatId,
+    standaloneChats.data,
+    standaloneChatsSettled,
   ]);
 }
 
@@ -952,7 +971,9 @@ export function createShellNavigationCommands({
     setCommandBarOpen(false);
     void persistAppDestination({
       lastAppMode: "chat",
-      lastStandaloneChatId: selectedStandaloneChatId,
+      ...(selectedStandaloneChatId
+        ? { lastStandaloneChatId: selectedStandaloneChatId }
+        : {}),
     });
   };
   const switchToIde = () => {
