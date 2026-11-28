@@ -280,6 +280,7 @@ export const serverBootstrapSchema = z.object({
     workerSwitching: z.boolean(),
     gitSync: z.boolean(),
     worktrees: z.boolean(),
+    workspaceOwnershipLive: z.boolean().optional(),
     standaloneChat: z
       .object({
         available: z.boolean(),
