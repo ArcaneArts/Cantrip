@@ -18,6 +18,9 @@ pub(super) async fn create(
     {
         Ok(Some(chat)) => {
             service
+                .chat_mutations
+                .publish_summary(&owner, &chat["id"], &chat["projectId"]);
+            service
                 .managed_preparation
                 .request(
                     &owner,
