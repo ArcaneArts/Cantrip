@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiRouteTemplate, request, requestResponse } from "./api-client";
 import {
+  getWorkers,
+  invalidatePendingWorkerInventory,
+} from "./api/worker-wire";
+import {
   clearClientSession,
   getClientSession,
   getClientSessionIdentitySnapshot,
@@ -23,6 +27,67 @@ afterEach(() => {
   clearClientSession();
   clearClientLogs();
   vi.unstubAllGlobals();
+});
+
+describe("worker inventory reads", () => {
+  function startSession(id = user.id) {
+    setClientSession({
+      authMode: "accounts",
+      csrfToken: "c".repeat(32),
+      expiresAt: null,
+      serverId: "server-one",
+      user: { ...user, id },
+    });
+  }
+
+  function holdFirstResponse() {
+    let finish!: (value: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(Response.json([])))
+      .mockReturnValueOnce(response);
+    vi.stubGlobal("fetch", fetch);
+    return { fetch, finish: () => finish(Response.json([])) };
+  }
+
+  it("shares concurrent reads but requests fresh data after completion", async () => {
+    startSession();
+    const { fetch, finish } = holdFirstResponse();
+    const first = getWorkers();
+    const second = getWorkers();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish();
+    await expect(Promise.all([first, second])).resolves.toEqual([[], []]);
+    await expect(getWorkers()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not join a pre-invalidation request", async () => {
+    startSession();
+    const { fetch, finish } = holdFirstResponse();
+    const pending = getWorkers();
+    invalidatePendingWorkerInventory();
+    await expect(getWorkers()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    finish();
+    await expect(pending).resolves.toEqual([]);
+  });
+
+  it("isolates a new account from a late response", async () => {
+    startSession();
+    const { fetch, finish } = holdFirstResponse();
+    const old = getWorkers();
+    startSession("account-two");
+    await expect(getWorkers()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    finish();
+    await expect(old).rejects.toMatchObject({
+      code: "client-identity-changed",
+    });
+  });
 });
 
 describe("authenticated API client", () => {

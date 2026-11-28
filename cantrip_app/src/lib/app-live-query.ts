@@ -1,5 +1,6 @@
 import { workerInferenceQueryKey } from "./worker-inference";
 import { publishFileChangeActivity } from "./file-change-activity";
+import { invalidatePendingWorkerInventory } from "./api/worker-wire";
 import {
   chatMessageSchema,
   codeGraphProjectStatusSchema,
@@ -832,6 +833,7 @@ export class AppLiveQueryBridge {
       this.#provisionalInference.delete(key);
     }
     if (mode === "unbounded") {
+      invalidatePendingWorkerInventory();
       if (this.#coalescedFlushTimer) {
         clearTimeout(this.#coalescedFlushTimer);
         this.#coalescedFlushTimer = null;
@@ -850,6 +852,8 @@ export class AppLiveQueryBridge {
 
   handleEvent(event: AppLiveEvent): void {
     this.#receivedEventCount += 1;
+    if (event.resource === "worker" || event.resource === "worker-availability")
+      invalidatePendingWorkerInventory();
     const worktreeStatus = this.#applyWorktreeStatusEvent(event);
     const directlyApplied =
       this.#applyChatMessageEvent(event) ||
@@ -1678,6 +1682,7 @@ export class AppLiveQueryBridge {
       }
     }
     if (scopes.some(({ kind }) => kind === "current-user")) {
+      invalidatePendingWorkerInventory();
       this.#providerAuthRevisions.clear();
     }
     const keys = uniqueQueryKeys(scopes.flatMap(appLiveScopeQueryKeys));
