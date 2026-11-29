@@ -565,6 +565,31 @@ const MAX_DIRECT_OBSERVATION_STATE = 4_096;
 const PROVISIONAL_MESSAGE_SEQUENCE_BASE =
   Number.MAX_SAFE_INTEGER - MAX_DIRECT_OBSERVATION_STATE;
 
+// Recover every family the worker stream can affect. A gap can include events
+// from projects the worker has yet to report.
+const workerObservationRecoveryFamilies = new Set([
+  "explorer-directory",
+  "explorer-directory-commits",
+  "explorer-file",
+  "project-repository-stats",
+  "worktrees",
+  "worktree-status",
+  "worktree-history",
+  "task-git-changes",
+  "git-graph-snapshot",
+  "git-graph-metrics",
+  "git-graph-commit-overlay",
+  "git-operation",
+  "terminals",
+  "run-configuration-runtimes",
+  "codegraph",
+  "run-configurations",
+  "run-configuration-secrets",
+  "run-configuration",
+  "messages",
+  "message-history",
+]);
+
 interface ProvisionalMessageState {
   chatId: string;
   contentFingerprint: string;
@@ -834,16 +859,17 @@ export class AppLiveQueryBridge {
       this.#provisionalInference.delete(key);
     }
     if (mode === "unbounded") {
-      invalidatePendingWorkerInventory();
-      if (this.#coalescedFlushTimer) {
-        clearTimeout(this.#coalescedFlushTimer);
-        this.#coalescedFlushTimer = null;
+      for (const [id, key] of this.#pendingKeys) {
+        if (workerObservationRecoveryFamilies.has(String(key[0])))
+          this.#pendingKeys.delete(id);
       }
-      this.#pendingKeys.clear();
-      await this.#queryClient.invalidateQueries();
-      return;
+      this.#enqueueInvalidations(
+        Array.from(workerObservationRecoveryFamilies, (family) => [family]),
+        false,
+      );
+    } else {
+      this.#enqueueInvalidations(uniqueQueryKeys(queryKeys), false);
     }
-    this.#enqueueInvalidations(uniqueQueryKeys(queryKeys), false);
     if (this.#coalescedFlushTimer) {
       clearTimeout(this.#coalescedFlushTimer);
       this.#coalescedFlushTimer = null;
