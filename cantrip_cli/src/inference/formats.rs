@@ -160,6 +160,27 @@ pub(super) fn deepseek_harness(
     json!([{"id":"llm-pi-ai","config":{"providers":providers}}])
 }
 
+pub(super) fn claude_code(catalog: &Catalog, base: &str, local: bool) -> Value {
+    let options = catalog
+        .models
+        .iter()
+        .filter(|model| model.protocols.contains(&Operation::ChatCompletions))
+        .map(|model| json!({"model":model.model.id,"label":model.display_name}))
+        .collect::<Vec<_>>();
+    let mut env = json!({
+        "ANTHROPIC_BASE_URL":base,
+        "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY":"1",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1",
+        "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING":"1",
+        "ENABLE_TOOL_SEARCH":"false",
+        "MAX_THINKING_TOKENS":"0",
+    });
+    if local {
+        env["ANTHROPIC_AUTH_TOKEN"] = json!(super::LOCAL_PLACEHOLDER);
+    }
+    json!({"env":env,"modelPicker":{"options":options}})
+}
+
 fn protocol(entry: &CatalogModel) -> Option<Operation> {
     [Operation::ChatCompletions, Operation::Responses]
         .into_iter()

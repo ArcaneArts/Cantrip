@@ -29,7 +29,7 @@ export async function verifyTerminalClients({
       })
     ).stdout;
 
-  function run(binary, args, environment = {}) {
+  function run(binary, args, environment = {}, home = directory) {
     const command = execute(binary, args, {
       cwd: directory,
       timeout: 50_000,
@@ -39,11 +39,11 @@ export async function verifyTerminalClients({
         TMPDIR: process.env.TMPDIR,
         TERM: "dumb",
         LANG: "en_US.UTF-8",
-        HOME: directory,
-        XDG_CONFIG_HOME: path.join(directory, "config"),
-        XDG_DATA_HOME: path.join(directory, "data"),
-        XDG_CACHE_HOME: path.join(directory, "cache"),
-        XDG_STATE_HOME: path.join(directory, "state"),
+        HOME: home,
+        XDG_CONFIG_HOME: path.join(home, "config"),
+        XDG_DATA_HOME: path.join(home, "data"),
+        XDG_CACHE_HOME: path.join(home, "cache"),
+        XDG_STATE_HOME: path.join(home, "state"),
         OPENCODE_DISABLE_MODELS_FETCH: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
         OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
@@ -62,6 +62,12 @@ export async function verifyTerminalClients({
     if (!binary) continue;
     const v1 = version === "v1";
     const config = JSON.parse(await exported("opencode", "--format", version));
+    assert.ok(
+      config[v1 ? "provider" : "providers"].cantrip.models[model],
+      `The OpenCode ${version} export is missing ${model}.`,
+    );
+    const home = path.join(directory, `opencode-home-${version}`);
+    await mkdir(home);
     const configFile = path.join(directory, `opencode-${version}.json`);
     // The fixture model can only invoke the read tool.
     await writeFile(
@@ -74,10 +80,11 @@ export async function verifyTerminalClients({
       binary,
       [...flags, "models", ...(v1 ? ["cantrip"] : [])],
       environment,
+      home,
     );
     assert.ok(
       listed.stdout.includes(`cantrip/${model}`),
-      `OpenCode ${version} did not list the Cantrip model.`,
+      `OpenCode ${version} did not list the Cantrip model. ` + listed.stderr,
     );
     const result = await run(
       binary,
@@ -91,6 +98,7 @@ export async function verifyTerminalClients({
         prompt,
       ],
       environment,
+      home,
     );
     assert.match(
       result.stdout,

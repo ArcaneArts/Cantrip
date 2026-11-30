@@ -11,7 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { fixtureEnvironment, startServer } from "./process.mjs";
 import { verifyCodexClient } from "./codex-inference-client.mjs";
+import { verifyClaudeCode } from "./claude-inference-client.mjs";
 import { verifyDeepSeekHarness } from "./deepseek-harness-client.mjs";
+import { verifyRemoteOpenCode } from "./remote-inference-client.mjs";
 import { verifyTerminalClients } from "./terminal-inference-clients.mjs";
 import {
   generateAccountMasterKey,
@@ -32,6 +34,8 @@ const { values } = parseArgs({
     "opencode-v2": { type: "string" },
     pi: { type: "string" },
     "deepseek-harness": { type: "string" },
+    "claude-code": { type: "string" },
+    "remote-opencode": { type: "string" },
   },
 });
 assert.ok(
@@ -316,9 +320,17 @@ async function stockCodexProvider() {
   };
 }
 
-async function terminalClientProvider(fixture) {
-  let native = "cantrip-terminal/reader";
+async function terminalClientProvider(
+  fixture,
+  { deplete = false, namespace = "cantrip-terminal", textOnly = false } = {},
+) {
+  let native = `${namespace}/reader`;
   let completed = 0;
+  let cancelled;
+  const upstreamClosed = new Promise((resolve) => {
+    cancelled = resolve;
+  });
+  let sawLow = false;
   const listener = createServer(async (request, response) => {
     if (request.method === "GET") {
       const entry = {
@@ -347,12 +359,28 @@ async function terminalClientProvider(fixture) {
     const result = input.messages.findLast(
       (message) => message.role === "tool",
     );
+    const remaining = deplete && (result || completed > 0) ? 19 : 700;
+    sawLow ||= remaining === 19;
+    response.setHeader("x-ratelimit-limit-requests", "1000");
+    response.setHeader("x-ratelimit-remaining-requests", String(remaining));
+    response.setHeader("x-ratelimit-reset-requests", "2m");
+    if (JSON.stringify(input.messages).includes("fixture-cancel")) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        'data: {"id":"waiting","model":"waiting","choices":[{"index":0,"delta":{"content":"fixture waiting"},"finish_reason":null}]}\n\n',
+      );
+      response.on("close", cancelled);
+      return;
+    }
     const tool = input.tools?.find((entry) =>
-      /(?:^|[_.-])read(?:_file)?$/.test(entry.function?.name ?? ""),
+      /(?:^|[_.-])read(?:_file)?$/i.test(entry.function?.name ?? ""),
     );
     let delta;
     let finish;
-    if (result) {
+    if (textOnly) {
+      finish = "stop";
+      delta = { content: "fixture HTTPS complete" };
+    } else if (result) {
       assert.match(
         JSON.stringify(result.content),
         /Cantrip fixture read result/,
@@ -390,6 +418,18 @@ async function terminalClientProvider(fixture) {
         choices,
         ...(usage ? { usage } : {}),
       })}\n\n`;
+    if (!input.stream) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          id: "chatcmpl_fixture",
+          model: native,
+          choices: [{ message: delta, finish_reason: finish }],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        }),
+      );
+      return;
+    }
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(
       frame([{ index: 0, delta, finish_reason: null }]) +
@@ -411,9 +451,11 @@ async function terminalClientProvider(fixture) {
     },
     url: `http://127.0.0.1:${listener.address().port}/v1`,
     replace() {
-      native = "cantrip-terminal/replacement";
+      native = `${namespace}/replacement`;
     },
     completed: () => completed,
+    sawLow: () => sawLow,
+    upstreamClosed,
   };
 }
 
@@ -884,22 +926,22 @@ try {
   ].filter(Boolean);
   if (terminalTools.length) {
     const directory = path.join(dir, "terminal-tools");
-    const fixture = await terminalClientProvider(
-      path.join(directory, "fixture.txt"),
-    );
-    const id = randomUUID();
-    await request(
-      server.origin,
-      "/api/settings/providers",
-      {
-        id,
-        name: "Terminal clients fixture",
-        kind: "lm-studio",
-        baseUrl: fixture.url,
-        initialAccount: null,
-      },
-      201,
-    );
+    const file = path.join(directory, "fixture.txt");
+    const fixtures = [
+      await terminalClientProvider(file, { deplete: true }),
+      await terminalClientProvider(file),
+    ];
+    const configurations = fixtures.map((fixture, index) => ({
+      id: randomUUID(),
+      name: `Terminal clients fixture ${index + 1}`,
+      kind: "lm-studio",
+      baseUrl: fixture.url,
+      initialAccount: null,
+    }));
+    for (const configured of configurations) {
+      await request(server.origin, "/api/settings/providers", configured, 201);
+    }
+    const [fixture, backup] = fixtures;
     const addProfile = async () =>
       (
         await (
@@ -909,7 +951,10 @@ try {
             {
               name: "Terminal clients fixture",
               operation: "language",
-              routes: [{ providerId: id, modelName: fixture.native }],
+              routes: configurations.map(({ id }) => ({
+                providerId: id,
+                modelName: fixture.native,
+              })),
             },
             201,
           )
@@ -925,7 +970,7 @@ try {
       directory,
       model: `lm-studio:${fixture.native}`,
       replaceCatalogModel: async () => {
-        fixture.replace();
+        fixtures.forEach((provider) => provider.replace());
         const removed = await fetch(
           server.origin + "/api/settings/models/" + profile,
           {
@@ -939,12 +984,15 @@ try {
         return `lm-studio:${fixture.native}`;
       },
     });
-    assert.equal(fixture.completed(), terminalTools.length);
+    assert.ok(fixture.sawLow(), "The first tool must observe 1.9% remaining");
+    assert.equal(fixture.completed(), 1);
+    assert.equal(backup.completed(), terminalTools.length - 1);
   }
   if (executables["deepseek-harness"]) {
     const directory = path.join(dir, "deepseek-harness");
     const fixture = await terminalClientProvider(
       path.join(directory, "fixture.txt"),
+      { namespace: "cantrip-dsh" },
     );
     const id = randomUUID();
     await request(
@@ -978,6 +1026,165 @@ try {
     });
     assert.ok(fixture.completed() >= 1);
   }
+  if (executables["claude-code"]) {
+    const directory = path.join(dir, "claude-code");
+    const fixture = await terminalClientProvider(
+      path.join(directory, "fixture.txt"),
+      { namespace: "cantrip-messages" },
+    );
+    const id = randomUUID();
+    const model = `lm-studio:${fixture.native}`;
+    await request(
+      server.origin,
+      "/api/settings/providers",
+      {
+        id,
+        name: "Claude Code fixture",
+        kind: "lm-studio",
+        baseUrl: fixture.url,
+        initialAccount: null,
+      },
+      201,
+    );
+    await request(
+      server.origin,
+      "/api/settings/models",
+      {
+        name: "Claude Code fixture",
+        operation: "language",
+        routes: [{ providerId: id, modelName: fixture.native }],
+      },
+      201,
+    );
+    const messagesCatalog = "/anthropic/v1/models";
+    const catalog = await (
+      await request(workers[0], messagesCatalog + "?limit=1000")
+    ).json();
+    assert.ok(
+      catalog.data.some(
+        (entry) => entry.id === model && entry.type === "model",
+      ),
+    );
+    const mode = await (
+      await request(
+        workers[0],
+        messagesCatalog + "/" + encodeURIComponent(model),
+      )
+    ).json();
+    assert.equal(mode.id, model);
+    const publicHeaders = (key) => ({
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+    });
+    const hosted = async (route, key, expected, additional = {}, body) => {
+      const result = await fetch(server.origin + route, {
+        method: body ? "POST" : "GET",
+        headers: { ...publicHeaders(key), ...additional },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(10_000),
+      });
+      assert.equal(result.status, expected, route);
+      return result.json();
+    };
+    const hostedCatalog = await hosted(messagesCatalog, newKey, 200);
+    assert.ok(hostedCatalog.data.some((entry) => entry.id === model));
+    assert.equal(
+      (await hosted(messagesCatalog, firstKey, 401)).error.type,
+      "authentication_error",
+    );
+    await hosted(messagesCatalog, newKey, 401, {
+      authorization: "Bearer " + firstKey,
+    });
+    await hosted(messagesCatalog, newKey, 200, {
+      authorization: "Bearer " + newKey,
+    });
+    const reply = await hosted(
+      "/anthropic/v1/messages",
+      newKey,
+      200,
+      { "content-type": "application/json" },
+      {
+        model,
+        max_tokens: 64,
+        system: [{ type: "text", text: "Start" }],
+        messages: [{ role: "user", content: "Fixture ping" }],
+      },
+    );
+    assert.equal(reply.model, model);
+    assert.equal(reply.stop_reason, "end_turn");
+    assert.equal(reply.usage.input_tokens, 10);
+    await hosted(
+      "/anthropic/v1/messages/count_tokens",
+      newKey,
+      404,
+      {},
+      { model, messages: [] },
+    );
+    await verifyClaudeCode({
+      cli: executables.cli,
+      claude: executables["claude-code"],
+      base: workers[0] + "/v1",
+      directory,
+      model,
+      upstreamClosed: fixture.upstreamClosed,
+    });
+    assert.equal(fixture.completed(), 1);
+    const response = await request(
+      server.origin,
+      "/api/analytics/provider-telemetry/" + id + "/export",
+    );
+    const usage = (await response.json()).tokenUsage.filter(
+      (receipt) => receipt.attemptKind === "external-inference",
+    );
+    assert.equal(usage.length, 3, "Record once per completed Messages request");
+    assert.ok(
+      usage.every(
+        (receipt) =>
+          receipt.inputTokens === 10 &&
+          receipt.outputTokens === 4 &&
+          receipt.reportedTotalTokens === 14,
+      ),
+    );
+    assert.equal(new Set(usage.map((receipt) => receipt.sourceKey)).size, 3);
+  }
+  if (executables["remote-opencode"]) {
+    const fixture = await terminalClientProvider(null, {
+      namespace: "cantrip-https",
+      textOnly: true,
+    });
+    const id = randomUUID();
+    await request(
+      server.origin,
+      "/api/settings/providers",
+      {
+        id,
+        name: "Remote HTTPS fixture",
+        kind: "lm-studio",
+        baseUrl: fixture.url,
+        initialAccount: null,
+      },
+      201,
+    );
+    await request(
+      server.origin,
+      "/api/settings/models",
+      {
+        name: "Remote HTTPS fixture",
+        operation: "language",
+        routes: [{ providerId: id, modelName: fixture.native }],
+      },
+      201,
+    );
+    await verifyRemoteOpenCode({
+      cli: executables.cli,
+      openCode: executables["remote-opencode"],
+      workerBase: workers[0] + "/v1",
+      serverOrigin: server.origin,
+      directory: path.join(dir, "remote-opencode"),
+      model: `lm-studio:${fixture.native}`,
+      key: newKey,
+    });
+  }
   const port = new URL(server.origin).port;
   await server.close();
   server = await startServer(
@@ -1009,9 +1216,12 @@ try {
       workerCliDiscovery: true,
       stockCodexTransport: Boolean(executables["stock-codex"]),
       terminalToolRoundTrips: terminalTools.length,
+      accountFailoverAcrossTools: terminalTools.length > 1,
       deepSeekHarness: Boolean(executables["deepseek-harness"]),
+      claudeCode: Boolean(executables["claude-code"]),
       hostedKeyLifecycle: true,
       remoteTlsEnforced: true,
+      remoteOpenCode: Boolean(executables["remote-opencode"]),
     }),
   );
 } catch (error) {

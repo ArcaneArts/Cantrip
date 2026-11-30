@@ -13,7 +13,7 @@ export type CatalogModel = {
 
 export type Catalog = { version: 1; models: CatalogModel[] };
 export type ExternalTool =
-  "opencode" | "opencode-v1" | "pi" | "deepseek-harness";
+  "opencode" | "opencode-v1" | "pi" | "deepseek-harness" | "claude-code";
 
 export const inferenceKeyEnv = "CANTRIP_INFERENCE_API_KEY";
 const localPlaceholder = "cantrip-local";
@@ -25,6 +25,24 @@ export function externalToolConfig(
   hosted: boolean,
 ) {
   const models = catalog.models.filter((model) => model.protocols.length > 0);
+  if (tool === "claude-code") {
+    return {
+      env: {
+        ANTHROPIC_BASE_URL: new URL("/anthropic", baseUrl).href,
+        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+        CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+        CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING: "1",
+        ENABLE_TOOL_SEARCH: "false",
+        MAX_THINKING_TOKENS: "0",
+        ...(hosted ? {} : { ANTHROPIC_AUTH_TOKEN: localPlaceholder }),
+      },
+      modelPicker: {
+        options: models
+          .filter((model) => model.protocols.includes("chat_completions"))
+          .map((model) => ({ model: model.id, label: model.display_name })),
+      },
+    };
+  }
   if (tool === "deepseek-harness") {
     const providers = Object.fromEntries(
       [
