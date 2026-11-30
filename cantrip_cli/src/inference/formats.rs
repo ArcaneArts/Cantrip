@@ -110,6 +110,56 @@ pub(super) fn pi(catalog: &Catalog, base: &str, key: &str) -> Value {
     }}})
 }
 
+pub(super) fn deepseek_harness(
+    catalog: &Catalog,
+    base: &str,
+    credential_env: Option<&str>,
+) -> Value {
+    let mut providers = Map::new();
+    for (operation, id, display, api) in [
+        (
+            Operation::ChatCompletions,
+            "cantrip-chat",
+            "Cantrip Chat",
+            "openai-completions",
+        ),
+        (
+            Operation::Responses,
+            "cantrip-responses",
+            "Cantrip Responses",
+            "openai-responses",
+        ),
+    ] {
+        let models = catalog.models.iter()
+            .filter(|entry| protocol(entry) == Some(operation))
+            .map(|entry| {
+                let mut model = json!({
+                    "id":entry.model.id,"name":entry.display_name,
+                    "input":if entry.supports_vision == Some(true) {vec!["text","image"]} else {vec!["text"]},
+                });
+                if let Some(context) = entry.context_window {
+                    model["contextWindow"] = json!(context);
+                }
+                if let Some(output) = entry.max_output_tokens {
+                    model["maxTokens"] = json!(output);
+                }
+                model
+            })
+            .collect::<Vec<_>>();
+        if models.is_empty() {
+            continue;
+        }
+        let key_ref = credential_env.unwrap_or("CANTRIP_LOCAL_INFERENCE_KEY");
+        providers.insert(
+            id.into(),
+            json!({
+                "displayName":display,"baseURL":base,"api":api,"models":models,"apiKeyEnv":key_ref,
+            }),
+        );
+    }
+    json!([{"id":"llm-pi-ai","config":{"providers":providers}}])
+}
+
 fn protocol(entry: &CatalogModel) -> Option<Operation> {
     [Operation::ChatCompletions, Operation::Responses]
         .into_iter()
@@ -159,5 +209,19 @@ mod tests {
         assert_eq!(models[0]["api"], "openai-responses");
         assert_eq!(models[1]["id"], "openrouter:owner/coder@1234");
         assert!(pi.get("model").is_none());
+        let patch = deepseek_harness(&catalog, base, Some("CANTRIP_INFERENCE_API_KEY"));
+        let providers = &patch[0]["config"]["providers"];
+        assert_eq!(
+            providers["cantrip-chat"]["models"][0]["id"],
+            "openrouter:owner/coder@1234"
+        );
+        assert_eq!(
+            providers["cantrip-responses"]["models"][0]["contextWindow"],
+            1024
+        );
+        assert_eq!(
+            providers["cantrip-responses"]["apiKeyEnv"],
+            "CANTRIP_INFERENCE_API_KEY"
+        );
     }
 }

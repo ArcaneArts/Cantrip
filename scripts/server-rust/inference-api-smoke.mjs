@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { fixtureEnvironment, startServer } from "./process.mjs";
 import { verifyCodexClient } from "./codex-inference-client.mjs";
+import { verifyDeepSeekHarness } from "./deepseek-harness-client.mjs";
 import { verifyTerminalClients } from "./terminal-inference-clients.mjs";
 import {
   generateAccountMasterKey,
@@ -30,6 +31,7 @@ const { values } = parseArgs({
     "opencode-v1": { type: "string" },
     "opencode-v2": { type: "string" },
     pi: { type: "string" },
+    "deepseek-harness": { type: "string" },
   },
 });
 assert.ok(
@@ -345,7 +347,9 @@ async function terminalClientProvider(fixture) {
     const result = input.messages.findLast(
       (message) => message.role === "tool",
     );
-    const tool = input.tools?.find((entry) => entry.function?.name === "read");
+    const tool = input.tools?.find((entry) =>
+      /(?:^|[_.-])read(?:_file)?$/.test(entry.function?.name ?? ""),
+    );
     let delta;
     let finish;
     if (result) {
@@ -357,9 +361,8 @@ async function terminalClientProvider(fixture) {
       finish = "stop";
       delta = { content: "fixture turn complete" };
     } else if (tool) {
-      const argument = tool.function.parameters.properties.filePath
-        ? "filePath"
-        : "path";
+      const fields = Object.keys(tool.function.parameters.properties);
+      const argument = fields.find((name) => /path/i.test(name)) ?? "path";
       finish = "tool_calls";
       delta = {
         tool_calls: [
@@ -368,7 +371,7 @@ async function terminalClientProvider(fixture) {
             id: "call_cantrip_read",
             type: "function",
             function: {
-              name: "read",
+              name: tool.function.name,
               arguments: JSON.stringify({ [argument]: fixture }),
             },
           },
@@ -938,6 +941,43 @@ try {
     });
     assert.equal(fixture.completed(), terminalTools.length);
   }
+  if (executables["deepseek-harness"]) {
+    const directory = path.join(dir, "deepseek-harness");
+    const fixture = await terminalClientProvider(
+      path.join(directory, "fixture.txt"),
+    );
+    const id = randomUUID();
+    await request(
+      server.origin,
+      "/api/settings/providers",
+      {
+        id,
+        name: "DeepSeek Harness fixture",
+        kind: "lm-studio",
+        baseUrl: fixture.url,
+        initialAccount: null,
+      },
+      201,
+    );
+    await request(
+      server.origin,
+      "/api/settings/models",
+      {
+        name: "DeepSeek Harness fixture",
+        operation: "language",
+        routes: [{ providerId: id, modelName: fixture.native }],
+      },
+      201,
+    );
+    await verifyDeepSeekHarness({
+      cli: executables.cli,
+      harness: executables["deepseek-harness"],
+      base: workers[0] + "/v1",
+      directory,
+      model: `lm-studio:${fixture.native}`,
+    });
+    assert.ok(fixture.completed() >= 1);
+  }
   const port = new URL(server.origin).port;
   await server.close();
   server = await startServer(
@@ -969,6 +1009,7 @@ try {
       workerCliDiscovery: true,
       stockCodexTransport: Boolean(executables["stock-codex"]),
       terminalToolRoundTrips: terminalTools.length,
+      deepSeekHarness: Boolean(executables["deepseek-harness"]),
       hostedKeyLifecycle: true,
       remoteTlsEnforced: true,
     }),
