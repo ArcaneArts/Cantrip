@@ -982,6 +982,11 @@ const nativeWorkerExports = [
   "osRunPlanResponseSchema",
 ];
 
+const claudeCodeAccountExports = [
+  "claudeCodeAccountUsageSchema",
+  "claudeCodeModelListSchema",
+];
+
 describe("protocol public surface compatibility", () => {
   it("advertises Task continuation contracts independently of legacy snapshots", () => {
     expect(
@@ -1023,6 +1028,11 @@ describe("protocol public surface compatibility", () => {
     expect(
       currentExportNames.filter((name) => councilExports.includes(name)),
     ).toEqual(councilExports);
+    expect(
+      currentExportNames.filter((name) =>
+        claudeCodeAccountExports.includes(name),
+      ),
+    ).toEqual(claudeCodeAccountExports);
     const allExportNames = currentExportNames.filter(
       (name) =>
         !councilExports.includes(name) &&
@@ -1030,7 +1040,8 @@ describe("protocol public surface compatibility", () => {
         !endpointProviderExports.includes(name) &&
         !desktopIoExports.includes(name) &&
         !taskSuspensionExports.includes(name) &&
-        !nativeWorkerExports.includes(name),
+        !nativeWorkerExports.includes(name) &&
+        !claudeCodeAccountExports.includes(name),
     );
     expect(currentExportNames).toHaveLength(
       allExportNames.length +
@@ -1039,7 +1050,8 @@ describe("protocol public surface compatibility", () => {
         endpointProviderExports.length +
         desktopIoExports.length +
         taskSuspensionExports.length +
-        nativeWorkerExports.length,
+        nativeWorkerExports.length +
+        claudeCodeAccountExports.length,
     );
     expect(
       allExportNames.filter((name) => agentTaskExports.includes(name)),
@@ -1239,9 +1251,22 @@ describe("protocol public surface compatibility", () => {
         type.startsWith("council."),
       ),
     ).toEqual(councilCommands);
+    const claudeCodeAccountCommands = [
+      "terminal.claude-code.open",
+      "claude-code.auth.status",
+      "claude-code.account.inspect",
+      "claude-code.auth.remove",
+    ];
+    expect(
+      currentAdvertisedCommandTypes.filter((type) =>
+        claudeCodeAccountCommands.includes(type),
+      ),
+    ).toEqual(claudeCodeAccountCommands);
     const advertisedCommandTypes = currentAdvertisedCommandTypes.filter(
       (type) =>
-        !modelAndGoalCommands.includes(type) && !councilCommands.includes(type),
+        !modelAndGoalCommands.includes(type) &&
+        !councilCommands.includes(type) &&
+        !claudeCodeAccountCommands.includes(type),
     );
     // Reviewed explicit cold recovery preserves every previous discriminator.
     expect(
