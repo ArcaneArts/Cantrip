@@ -19,20 +19,18 @@ import {
   useServerInferenceEndpointStatus,
 } from "./server-inference-endpoint-settings";
 
+import {
+  externalToolConfig,
+  inferenceKeyEnv,
+  piLiveExtension,
+  type Catalog,
+  type ExternalTool,
+} from "./external-tool-config";
+
 type LocalEndpoint = "desktop" | "worker";
 type Endpoints = Record<LocalEndpoint, string | null>;
 type Endpoint = LocalEndpoint | "server";
 
-type CatalogModel = {
-  id: string;
-  display_name: string;
-  protocols: Array<"chat_completions" | "responses">;
-  context_window: number | null;
-  max_output_tokens: number | null;
-  supports_tools: boolean | null;
-};
-
-type Catalog = { version: 1; models: CatalogModel[] };
 type CatalogDocument = "cantrip" | "codex";
 const catalogPaths: Record<CatalogDocument, string> = {
   cantrip: "/cantrip/models",
@@ -190,11 +188,15 @@ async function fetchCatalog(
 }
 
 function exportJson(name: string, value: unknown) {
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2) + "\n"], {
-      type: "application/json",
-    }),
+  exportDocument(
+    name,
+    JSON.stringify(value, null, 2) + "\n",
+    "application/json",
   );
+}
+
+function exportDocument(name: string, content: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = name;
@@ -214,24 +216,30 @@ function EndpointSetup({
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [tool, setTool] = useState<ExternalTool>("opencode");
+  const toolSelect = useId();
+
+  async function currentCatalog() {
+    const result = (await fetchCatalog(
+      endpoint,
+      baseUrl,
+      identity,
+      "cantrip",
+    )) as Catalog;
+    if (result?.version !== 1 || !Array.isArray(result.models)) {
+      throw new Error(
+        "The endpoint did not return a current Cantrip model catalog.",
+      );
+    }
+    return result;
+  }
 
   async function test() {
     setPending(true);
     setFeedback("");
     setCatalog(null);
     try {
-      const result = (await fetchCatalog(
-        endpoint,
-        baseUrl,
-        identity,
-        "cantrip",
-      )) as Catalog;
-      if (result?.version !== 1 || !Array.isArray(result.models)) {
-        throw new Error(
-          "The endpoint did not return a current Cantrip model catalog.",
-        );
-      }
-      setCatalog(result);
+      setCatalog(await currentCatalog());
     } catch (error) {
       setFeedback(
         typeof error === "string"
@@ -270,6 +278,36 @@ function EndpointSetup({
           : error instanceof Error
             ? error.message
             : "The Codex catalog could not be exported.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function exportTool() {
+    setPending(true);
+    setFeedback("");
+    try {
+      const current = await currentCatalog();
+      setCatalog(current);
+      if (!current.models.some((model) => model.protocols.length > 0)) {
+        throw new Error(
+          "Cantrip has no models with a known protocol at this endpoint.",
+        );
+      }
+      const name =
+        tool === "pi" ? "cantrip-pi-models.json" : `cantrip-${tool}.json`;
+      exportJson(
+        name,
+        externalToolConfig(tool, current, baseUrl, endpoint === "server"),
+      );
+    } catch (error) {
+      setFeedback(
+        typeof error === "string"
+          ? error
+          : error instanceof Error
+            ? error.message
+            : "The provider configuration could not be exported.",
       );
     } finally {
       setPending(false);
@@ -373,6 +411,72 @@ function EndpointSetup({
           model_catalog_json file. Switch back to your previous provider from
           the same settings.
         </p>
+      </details>
+      <details className="space-y-2 rounded-md border p-3 text-xs">
+        <summary className="cursor-pointer font-medium">
+          OpenCode and Pi
+        </summary>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="font-medium" htmlFor={toolSelect}>
+            Tool
+          </label>
+          <NativeSelect
+            id={toolSelect}
+            size="sm"
+            value={tool}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (
+                next === "opencode" ||
+                next === "opencode-v1" ||
+                next === "pi"
+              )
+                setTool(next);
+            }}
+          >
+            <option value="opencode">OpenCode 2</option>
+            <option value="opencode-v1">OpenCode 1</option>
+            <option value="pi">Pi</option>
+          </NativeSelect>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => void exportTool()}
+          >
+            Export provider config
+          </Button>
+          {tool === "pi" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                exportDocument(
+                  "cantrip-live.ts",
+                  piLiveExtension(baseUrl, endpoint === "server"),
+                  "text/plain",
+                );
+              }}
+            >
+              Export live discovery extension
+            </Button>
+          ) : null}
+        </div>
+        <p className="text-muted-foreground">
+          {tool === "pi"
+            ? "Add the Cantrip entry to Pi’s models.json, or load the extension for live discovery. Choose a Cantrip model in /model."
+            : "Add the Cantrip entry to opencode.json or opencode.jsonc. Open /models and choose a Cantrip model."}{" "}
+          Export again after models or the endpoint change. Replace only the
+          Cantrip entry when refreshing.
+        </p>
+        {endpoint === "server" ? (
+          <p className="text-muted-foreground">
+            Provide the server key through <code>{inferenceKeyEnv}</code> in the
+            tool’s environment.
+          </p>
+        ) : null}
       </details>
       {feedback ? (
         <p role="status" className="text-xs text-muted-foreground">

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { fixtureEnvironment, startServer } from "./process.mjs";
 import { verifyCodexClient } from "./codex-inference-client.mjs";
+import { verifyTerminalClients } from "./terminal-inference-clients.mjs";
 import {
   generateAccountMasterKey,
   generateHpkeKeyPair,
@@ -26,6 +27,9 @@ const { values } = parseArgs({
     cli: { type: "string" },
     "desktop-test": { type: "string" },
     "stock-codex": { type: "string" },
+    "opencode-v1": { type: "string" },
+    "opencode-v2": { type: "string" },
+    pi: { type: "string" },
   },
 });
 assert.ok(
@@ -39,7 +43,9 @@ assert.ok(
 const executables = Object.fromEntries(
   Object.entries(values).map(([key, value]) => [key, path.resolve(value)]),
 );
-const dir = await mkdtemp(path.join(tmpdir(), "cantrip-inference-routing-"));
+const dir = await realpath(
+  await mkdtemp(path.join(tmpdir(), "cantrip-inference-routing-")),
+);
 const env = fixtureEnvironment(path.join(dir, "server"));
 env.CANTRIP_BOOTSTRAP_MODE = "standalone";
 env.CANTRIP_TRUSTED_PROXIES = "loopback";
@@ -305,6 +311,106 @@ async function stockCodexProvider() {
       assert.equal(toolCalls, 1);
       assert.equal(toolOutputs, 1);
     },
+  };
+}
+
+async function terminalClientProvider(fixture) {
+  let native = "cantrip-terminal/reader";
+  let completed = 0;
+  const listener = createServer(async (request, response) => {
+    if (request.method === "GET") {
+      const entry = {
+        id: native,
+        key: native,
+        type: "llm",
+        display_name: "Cantrip terminal fixture",
+        supports_tool_calling: true,
+        max_context_length: 16_384,
+        max_output_tokens: 4096,
+        capabilities: { trained_for_tool_use: true },
+      };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [entry], models: [entry] }));
+      return;
+    }
+    if (request.url !== "/v1/chat/completions") {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    const parts = [];
+    for await (const chunk of request) parts.push(chunk);
+    const input = JSON.parse(Buffer.concat(parts));
+    assert.equal(input.model, native);
+    const result = input.messages.findLast(
+      (message) => message.role === "tool",
+    );
+    const tool = input.tools?.find((entry) => entry.function?.name === "read");
+    let delta;
+    let finish;
+    if (result) {
+      assert.match(
+        JSON.stringify(result.content),
+        /Cantrip fixture read result/,
+      );
+      completed++;
+      finish = "stop";
+      delta = { content: "fixture turn complete" };
+    } else if (tool) {
+      const argument = tool.function.parameters.properties.filePath
+        ? "filePath"
+        : "path";
+      finish = "tool_calls";
+      delta = {
+        tool_calls: [
+          {
+            index: 0,
+            id: "call_cantrip_read",
+            type: "function",
+            function: {
+              name: "read",
+              arguments: JSON.stringify({ [argument]: fixture }),
+            },
+          },
+        ],
+      };
+    } else {
+      finish = "stop";
+      delta = { content: "Fixture session" };
+    }
+    const frame = (choices, usage) =>
+      `data: ${JSON.stringify({
+        id: "chatcmpl-fixture",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: native,
+        choices,
+        ...(usage ? { usage } : {}),
+      })}\n\n`;
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(
+      frame([{ index: 0, delta, finish_reason: null }]) +
+        frame([{ index: 0, delta: {}, finish_reason: finish }]) +
+        frame([], {
+          prompt_tokens: 10,
+          completion_tokens: 4,
+          total_tokens: 14,
+        }) +
+        "data: [DONE]\n\n",
+    );
+  });
+  endpoints.push(listener);
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  return {
+    get native() {
+      return native;
+    },
+    url: `http://127.0.0.1:${listener.address().port}/v1`,
+    replace() {
+      native = "cantrip-terminal/replacement";
+    },
+    completed: () => completed,
   };
 }
 
@@ -768,6 +874,70 @@ try {
     });
     fixture.assertUsed();
   }
+  const terminalTools = [
+    executables["opencode-v1"],
+    executables["opencode-v2"],
+    executables.pi,
+  ].filter(Boolean);
+  if (terminalTools.length) {
+    const directory = path.join(dir, "terminal-tools");
+    const fixture = await terminalClientProvider(
+      path.join(directory, "fixture.txt"),
+    );
+    const id = randomUUID();
+    await request(
+      server.origin,
+      "/api/settings/providers",
+      {
+        id,
+        name: "Terminal clients fixture",
+        kind: "lm-studio",
+        baseUrl: fixture.url,
+        initialAccount: null,
+      },
+      201,
+    );
+    const addProfile = async () =>
+      (
+        await (
+          await request(
+            server.origin,
+            "/api/settings/models",
+            {
+              name: "Terminal clients fixture",
+              operation: "language",
+              routes: [{ providerId: id, modelName: fixture.native }],
+            },
+            201,
+          )
+        ).json()
+      ).id;
+    const profile = await addProfile();
+    await verifyTerminalClients({
+      cli: executables.cli,
+      openCodeV1: executables["opencode-v1"],
+      openCodeV2: executables["opencode-v2"],
+      pi: executables.pi,
+      base: workers[0] + "/v1",
+      directory,
+      model: `lm-studio:${fixture.native}`,
+      replaceCatalogModel: async () => {
+        fixture.replace();
+        const removed = await fetch(
+          server.origin + "/api/settings/models/" + profile,
+          {
+            method: "DELETE",
+            headers: { origin: "http://127.0.0.1:5173" },
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        assert.ok(removed.ok);
+        await addProfile();
+        return `lm-studio:${fixture.native}`;
+      },
+    });
+    assert.equal(fixture.completed(), terminalTools.length);
+  }
   const port = new URL(server.origin).port;
   await server.close();
   server = await startServer(
@@ -798,6 +968,7 @@ try {
       modelCatalogRefresh: true,
       workerCliDiscovery: true,
       stockCodexTransport: Boolean(executables["stock-codex"]),
+      terminalToolRoundTrips: terminalTools.length,
       hostedKeyLifecycle: true,
       remoteTlsEnforced: true,
     }),
