@@ -1,4 +1,6 @@
 //! The worker opens only the runtime credential for an owner-authorized route.
+pub(crate) mod commands;
+mod health;
 mod upstream;
 
 use crate::{
@@ -16,8 +18,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cantrip_inference_api::{
-    Backend, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, WORKER_PORT, bind_loopback,
-    provider_family, router, serve_loopback,
+    Backend, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, Receipt, WORKER_PORT,
+    bind_loopback, provider_family, router, serve_loopback,
 };
 use cantrip_wire::{Value as WireValue, value::json as wire_json};
 use serde_json::Value;
@@ -40,24 +42,29 @@ pub(crate) struct Gateway {
 }
 
 impl Gateway {
-    pub(crate) async fn start(
+    pub(crate) fn new(
         config: Arc<Mutex<Config>>,
         encryption: Arc<Service>,
         worker: Worker,
-        logs: &Logs,
-        stop: watch::Receiver<bool>,
-    ) -> anyhow::Result<JoinHandle<std::io::Result<()>>> {
+    ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(120))
             .build()?;
-        let gateway = Self {
+        Ok(Self {
             config,
             encryption,
             worker,
             client,
-        };
+        })
+    }
+
+    pub(crate) async fn start(
+        &self,
+        logs: &Logs,
+        stop: watch::Receiver<bool>,
+    ) -> anyhow::Result<JoinHandle<std::io::Result<()>>> {
         let listener = bind_loopback(WORKER_PORT).await?;
         let base_url = format!("http://{}/v1", listener.local_addr()?);
         logs.event(
@@ -69,47 +76,33 @@ impl Gateway {
         );
         Ok(tokio::spawn(serve_loopback(
             listener,
-            router(gateway),
+            router(self.clone()),
             stop,
         )))
     }
 
-    async fn get(&self, model: Option<&str>) -> Result<Value, Error> {
+    fn server(
+        &self,
+        path: &str,
+        method: reqwest::Method,
+    ) -> Result<reqwest::RequestBuilder, Error> {
         let (mut url, worker, token) = {
             let config = self.config.lock().unwrap();
             let url = Url::parse(&config.server_url)
-                .and_then(|base| base.join("/api/internal/inference/worker/models"))
+                .and_then(|base| base.join(&format!("/api/internal/inference/worker/{path}")))
                 .map_err(|_| Error::unavailable())?;
             (url, config.worker_id.clone(), config.token.clone())
         };
         url.query_pairs_mut()
             .append_pair("workerId", &worker.lossy());
-        if let Some(model) = model {
-            url.query_pairs_mut().append_pair("model", model);
-        }
-        let response = self
-            .client
-            .get(url)
-            .bearer_auth(token)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|_| Error::unavailable())?;
-        if response.status() == StatusCode::NOT_FOUND && model.is_some() {
-            return Err(Error::missing_model());
-        }
-        if !response.status().is_success() {
-            return Err(Error::unavailable());
-        }
-        upstream::read_json(response, MAX_RESPONSE_BYTES)
-            .await
-            .map_err(|_| Error::unavailable())
+        Ok(self.client.request(method, url).bearer_auth(token))
     }
 
     pub(crate) async fn execute(
         &self,
         route: Value,
         request: InferenceRequest,
+        receipt: Arc<Mutex<Receipt>>,
     ) -> Result<Response, Error> {
         let (owner, server) = self
             .encryption
@@ -177,7 +170,11 @@ impl Gateway {
         let pending = manager.run_direct(admission, move |signal| {
             Box::pin(async move {
                 Guard::request(Some(signal))
-                    .run(async { call.relay(started, send).await.map_err(anyhow::Error::from) })
+                    .run(async {
+                        call.relay(started, send, receipt)
+                            .await
+                            .map_err(anyhow::Error::from)
+                    })
                     .await
             })
         });
@@ -226,7 +223,16 @@ impl Backend for Gateway {
             .encryption
             .bound_identity()
             .map_err(|_| Error::unavailable())?;
-        let result = self.get(None).await?;
+        let response = self
+            .server("models", reqwest::Method::GET)?
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|_| Error::unavailable())?;
+        if !response.status().is_success() {
+            return Err(Error::unavailable());
+        }
+        let result = upstream::read_json(response, MAX_RESPONSE_BYTES).await?;
         if self.encryption.bound_identity().ok().as_ref() != Some(&binding) {
             return Err(Error::unavailable());
         }
@@ -238,10 +244,51 @@ impl Backend for Gateway {
             .encryption
             .bound_identity()
             .map_err(|_| Error::unavailable())?;
-        let route = self.get(Some(&request.model)).await?;
+        let response = self
+            .server(request.operation.path(), reqwest::Method::POST)?
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(request.body.to_string())
+            .send()
+            .await
+            .map_err(|_| Error::unavailable())?;
         if self.encryption.bound_identity().ok().as_ref() != Some(&binding) {
             return Err(Error::unavailable());
         }
-        self.execute(route, request).await
+        if !response.status().is_success() {
+            if response.status() == StatusCode::UNAUTHORIZED {
+                return Err(Error::unavailable());
+            }
+            let input = upstream::read_json(response, 32 * 1024).await?;
+            return Err(Error::from_code(
+                input["error"]["code"].as_str().unwrap_or("upstream_error"),
+            ));
+        }
+        let content_type = if request.stream {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        let body = Body::from_stream(futures::stream::try_unfold(
+            response,
+            |mut response| async move {
+                Ok::<_, std::io::Error>(
+                    response
+                        .chunk()
+                        .await
+                        .map_err(|_| {
+                            std::io::Error::other("The inference stream was interrupted.")
+                        })?
+                        .map(|bytes| (bytes, response)),
+                )
+            },
+        ));
+        Ok((
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            body,
+        )
+            .into_response())
     }
 }

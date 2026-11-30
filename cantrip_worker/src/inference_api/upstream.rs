@@ -1,8 +1,13 @@
 use axum::http::StatusCode;
 use bytes::Bytes;
-use cantrip_inference_api::{Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation};
+use cantrip_inference_api::{
+    Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation, Receipt,
+};
 use serde_json::{Value, json};
-use std::io;
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::{mpsc, oneshot};
 use url::Url;
 
@@ -16,6 +21,7 @@ pub(super) struct Call {
     operation: Operation,
     model: String,
     stream: bool,
+    show_usage: bool,
 }
 
 impl Call {
@@ -49,6 +55,13 @@ impl Call {
             }
         }
         body.insert("model".into(), json!(native));
+        let show_usage = body
+            .get("stream_options")
+            .and_then(|options| options["include_usage"].as_bool())
+            .unwrap_or(false);
+        if family == "openai" && input.operation == Operation::ChatCompletions && input.stream {
+            body.insert("stream_options".into(), json!({"include_usage":true}));
+        }
         if input.operation == Operation::Responses && matches!(family, "openai" | "xai") {
             body.insert("store".into(), json!(false));
         }
@@ -74,6 +87,7 @@ impl Call {
             operation: input.operation,
             model: input.model,
             stream: input.stream,
+            show_usage,
         })
     }
 
@@ -81,9 +95,11 @@ impl Call {
         self,
         started: oneshot::Sender<Result<Head, Error>>,
         items: mpsc::Sender<io::Result<Bytes>>,
+        receipt: Arc<Mutex<Receipt>>,
     ) -> io::Result<()> {
         let upstream = async {
             let response = self.request.send().await.map_err(|_| Error::upstream())?;
+            receipt.lock().unwrap().health = super::health::observe(&response);
             if !response.status().is_success() {
                 return Err(upstream_error(response.status()));
             }
@@ -118,6 +134,7 @@ impl Call {
                     if !body["error"].is_null() || !body[expected].is_array() {
                         return Err(Error::upstream());
                     }
+                    settle(&receipt, &body);
                     rewrite_model(&mut body, &self.model);
                     Ok(Head::Json(Bytes::from(body.to_string())))
                 });
@@ -128,7 +145,16 @@ impl Call {
         if started.send(Ok(Head::Stream)).is_err() {
             return Ok(());
         }
-        if let Err(error) = stream(response, &items, &self.model, self.operation).await {
+        if let Err(error) = stream(
+            response,
+            &items,
+            &self.model,
+            self.operation,
+            &receipt,
+            self.show_usage,
+        )
+        .await
+        {
             let event = match self.operation {
                 Operation::ChatCompletions => error.body(),
                 Operation::Responses => json!({
@@ -195,6 +221,21 @@ fn rewrite_model(body: &mut Value, model: &str) {
     }
 }
 
+fn settle(receipt: &Mutex<Receipt>, body: &Value) {
+    let mut receipt = receipt.lock().unwrap();
+    record_usage(&mut receipt, body);
+    receipt.completed = true;
+}
+
+fn record_usage(receipt: &mut Receipt, body: &Value) {
+    if let Some(usage) = [&body["usage"], &body["response"]["usage"]]
+        .into_iter()
+        .find(|usage| usage.is_object())
+    {
+        receipt.usage = Some(usage.clone());
+    }
+}
+
 fn frame(operation: Operation, value: &Value, event: Option<&str>) -> Bytes {
     let event = if operation == Operation::Responses {
         event.or_else(|| value["type"].as_str()).filter(|name| {
@@ -215,6 +256,8 @@ async fn stream(
     items: &mpsc::Sender<io::Result<Bytes>>,
     model: &str,
     operation: Operation,
+    receipt: &Mutex<Receipt>,
+    show_usage: bool,
 ) -> Result<(), Error> {
     let mut events = Events {
         response,
@@ -225,6 +268,7 @@ async fn stream(
     while let Some(payload) = events.next().await? {
         if payload == b"[DONE]" {
             if operation == Operation::ChatCompletions {
+                receipt.lock().unwrap().completed = true;
                 let _ = items
                     .send(Ok(Bytes::from_static(b"data: [DONE]\n\n")))
                     .await;
@@ -234,6 +278,7 @@ async fn stream(
         }
         let mut body: Value = serde_json::from_slice(&payload).map_err(|_| Error::upstream())?;
         let kind = body["type"].as_str();
+        record_usage(&mut receipt.lock().unwrap(), &body);
         if body.get("error").is_some_and(|error| !error.is_null())
             || matches!(kind, Some("error" | "response.failed"))
         {
@@ -246,11 +291,19 @@ async fn stream(
                     .any(|choice| !choice["finish_reason"].is_null())
             });
         rewrite_model(&mut body, model);
+        if operation == Operation::ChatCompletions
+            && !show_usage
+            && body["choices"].as_array().is_some_and(Vec::is_empty)
+            && body["usage"].is_object()
+        {
+            continue;
+        }
         if items.send(Ok(frame(operation, &body, None))).await.is_err() {
             return Ok(());
         }
     }
     if terminal {
+        receipt.lock().unwrap().completed = true;
         if operation == Operation::ChatCompletions {
             let _ = items
                 .send(Ok(Bytes::from_static(b"data: [DONE]\n\n")))
@@ -317,7 +370,9 @@ mod tests {
         })).await;
         let (send, result) = oneshot::channel();
         let (items, _) = mpsc::channel(1);
-        call.relay(send, items).await.unwrap();
+        call.relay(send, items, Arc::new(Mutex::new(Receipt::default())))
+            .await
+            .unwrap();
         let Head::Json(body) = result.await.unwrap().unwrap() else {
             panic!("Expected JSON reply");
         };
@@ -368,7 +423,11 @@ mod tests {
         let (items, mut stream) = mpsc::channel(2);
         let relay = tokio::spawn(async move {
             Guard::request(Some(signal))
-                .run(async { Ok(call.relay(send, items).await?) })
+                .run(async {
+                    Ok(call
+                        .relay(send, items, Arc::new(Mutex::new(Receipt::default())))
+                        .await?)
+                })
                 .await
         });
         let test_time = Duration::from_secs(5);

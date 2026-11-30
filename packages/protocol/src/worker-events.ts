@@ -368,6 +368,18 @@ export const workerEventSchema = z.discriminatedUnion("type", [
       protectedData: surfaceStreamOpaqueSchema,
     })
     .strict(),
+  z
+    .object({
+      type: z.literal("inference.api.head"),
+      stream: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("inference.api.chunk"),
+      bytes: z.base64().min(4).max(43_692),
+    })
+    .strict(),
 ]);
 
 export const workerEventEnvelopeSchema = z.object({

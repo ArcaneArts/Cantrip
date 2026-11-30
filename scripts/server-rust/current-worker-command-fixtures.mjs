@@ -20,7 +20,39 @@ export function currentWorkerCommandFixtures(fixtures) {
   const protectedRequest = fixtures.protectedEmbeddingRequestSchema[0];
   const route = fixtures.modelOperationRouteSchema[0];
   const claim = fixtures.nativeGoalClaimRecoverySchema[0];
+  const inferenceScope = {
+    ownerId: "owner",
+    serverId: "server",
+    workerId: "worker",
+    operationId: "fa04d433-c579-46f9-bdd1-9d68baa789e6",
+  };
   return [
+    ...["chat/completions", "responses"].map((operation) => ({
+      ...inferenceScope,
+      type: "inference.api.run",
+      operation,
+      input:
+        operation === "responses"
+          ? { model: "ollama:fixture", input: "hello" }
+          : {
+              model: "ollama:fixture",
+              messages: [{ role: "user", content: "hello" }],
+            },
+      route: {
+        routeId: "route",
+        modelId: "profile",
+        modelName: "fixture",
+        adapter: operation === "responses" ? "responses" : "chat-completions",
+        options: {},
+        provider: {
+          id: "provider",
+          kind: "ollama",
+          baseUrl: "http://localhost:11434/v1",
+          protectedApiKey: null,
+        },
+      },
+    })),
+    { ...inferenceScope, type: "inference.api.cancel" },
     ...["embedding", "decision"].map((operation) => ({
       ...protectedRequest,
       type: `model.${operation}`,

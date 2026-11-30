@@ -1,7 +1,9 @@
 //! The public wire contract used by all Cantrip inference listeners.
+mod health;
 mod listener;
 mod model;
 
+pub use health::{AccountHealth, LimitKind, RateLimit, Receipt};
 pub use listener::{CLIENT_PORT, WORKER_PORT, bind_loopback, serve_loopback};
 pub use model::{Model, provider_family};
 
@@ -15,8 +17,9 @@ use axum::{
 use serde_json::{Value, json};
 use std::future::Future;
 
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_RELAY_FRAME_BYTES: usize = 32 * 1024;
 pub const HOP_HEADER: &str = "cantrip-inference-hop";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +29,14 @@ pub enum Operation {
 }
 
 impl Operation {
+    pub fn from_path(path: &str) -> Option<Self> {
+        match path {
+            "chat/completions" => Some(Self::ChatCompletions),
+            "responses" => Some(Self::Responses),
+            _ => None,
+        }
+    }
+
     pub fn path(self) -> &'static str {
         match self {
             Self::ChatCompletions => "chat/completions",
@@ -141,6 +152,35 @@ impl Error {
         )
     }
 
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "model_not_found" => Self::missing_model(),
+            "inference_unavailable" | "unauthorized" | "inference_cancelled" => Self::unavailable(),
+            "invalid_request" => Self::invalid("Send a valid inference request."),
+            "unsupported_inference_operation" => Self::new(
+                StatusCode::BAD_REQUEST,
+                "unsupported_inference_operation",
+                "The model endpoint does not support this operation.",
+            ),
+            "upstream_rejected_request" => Self::new(
+                StatusCode::BAD_REQUEST,
+                "upstream_rejected_request",
+                "The model endpoint rejected the request. Check the model's supported parameters.",
+            ),
+            "upstream_rate_limited" => Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "upstream_rate_limited",
+                "The model endpoint is rate limited. Try again later.",
+            ),
+            "provider_authentication_failed" => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "provider_authentication_failed",
+                "The model endpoint rejected its configured credentials.",
+            ),
+            _ => Self::upstream(),
+        }
+    }
+
     pub fn body(self) -> Value {
         let kind = match self.status {
             StatusCode::UNAUTHORIZED => "authentication_error",
@@ -205,6 +245,10 @@ async fn infer<B: Backend>(
     operation: Operation,
     request: Request,
 ) -> Result<Response, Error> {
+    backend.infer(parse_http(operation, request).await?).await
+}
+
+pub async fn parse_http(operation: Operation, request: Request) -> Result<InferenceRequest, Error> {
     if request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -229,7 +273,5 @@ async fn infer<B: Backend>(
         })?;
     let input = serde_json::from_slice(&bytes)
         .map_err(|_| Error::invalid("Send a valid JSON inference request."))?;
-    backend
-        .infer(InferenceRequest::parse(operation, input)?)
-        .await
+    InferenceRequest::parse(operation, input)
 }
