@@ -1,9 +1,11 @@
 use std::{env, fs, io::Read, path::PathBuf, time::Duration};
 
 use cantrip_cli::connection::CONNECTION_ENVIRONMENT_VARIABLE;
-use cantrip_inference_api::{Catalog, MAX_RESPONSE_BYTES, WORKER_ENDPOINT_FILE, WorkerEndpoint};
+use cantrip_inference_api::{
+    CODEX_CATALOG_PATH, Catalog, MAX_RESPONSE_BYTES, WORKER_ENDPOINT_FILE, WorkerEndpoint,
+};
 use clap::{Args, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 use url::{Host, Url};
 
 const KEY_VARIABLE: &str = "CANTRIP_INFERENCE_API_KEY";
@@ -12,6 +14,14 @@ const KEY_VARIABLE: &str = "CANTRIP_INFERENCE_API_KEY";
 pub(crate) enum Command {
     /// Test the endpoint and list models and their known capabilities.
     Connect(Endpoint),
+    /// Print a Codex provider configuration or its static catalog.
+    Codex {
+        #[command(flatten)]
+        endpoint: Endpoint,
+        /// Export ModelInfo JSON for Codex versions that require model_catalog_json.
+        #[arg(long)]
+        catalog: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -44,7 +54,10 @@ impl Endpoint {
 }
 
 pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
-    let Command::Connect(endpoint) = command;
+    let endpoint = match command {
+        Command::Connect(endpoint) => endpoint,
+        Command::Codex { endpoint, catalog } => return codex_setup(endpoint, catalog, json_output),
+    };
     let base = endpoint.base_url()?;
     let (catalog, local) = connect(&base)?;
     if json_output {
@@ -82,7 +95,94 @@ pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn codex_setup(endpoint: Endpoint, export_catalog: bool, json_output: bool) -> Result<(), String> {
+    let mut base = endpoint.base_url()?;
+    if base.path() == "/v1/" {
+        base.set_path("/v1");
+    }
+    let (catalog, local) = fetch_catalog(&base, CODEX_CATALOG_PATH)?;
+    let catalog: Value = serde_json::from_slice(&catalog)
+        .map_err(|_| "The endpoint did not return a Codex model catalog.")?;
+    let models = catalog["models"]
+        .as_array()
+        .ok_or("The endpoint did not return a Codex model catalog.")?;
+    if export_catalog {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&catalog)
+                .map_err(|_| "Could not export the model catalog.")?
+        );
+        return Ok(());
+    }
+    let catalog_url = base
+        .join(CODEX_CATALOG_PATH)
+        .map_err(|_| "The Codex model catalog URL is invalid.")?;
+    let mut config = format!(
+        "[model_providers.cantrip]
+name = \"Cantrip\"
+base_url = {:?}
+model_catalog_url = {:?}
+wire_api = \"responses\"
+supports_websockets = false
+requires_openai_auth = false
+",
+        base.as_str(),
+        catalog_url.as_str(),
+    );
+    if local {
+        config.push_str(
+            "experimental_bearer_token = \"cantrip-local\"
+",
+        );
+    } else {
+        config.push_str(&format!(
+            "env_key = {KEY_VARIABLE:?}
+"
+        ));
+    }
+    config.push_str(concat!(
+        "
+[model_providers.cantrip.capabilities]
+remote_compaction = \"unsupported\"
+",
+        "
+[profiles.cantrip]
+model_provider = \"cantrip\"
+web_search = \"disabled\"
+",
+        "
+[profiles.cantrip.features]
+api_key_model_discovery = true
+",
+    ));
+    if json_output {
+        println!(
+            "{}",
+            json!({
+                "baseUrl":base.as_str(), "catalogUrl":catalog_url.as_str(), "configuration":config,
+                "eligibleModels":models.len(),"credentialEnv":(!local).then_some(KEY_VARIABLE)
+            })
+        );
+    } else {
+        if models.is_empty() {
+            eprintln!("Connected. Cantrip currently has no models with known Responses support.");
+        }
+        print!("{config}");
+    }
+    Ok(())
+}
+
 fn connect(base: &Url) -> Result<(Catalog, bool), String> {
+    let (bytes, local) = fetch_catalog(base, Catalog::PUBLIC_PATH)?;
+    let catalog: Catalog = serde_json::from_slice(&bytes)
+        .map_err(|_| "The endpoint did not return a Cantrip model catalog.")?;
+    if !catalog.is_supported() {
+        return Err("This version of the Cantrip model catalog is unsupported.".into());
+    }
+    Ok((catalog, local))
+}
+
+fn fetch_catalog(base: &Url, path: &str) -> Result<(Vec<u8>, bool), String> {
     let loopback = match base.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
         Some(Host::Ipv6(ip)) => ip.is_loopback(),
@@ -106,7 +206,7 @@ fn connect(base: &Url) -> Result<(Catalog, bool), String> {
         .build()
         .map_err(|_| "Could not start the HTTP client.")?;
     let mut request = client.get(
-        base.join(Catalog::PUBLIC_PATH)
+        base.join(path)
             .map_err(|_| "The Cantrip catalog URL is invalid.")?,
     );
     if !local {
@@ -131,10 +231,5 @@ fn connect(base: &Url) -> Result<(Catalog, bool), String> {
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err("The Cantrip model catalog exceeds the size limit.".into());
     }
-    let catalog: Catalog = serde_json::from_slice(&bytes)
-        .map_err(|_| "The endpoint did not return a Cantrip model catalog.")?;
-    if !catalog.is_supported() {
-        return Err("This version of the Cantrip model catalog is unsupported.".into());
-    }
-    Ok((catalog, local))
+    Ok((bytes, local))
 }

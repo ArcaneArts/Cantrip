@@ -115,6 +115,14 @@ impl Catalog {
     }
 }
 
+/// Provider families with a documented Chat Completions endpoint.
+pub fn chat_completions_contract(family: &str) -> bool {
+    matches!(
+        family,
+        "openai" | "xai" | "ollama" | "lm-studio" | "llama-cpp" | "vllm" | "openrouter"
+    )
+}
+
 /// Subscription credential stores are separate from the gateway's endpoint adapters.
 pub fn provider_family(kind: &str, base: &Url) -> Option<&'static str> {
     if !matches!(base.scheme(), "http" | "https")

@@ -1,13 +1,15 @@
 //! The public wire contract used by all Cantrip inference listeners.
+mod codex;
 mod health;
 mod listener;
 mod model;
 
+pub use codex::{CODEX_CATALOG_PATH, codex_catalog};
 pub use health::{AccountHealth, LimitKind, RateLimit, Receipt};
 pub use listener::{
     CLIENT_PORT, WORKER_ENDPOINT_FILE, WORKER_PORT, WorkerEndpoint, bind_loopback, serve_loopback,
 };
-pub use model::{Catalog, CatalogModel, Model, provider_family};
+pub use model::{Catalog, CatalogModel, Model, chat_completions_contract, provider_family};
 
 use axum::{
     Json, Router, body,
@@ -107,7 +109,7 @@ impl InferenceRequest {
         }
         if body["tools"]
             .as_array()
-            .is_some_and(|tools| tools.iter().any(|tool| tool["type"] != "function"))
+            .is_some_and(|tools| tools.iter().any(|tool| !caller_tool(operation, tool)))
         {
             return Err(Error::invalid(
                 "This endpoint accepts caller-executed function tools.",
@@ -120,6 +122,16 @@ impl InferenceRequest {
             body,
         })
     }
+}
+
+fn caller_tool(operation: Operation, tool: &Value) -> bool {
+    tool["type"] == "function"
+        || (operation == Operation::Responses
+            && tool["type"] == "namespace"
+            && tool["name"].is_string()
+            && tool["tools"]
+                .as_array()
+                .is_some_and(|children| children.iter().all(|child| child["type"] == "function")))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -232,6 +244,7 @@ pub fn router<B: Backend>(backend: B) -> Router {
     Router::new()
         .route("/v1/models", get(models::<B>))
         .route(Catalog::PUBLIC_PATH, get(catalog::<B>))
+        .route(CODEX_CATALOG_PATH, get(codex_models::<B>))
         .route("/v1/chat/completions", post(chat::<B>))
         .route("/v1/responses", post(responses::<B>))
         .with_state(backend)
@@ -247,6 +260,11 @@ async fn catalog<B: Backend>(State(backend): State<B>) -> Result<Response, Error
         Json(backend.catalog().await?),
     )
         .into_response())
+}
+
+async fn codex_models<B: Backend>(State(backend): State<B>) -> Result<Response, Error> {
+    let models = codex_catalog(&backend.catalog().await?);
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(models)).into_response())
 }
 
 async fn chat<B: Backend>(State(backend): State<B>, request: Request) -> Result<Response, Error> {
