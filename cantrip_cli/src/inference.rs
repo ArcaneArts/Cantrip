@@ -35,6 +35,8 @@ pub(crate) enum Command {
     },
     /// Export a DeepSeek Harness Cordis profile patch.
     DeepseekHarness(Endpoint),
+    /// Export a Claude Code Messages gateway and its model picker entries.
+    ClaudeCode(Endpoint),
     /// Print a Codex provider configuration or its static catalog.
     Codex {
         #[command(flatten)]
@@ -113,6 +115,13 @@ pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
                 base.as_str(),
                 (!local).then_some(KEY_VARIABLE),
             ));
+        }
+        Command::ClaudeCode(endpoint) => {
+            let (base, catalog, local) = configuration_catalog(endpoint)?;
+            let messages = base
+                .join(cantrip_inference_api::anthropic::BASE_PATH)
+                .map_err(|_| "The Messages endpoint URL is invalid.")?;
+            return print_configuration(&formats::claude_code(&catalog, messages.as_str(), local));
         }
         Command::Codex { endpoint, catalog } => return codex_setup(endpoint, catalog, json_output),
     };

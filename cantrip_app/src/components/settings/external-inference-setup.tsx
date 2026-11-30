@@ -290,9 +290,17 @@ function EndpointSetup({
     try {
       const current = await currentCatalog();
       setCatalog(current);
-      if (!current.models.some((model) => model.protocols.length > 0)) {
+      if (
+        !current.models.some((model) =>
+          tool === "claude-code"
+            ? model.protocols.includes("chat_completions")
+            : model.protocols.length > 0,
+        )
+      ) {
         throw new Error(
-          "Cantrip has no models with a known protocol at this endpoint.",
+          tool === "claude-code"
+            ? "Cantrip has no models with known Messages compatibility at this endpoint."
+            : "Cantrip has no models with a known protocol at this endpoint.",
         );
       }
       const name =
@@ -300,7 +308,9 @@ function EndpointSetup({
           ? "cantrip-pi-models.json"
           : tool === "deepseek-harness"
             ? "cantrip-cordis.patch.yml"
-            : `cantrip-${tool}.json`;
+            : tool === "claude-code"
+              ? "cantrip-claude-settings.json"
+              : `cantrip-${tool}.json`;
       exportJson(
         name,
         externalToolConfig(tool, current, baseUrl, endpoint === "server"),
@@ -418,7 +428,7 @@ function EndpointSetup({
       </details>
       <details className="space-y-2 rounded-md border p-3 text-xs">
         <summary className="cursor-pointer font-medium">
-          OpenCode, Pi, and DeepSeek Harness
+          Other coding tools
         </summary>
         <div className="flex flex-wrap items-center gap-2">
           <label className="font-medium" htmlFor={toolSelect}>
@@ -434,7 +444,8 @@ function EndpointSetup({
                 next === "opencode" ||
                 next === "opencode-v1" ||
                 next === "pi" ||
-                next === "deepseek-harness"
+                next === "deepseek-harness" ||
+                next === "claude-code"
               )
                 setTool(next);
             }}
@@ -443,6 +454,7 @@ function EndpointSetup({
             <option value="opencode-v1">OpenCode 1</option>
             <option value="pi">Pi</option>
             <option value="deepseek-harness">DeepSeek Harness</option>
+            <option value="claude-code">Claude Code</option>
           </NativeSelect>
           <Button
             type="button"
@@ -475,9 +487,12 @@ function EndpointSetup({
             ? "Add the Cantrip entry to Pi’s models.json, or load the extension for live discovery. Choose a Cantrip model in /model."
             : tool === "deepseek-harness"
               ? "In Harness, open Settings → Models → Add custom model API. Use the base URL above and choose Fetch available models. For headless use, merge the Cantrip providers into the llm-pi-ai entry in cordis.patch.yml."
-              : "Add the Cantrip entry to opencode.json or opencode.jsonc. Open /models and choose a Cantrip model."}{" "}
-          Export again after models or the endpoint change. Replace only the
-          Cantrip entry when refreshing.
+              : tool === "claude-code"
+                ? "Launch Claude Code with claude --settings ./cantrip-claude-settings.json and choose a Cantrip model in /model."
+                : "Add the Cantrip entry to opencode.json or opencode.jsonc. Open /models and choose a Cantrip model."}{" "}
+          {tool === "claude-code"
+            ? "Export a fresh settings file after models or the endpoint change. Omit the settings flag to use Claude Code's usual endpoint."
+            : "Export again after models or the endpoint change. Replace only the Cantrip entry when refreshing."}
         </p>
         {tool === "deepseek-harness" && endpoint !== "server" ? (
           <p className="text-muted-foreground">
@@ -489,8 +504,13 @@ function EndpointSetup({
         ) : null}
         {endpoint === "server" ? (
           <p className="text-muted-foreground">
-            Provide the server key through <code>{inferenceKeyEnv}</code> in the
-            tool’s environment.
+            Provide the server key through{" "}
+            <code>
+              {tool === "claude-code"
+                ? "ANTHROPIC_AUTH_TOKEN"
+                : inferenceKeyEnv}
+            </code>{" "}
+            in the tool’s environment.
           </p>
         ) : null}
       </details>

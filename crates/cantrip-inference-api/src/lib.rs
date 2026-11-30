@@ -1,4 +1,5 @@
 //! The public wire contract used by all Cantrip inference listeners.
+pub mod anthropic;
 mod codex;
 mod health;
 mod listener;
@@ -242,6 +243,7 @@ pub trait Backend: Clone + Send + Sync + 'static {
 
 pub fn router<B: Backend>(backend: B) -> Router {
     Router::new()
+        .merge(anthropic::routes::<B>())
         .route("/v1/models", get(models::<B>))
         .route(Catalog::PUBLIC_PATH, get(catalog::<B>))
         .route(CODEX_CATALOG_PATH, get(codex_models::<B>))
@@ -287,6 +289,10 @@ async fn infer<B: Backend>(
 }
 
 pub async fn parse_http(operation: Operation, request: Request) -> Result<InferenceRequest, Error> {
+    InferenceRequest::parse(operation, parse_json_body(request).await?)
+}
+
+async fn parse_json_body(request: Request) -> Result<Value, Error> {
     if request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -309,7 +315,6 @@ pub async fn parse_http(operation: Operation, request: Request) -> Result<Infere
                 "The request body could not be read within the size limit.",
             )
         })?;
-    let input = serde_json::from_slice(&bytes)
-        .map_err(|_| Error::invalid("Send a valid JSON inference request."))?;
-    InferenceRequest::parse(operation, input)
+    serde_json::from_slice(&bytes)
+        .map_err(|_| Error::invalid("Send a valid JSON inference request."))
 }

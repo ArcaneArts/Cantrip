@@ -96,7 +96,7 @@ function-tool metadata.
 
 ## OpenCode
 
-In the connection setup, expand **OpenCode and Pi**, select **OpenCode 2** or
+In the connection setup, expand **Other coding tools**, select **OpenCode 2** or
 **OpenCode 1** to match your installation, and export the provider config.
 Add the `cantrip` entry to the corresponding `providers` or `provider` section
 in your existing `opencode.json` or `opencode.jsonc`. Use **/models** to choose
@@ -176,3 +176,42 @@ Replace only the Cantrip entries to refresh the model list. Remove those
 entries to undo setup and restore your prior model selection.
 
 [DeepSeek Harness provider configuration](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)
+
+## Claude Code
+
+Choose **Claude Code** in the connection setup and export its settings file.
+For a worker profile without a desktop app, generate the same file with the
+Cantrip CLI.
+
+```sh
+cantrip inference claude-code --worker-data-dir /path/to/worker-profile > cantrip-claude-settings.json
+claude --settings ./cantrip-claude-settings.json
+```
+
+Use **/model** to select a Cantrip model. The export adds eligible models with
+their exact IDs, including IDs from providers outside the Claude family.
+Export a fresh file after the endpoint or model list changes. Launch Claude Code
+without the settings flag to use its usual endpoint again.
+
+For a server HTTPS endpoint, supply the Cantrip server key as
+`ANTHROPIC_AUTH_TOKEN` in Claude Code’s environment. Other Messages clients can
+send the same key as a bearer token or in `x-api-key`. Replace the key after
+regenerating it in Cantrip. Local listeners require no key.
+
+The Messages base URL ends in `/anthropic`. It provides streaming, text,
+caller-executed function tools, and user images on compatible Chat Completions
+routes. Claude Code can estimate context usage locally when exact token
+counting is unavailable. Anthropic-native thinking, managed tools, and context
+management require an endpoint that implements those capabilities.
+
+[Claude Code model configuration](https://code.claude.com/docs/en/model-config) · [Claude Code gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol)
+
+## Verified clients
+
+| Client tested | Cantrip model discovery |
+| --- | --- |
+| Codex desktop (ChatGPT 26.1120.41243) | Live Codex catalog or exported catalog file |
+| OpenCode 2.4.3 and 1.19.6 | Exported provider entries |
+| Pi 1.7.0 | Exported model list or live discovery extension |
+| DeepSeek Harness 0.2.2-rc.5 | **Fetch available models** or exported profile entries |
+| Claude Code 2.1.332 | Exported picker entries alongside native gateway discovery |
