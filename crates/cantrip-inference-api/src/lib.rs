@@ -1,0 +1,235 @@
+//! The public wire contract used by all Cantrip inference listeners.
+mod listener;
+mod model;
+
+pub use listener::{CLIENT_PORT, WORKER_PORT, bind_loopback, serve_loopback};
+pub use model::{Model, provider_family};
+
+use axum::{
+    Json, Router, body,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use std::future::Future;
+
+pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+pub const HOP_HEADER: &str = "cantrip-inference-hop";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    ChatCompletions,
+    Responses,
+}
+
+impl Operation {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "chat/completions",
+            Self::Responses => "responses",
+        }
+    }
+}
+
+pub struct InferenceRequest {
+    pub operation: Operation,
+    pub model: String,
+    pub stream: bool,
+    pub body: Value,
+}
+
+impl InferenceRequest {
+    pub fn parse(operation: Operation, body: Value) -> Result<Self, Error> {
+        let model = body["model"]
+            .as_str()
+            .filter(|model| !model.is_empty() && model.len() <= 1024)
+            .ok_or_else(|| Error::invalid("Specify a model ID from GET /v1/models."))?
+            .to_owned();
+        let stream = match body.get("stream") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| Error::invalid("The stream field must be a boolean."))?,
+        };
+        match operation {
+            Operation::ChatCompletions => {
+                if body["messages"].as_array().is_none_or(Vec::is_empty) {
+                    return Err(Error::invalid("Provide at least one chat message."));
+                }
+            }
+            Operation::Responses => {
+                if body.get("input").is_none_or(Value::is_null) {
+                    return Err(Error::invalid("Provide input for the response."));
+                }
+                if body["background"] == true
+                    || ["previous_response_id", "conversation", "prompt"]
+                        .into_iter()
+                        .any(|field| !body[field].is_null())
+                {
+                    return Err(Error::invalid(
+                        "Send the conversation history and tool outputs in input. Stored and background responses are unavailable.",
+                    ));
+                }
+            }
+        }
+        if body["store"] == true {
+            return Err(Error::invalid(
+                "Send conversation history with each request. Stored responses are unavailable.",
+            ));
+        }
+        if body["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|tool| tool["type"] != "function"))
+        {
+            return Err(Error::invalid(
+                "This endpoint accepts caller-executed function tools.",
+            ));
+        }
+        Ok(Self {
+            operation,
+            model,
+            stream,
+            body,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Error {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: &'static str,
+}
+
+impl Error {
+    pub const fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            message,
+        }
+    }
+
+    pub const fn invalid(message: &'static str) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
+    }
+
+    pub const fn missing_model() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "model_not_found",
+            "Choose an available model from GET /v1/models.",
+        )
+    }
+
+    pub const fn unavailable() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "inference_unavailable",
+            "No connected worker can serve this model right now.",
+        )
+    }
+
+    pub const fn upstream() -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            "upstream_error",
+            "The model endpoint could not complete the request.",
+        )
+    }
+
+    pub fn body(self) -> Value {
+        let kind = match self.status {
+            StatusCode::UNAUTHORIZED => "authentication_error",
+            StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
+            status if status.is_client_error() => "invalid_request_error",
+            _ => "server_error",
+        };
+        json!({"error":{"message":self.message,"type":kind,"param":null,"code":self.code}})
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.status, Json(self.body())).into_response()
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub trait Backend: Clone + Send + Sync + 'static {
+    fn models(&self) -> impl Future<Output = Result<Vec<Model>, Error>> + Send;
+    fn infer(
+        &self,
+        request: InferenceRequest,
+    ) -> impl Future<Output = Result<Response, Error>> + Send;
+}
+
+pub fn router<B: Backend>(backend: B) -> Router {
+    Router::new()
+        .route("/v1/models", get(models::<B>))
+        .route("/v1/chat/completions", post(chat::<B>))
+        .route("/v1/responses", post(responses::<B>))
+        .with_state(backend)
+}
+
+async fn models<B: Backend>(State(backend): State<B>) -> Result<Json<Value>, Error> {
+    let mut models = backend.models().await?;
+    models.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(Json(json!({"object":"list","data":models})))
+}
+
+async fn chat<B: Backend>(State(backend): State<B>, request: Request) -> Result<Response, Error> {
+    infer(backend, Operation::ChatCompletions, request).await
+}
+
+async fn responses<B: Backend>(
+    State(backend): State<B>,
+    request: Request,
+) -> Result<Response, Error> {
+    infer(backend, Operation::Responses, request).await
+}
+
+async fn infer<B: Backend>(
+    backend: B,
+    operation: Operation,
+    request: Request,
+) -> Result<Response, Error> {
+    if request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or("").trim())
+        .is_none_or(|mime| !mime.eq_ignore_ascii_case("application/json"))
+    {
+        return Err(Error::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_content_type",
+            "Send an application/json request.",
+        ));
+    }
+    let bytes = body::to_bytes(request.into_body(), MAX_REQUEST_BYTES)
+        .await
+        .map_err(|_| {
+            Error::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid_request_body",
+                "The request body could not be read within the size limit.",
+            )
+        })?;
+    let input = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::invalid("Send a valid JSON inference request."))?;
+    backend
+        .infer(InferenceRequest::parse(operation, input)?)
+        .await
+}

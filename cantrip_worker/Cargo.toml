@@ -21,6 +21,8 @@ path = "src/bin/os-files.rs"
 required-features = ["guest-files"]
 
 [dependencies]
+axum = { version = "0.8", default-features = false }
+cantrip-inference-api = { path = "../crates/cantrip-inference-api" }
 anyhow = "1"
 base64 = "0.22"
 bytes = "1"

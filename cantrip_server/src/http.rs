@@ -76,6 +76,7 @@ mod native_events;
 mod native_handoffs;
 mod native_history;
 mod native_model_inventory;
+mod inference_api;
 mod native_queue;
 mod native_settings;
 mod on_response;
@@ -333,6 +334,7 @@ pub fn router(service: Arc<AuthService>) -> Router {
         .merge(settings_operations::routes())
         .merge(skill_settings::routes())
         .merge(model_operations::routes())
+        .merge(inference_api::routes())
         .merge(mcp_settings::routes())
         .merge(cli::routes())
         .merge(terminals::routes())

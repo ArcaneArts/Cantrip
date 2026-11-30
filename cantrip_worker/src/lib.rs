@@ -32,6 +32,7 @@ pub mod guest_run_definitions;
 pub mod history;
 pub mod http;
 pub mod inference;
+mod inference_api;
 pub mod installation;
 mod log_stream;
 pub mod logging;

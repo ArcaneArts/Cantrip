@@ -241,6 +241,27 @@ async fn cycle(
     ));
 
     let (stop, stop_rx) = watch::channel(false);
+    let inference_api = match crate::inference_api::Gateway::start(
+        configuration.clone(),
+        encryption.clone(),
+        codex.clone(),
+        logs,
+        stop_rx.clone(),
+    )
+    .await
+    {
+        Ok(listener) => Some(listener),
+        Err(_) => {
+            logs.event(
+                "warn",
+                "Worker inference API could not start",
+                json!({
+                    "event":"worker.inference-api.unavailable"
+                }),
+            );
+            None
+        }
+    };
     let outgoing = Arc::new(Outbound::default());
     let desktop_inventory = crate::desktop_inventory::DesktopInventory::start(
         worker_root,
@@ -1598,6 +1619,9 @@ async fn cycle(
     };
     let began = std::time::Instant::now();
     stop.send_replace(true);
+    if let Some(listener) = inference_api {
+        let _ = listener.await;
+    }
     let automation_closed = automation_task.await;
     managed_web.stop();
     command_shutdown.abort(anyhow::anyhow!("Worker shutting down."));
