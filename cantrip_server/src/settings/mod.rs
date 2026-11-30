@@ -16,6 +16,7 @@ pub(crate) mod desktop_update;
 pub(crate) mod endpoint_providers;
 pub mod enrichment;
 pub mod grok;
+mod inference_api;
 pub mod lifecycle;
 mod mcp_servers;
 pub(crate) mod model_operation_usage;

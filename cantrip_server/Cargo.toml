@@ -6,6 +6,7 @@ rust-version = "1.93"
 publish = false
 
 [dependencies]
+cantrip-inference-api = { path = "../crates/cantrip-inference-api" }
 cantrip-host = { path = "../crates/cantrip-host" }
 cantrip-transport = { path = "../crates/cantrip-transport" }
 cantrip-logging = { path = "../crates/cantrip-logging" }
