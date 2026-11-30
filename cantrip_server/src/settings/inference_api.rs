@@ -4,6 +4,7 @@ use cantrip_inference_api::{Model, provider_family};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
+mod endpoint;
 mod selection;
 
 #[derive(Clone)]

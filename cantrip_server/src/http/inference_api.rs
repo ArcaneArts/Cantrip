@@ -1,6 +1,9 @@
 //! Inference permissions share the existing Cantrip worker enrollment.
 mod desktop;
 mod dispatch;
+mod hosted;
+
+pub(super) use hosted::{is_public_route, requires_secure_transport};
 
 use super::middleware;
 use crate::{auth::service::AuthService, workers::credentials};
@@ -104,6 +107,7 @@ async fn worker_infer(
 pub(super) fn routes() -> Router<Arc<AuthService>> {
     Router::new()
         .merge(desktop::routes())
+        .merge(hosted::routes())
         .route("/api/internal/inference/worker/models", get(worker_models))
         .route(
             "/api/internal/inference/worker/chat/completions",

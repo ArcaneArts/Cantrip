@@ -78,6 +78,7 @@ fn public(path: &str) -> bool {
     ]
     .contains(&path)
         || path.starts_with("/api/internal/")
+        || super::inference_api::is_public_route(path)
         || path
             .strip_prefix(cantrip_protocol::external_mcp::HOSTED_RELAY_PATH)
             .and_then(|suffix| suffix.strip_prefix('/'))
@@ -229,7 +230,11 @@ fn transport(
     } else {
         "http"
     };
-    if cfg.require_https && protocol != "https" {
+    let remote_inference = super::inference_api::requires_secure_transport(request.uri().path())
+        && (cfg.deployment_mode == crate::config::DeploymentMode::Hosted
+            || !ip.is_loopback()
+            || !peer.is_loopback());
+    if (cfg.require_https || remote_inference) && protocol != "https" {
         return Err("HTTPS is required.");
     }
     let actual_host = if immediate {
