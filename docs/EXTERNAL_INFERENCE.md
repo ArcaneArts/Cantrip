@@ -93,3 +93,49 @@ models where Cantrip has protocol information and identifies any missing
 function-tool metadata.
 
 [Codex model provider and catalog setup](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway)
+
+## OpenCode
+
+In the connection setup, expand **OpenCode and Pi**, select **OpenCode 2** or
+**OpenCode 1** to match your installation, and export the provider config.
+Add the `cantrip` entry to the corresponding `providers` or `provider` section
+in your existing `opencode.json` or `opencode.jsonc`. Use **/models** to choose
+a Cantrip model. OpenCode uses an explicit model list for this custom provider.
+Export again after the gateway URL or model list changes, and replace just
+the Cantrip provider entry to remove models that no longer exist.
+
+```sh
+cantrip inference opencode --worker-data-dir /path/to/worker-profile
+cantrip inference opencode --format v1 --base-url https://cantrip.example/v1
+```
+
+For a server HTTPS endpoint, provide `CANTRIP_INFERENCE_API_KEY` to the
+OpenCode process. OpenCode 1 reads it through the generated environment
+reference. OpenCode 2 reads it through the provider's `env` list.
+
+[OpenCode providers](https://opencode.ai/docs/providers/#gateways) · [OpenCode 1 custom providers](https://opencode.ai/v1/docs/providers/#custom-provider)
+
+## Pi
+
+Export the Pi provider config and add its `providers.cantrip` entry to
+`~/.pi/agent/models.json`. Use **/model** to select a Cantrip model. The export
+sets the supported API and the known capabilities for each model. Replace
+only `providers.cantrip` when refreshing a static list.
+
+For live discovery, export `cantrip-live.ts` and load it with
+`pi -e /path/to/cantrip-live.ts`. You can also place it in the Pi agent
+directory’s `extensions` folder. Use the extension with the Cantrip
+`models.json` entry removed so the live list controls additions and removals.
+Run **/reload** to reload the configuration and refresh models in a running
+session. Set `CANTRIP_INFERENCE_API_KEY` in Pi’s environment for HTTPS.
+Re-export the extension if the endpoint URL changes.
+
+```sh
+cantrip inference pi --worker-data-dir /path/to/worker-profile
+cantrip inference pi --worker-data-dir /path/to/worker-profile --live
+```
+
+Remove the Cantrip provider entry or extension to undo setup. Prior entries
+and the default selection stay in the tool’s existing configuration.
+
+[Pi models configuration](https://docs.pi.dev/latest/models-configuration) · [Pi provider refresh](https://docs.pi.dev/latest/custom-provider#supply-and-refresh-models)

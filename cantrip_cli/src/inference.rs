@@ -1,3 +1,5 @@
+mod formats;
+
 use std::{env, fs, io::Read, path::PathBuf, time::Duration};
 
 use cantrip_cli::connection::CONNECTION_ENVIRONMENT_VARIABLE;
@@ -9,11 +11,28 @@ use serde_json::{Value, json};
 use url::{Host, Url};
 
 const KEY_VARIABLE: &str = "CANTRIP_INFERENCE_API_KEY";
+const LOCAL_PLACEHOLDER: &str = "cantrip-local";
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// Test the endpoint and list models and their known capabilities.
     Connect(Endpoint),
+    /// Export a Cantrip provider for OpenCode.
+    Opencode {
+        #[command(flatten)]
+        endpoint: Endpoint,
+        /// Match the major version of the installed OpenCode client.
+        #[arg(long, value_enum, default_value = "v2")]
+        format: formats::OpenCodeFormat,
+    },
+    /// Export the Cantrip provider entry for Pi's models.json.
+    Pi {
+        #[command(flatten)]
+        endpoint: Endpoint,
+        /// Print a Pi extension that refreshes Cantrip models from the endpoint.
+        #[arg(long)]
+        live: bool,
+    },
     /// Print a Codex provider configuration or its static catalog.
     Codex {
         #[command(flatten)]
@@ -56,6 +75,35 @@ impl Endpoint {
 pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
     let endpoint = match command {
         Command::Connect(endpoint) => endpoint,
+        Command::Opencode { endpoint, format } => {
+            let (base, catalog, local) = configuration_catalog(endpoint)?;
+            return print_configuration(&formats::opencode(
+                &catalog,
+                base.as_str(),
+                (!local).then_some(KEY_VARIABLE),
+                format,
+            ));
+        }
+        Command::Pi { endpoint, live } => {
+            let (base, catalog, local) = configuration_catalog(endpoint)?;
+            if live {
+                let insertion = format!("{}", json!({"baseUrl":base.as_str(),"hosted":!local}));
+                print!(
+                    "{}",
+                    include_str!("inference/pi-provider.ts").replace(
+                        "/* CANTRIP_SETTINGS */ { baseUrl: \"\", hosted: false }",
+                        &insertion,
+                    )
+                );
+                return Ok(());
+            }
+            let key = if local {
+                LOCAL_PLACEHOLDER.to_owned()
+            } else {
+                format!("${KEY_VARIABLE}")
+            };
+            return print_configuration(&formats::pi(&catalog, base.as_str(), &key));
+        }
         Command::Codex { endpoint, catalog } => return codex_setup(endpoint, catalog, json_output),
     };
     let base = endpoint.base_url()?;
@@ -92,6 +140,22 @@ pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
             model.display_name, model.model.id, protocols
         );
     }
+    Ok(())
+}
+
+fn configuration_catalog(endpoint: Endpoint) -> Result<(Url, Catalog, bool), String> {
+    let mut base = endpoint.base_url()?;
+    if base.path() == "/v1/" {
+        base.set_path("/v1");
+    }
+    let (catalog, local) = connect(&base)?;
+    Ok((base, catalog, local))
+}
+
+fn print_configuration(value: &Value) -> Result<(), String> {
+    let output = serde_json::to_string_pretty(value)
+        .map_err(|_| "Could not export the provider configuration.")?;
+    println!("{output}");
     Ok(())
 }
 
