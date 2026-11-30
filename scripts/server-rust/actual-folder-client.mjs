@@ -28,11 +28,27 @@ import { actualTaskClient } from "./actual-task-client.mjs";
 import { interruptTaskGoalTransferDependency } from "./task-goal-transfer-dependency-outage.mjs";
 import { interruptTaskGoalTransferPeer } from "./task-goal-transfer-peer-outage.mjs";
 import { actualTaskLabelClient } from "./actual-task-label-client.mjs";
+import { actualClaudeLabel } from "./actual-claude-label.mjs";
+import { actualClaudeResponses } from "./actual-claude-responses.mjs";
 import { actualInlineChatLabels } from "./actual-inline-chat-labels.mjs";
 import { actualAgentInteractionCancel } from "./actual-agent-interaction-cancel.mjs";
 import { actualProviderAuthClient } from "./actual-provider-auth-client.mjs";
 import { actualProjectChatClient } from "./actual-project-chat-client.mjs";
-import { providerTestBoundary } from "./provider-test-boundary.mjs";
+import {
+  actualCouncilSteering,
+  councilSteeringFollowUp,
+} from "./actual-council-steering.mjs";
+import {
+  actualCouncilAppMode,
+  actualCouncilDisabled,
+} from "./actual-council-app-mode.mjs";
+import { fixtureCodex } from "../worker-rust/deferred-receipt-smoke-cases.mjs";
+import {
+  disposableProviderTls,
+  providerTestBoundary,
+} from "./provider-test-boundary.mjs";
+import { councilQuotaAccounts } from "./actual-council-active-provider.mjs";
+import { taskModelProvider } from "./task-model-provider.mjs";
 import { observePostgresErrors } from "./postgres-error-observation.mjs";
 import { observeFolderLive } from "./folder-live-observation.mjs";
 import { actualGithubConversion } from "./actual-github-conversion.mjs";
@@ -145,7 +161,9 @@ function startupTimeout(name) {
 }
 const serverStartupTimeoutMs = startupTimeout("--server-startup-timeout-ms");
 const workerStartupTimeoutMs = startupTimeout("--worker-startup-timeout-ms");
-const databaseMode = option("--database") ?? "pglite";
+const databaseMode =
+  option("--database") ??
+  (process.argv.includes("--council-active-provider") ? "postgres" : "pglite");
 const sharedPair = option("--server-pair");
 // A test-owned service can run on the host when the product runs in a guest.
 const externalRedisUrl = process.env.CANTRIP_TEST_EXTERNAL_REDIS_URL;
@@ -349,6 +367,8 @@ const runTaskProduct =
   taskGoalProviderTransfer;
 const providerAuth = process.argv.includes("--provider-auth");
 const taskLabel = process.argv.includes("--task-label");
+const claudeLabel = process.argv.includes("--claude-label");
+const claudeResponses = process.argv.includes("--claude-responses");
 const inlineChatLabels = process.argv.includes("--inline-chat-labels");
 const approvalCancellation = process.argv.includes("--approval-cancellation");
 const remoteSurfaces = process.argv.includes("--remote-surfaces");
@@ -369,6 +389,8 @@ const singleProduct =
   workerLinkRenewal ||
   providerAuth ||
   taskLabel ||
+  claudeLabel ||
+  claudeResponses ||
   inlineChatLabels ||
   approvalCancellation ||
   process.argv.includes("--production-server") ||
@@ -412,6 +434,81 @@ const githubConversion =
 const liveTaskDiagnostics =
   process.argv.includes("--task-diagnostics") ||
   process.argv.includes("--postgres-errors");
+const councilHistory = process.argv.includes("--council-history");
+const councilPeerMessages = process.argv.includes("--council-peer-messages");
+const councilAutomations = process.argv.includes("--council-automations");
+const councilNotifications = process.argv.includes("--council-notifications");
+const councilProviderRecovery = process.argv.includes(
+  "--council-provider-recovery",
+);
+const councilProviderBlocked = process.argv.includes(
+  "--council-provider-blocked",
+);
+const councilProviderStop = process.argv.includes("--council-provider-stop");
+const councilProviderExhausted = process.argv.includes(
+  "--council-provider-exhausted",
+);
+const councilActiveProvider = process.argv.includes(
+  "--council-active-provider",
+);
+const councilCheckpointFallback = process.argv.includes(
+  "--council-checkpoint-fallback",
+);
+const councilProviderTest =
+  councilProviderRecovery ||
+  councilProviderBlocked ||
+  councilProviderStop ||
+  councilProviderExhausted;
+const councilRoutineAuthoring = process.argv.includes(
+  "--council-routine-authoring",
+);
+const councilSteeredApprovals = process.argv.includes(
+  "--council-steered-approvals",
+);
+const councilProjectApprovals =
+  councilSteeredApprovals ||
+  process.argv.includes("--council-project-approvals");
+const councilProjectControls = process.argv.includes(
+  "--council-project-controls",
+);
+const councilProjectSteeringRace = process.argv.includes(
+  "--council-project-steering-race",
+);
+const councilProjectReplyWithoutHistory = process.argv.includes(
+  "--council-project-reply-without-history",
+);
+const councilProjectSteering =
+  councilProjectSteeringRace ||
+  councilProjectReplyWithoutHistory ||
+  process.argv.includes("--council-project-steering");
+const councilProjectCreation =
+  councilProjectControls || process.argv.includes("--council-project-creation");
+const councilProjectMessages =
+  councilProjectApprovals ||
+  councilProjectCreation ||
+  councilProjectSteering ||
+  process.argv.includes("--council-project-messages");
+const councilLaunchMobile = process.argv.includes("--council-launch-mobile");
+const councilLaunch =
+  councilLaunchMobile || process.argv.includes("--council-launch");
+const councilDisabled = process.argv.includes("--council-disabled");
+const councilLifecycle = process.argv.includes("--council-agent-lifecycle");
+const councilMcpSetup = process.argv.includes("--council-mcp-setup");
+const councilAccountInventory = process.argv.includes(
+  "--council-account-inventory",
+);
+const councilInventory =
+  councilAccountInventory ||
+  councilProjectMessages ||
+  process.argv.includes("--council-inventory");
+const councilHistoryRedaction = process.argv.includes(
+  "--council-history-redaction",
+);
+const councilCompaction =
+  councilHistoryRedaction || process.argv.includes("--council-compaction");
+const councilBrowserHistory = process.argv.includes(
+  "--council-browser-history",
+);
 const fullServerLogs =
   cantripOsSurfaces ||
   cantripOsSourceBackup ||
@@ -486,7 +583,15 @@ async function flow(
   nativeProbeBinary,
   directBrokerBinary,
 ) {
-  const context = await browser.newContext();
+  const context = await browser.newContext(
+    councilLaunchMobile
+      ? {
+          isMobile: true,
+          hasTouch: true,
+          viewport: { width: 412, height: 839 },
+        }
+      : undefined,
+  );
   const page = await context.newPage();
   const taskOutcomeOrderKind = ["goal", "round"].find((kind) =>
     process.argv.includes(`--task-${kind}-outcome-order`),
@@ -551,6 +656,19 @@ async function flow(
   const resumeAckFile = sharedQueueInterruption?.startsWith("resume-ack")
     ? path.join(dataDirectory, "test-queue-resume-ack")
     : undefined;
+  const coldCouncilSteer = process.argv.includes(
+    "--council-steering-cold-recovery",
+  );
+  const councilSteerFault = coldCouncilSteer
+    ? "council-steer-cold-recovery"
+    : process.argv.includes("--council-steering-dropped-reply")
+      ? "council-steer-dropped-reply"
+      : process.argv.includes("--council-steering-race")
+        ? "council-steer-completion"
+        : undefined;
+  const councilSteerTrace = councilSteerFault
+    ? path.join(root, `${councilSteerFault}-${fixture.kind}.jsonl`)
+    : undefined;
   if (dataDirectory !== canonicalDataDirectory) {
     await mkdir(canonicalDataDirectory, { recursive: true });
     // SkillManager returns lexical account paths; native discovery returns
@@ -570,6 +688,20 @@ async function flow(
         path.join(root, fixture.kind, "provider-test-boundary"),
       )
     : undefined;
+  const activeQuotaTls = councilActiveProvider
+    ? await disposableProviderTls(
+        path.join(root, fixture.kind, "council-quota-tls"),
+        "127.0.0.1",
+        "IP:127.0.0.1",
+      )
+    : undefined;
+  const activeQuotaModel = activeQuotaTls
+    ? await taskModelProvider({
+        observeStreams: true,
+        chatgptAccounts: councilQuotaAccounts,
+        tls: activeQuotaTls,
+      })
+    : undefined;
   let worker, tunnel, productFailed;
   const startWorker = async (
     enrollmentCode,
@@ -580,6 +712,8 @@ async function flow(
       taskGoalProviderTransfer ||
       providerAuth ||
       taskLabel ||
+      claudeLabel ||
+      claudeResponses ||
       inlineChatLabels ||
       approvalCancellation ||
       remoteSurfaces ||
@@ -614,6 +748,7 @@ async function flow(
           ...(workerLinkRenewal ||
           providerAuth ||
           taskLabel ||
+          claudeResponses ||
           inlineChatLabels ||
           approvalCancellation ||
           remoteSurfaces ||
@@ -987,7 +1122,58 @@ async function flow(
     );
     if (process.argv.includes("--postgres-errors"))
       await observePostgresErrors(fixture, page);
-    await startWorker(enrollment.code);
+    const councilSteerProxy = councilSteerTrace
+      ? await fixtureCodex(root, process.env.CANTRIP_CODEX_BIN, {
+          scenario: councilSteerFault,
+          marker: councilSteerTrace,
+          input: councilSteeringFollowUp,
+        })
+      : undefined;
+    const checkpointFallbackTrace = councilCheckpointFallback
+      ? path.join(root, "council-checkpoint-fallback.jsonl")
+      : undefined;
+    const quotaCodex = activeQuotaModel
+      ? await fixtureCodex(root, process.env.CANTRIP_CODEX_BIN, {
+          scenario: checkpointFallbackTrace
+            ? "council-checkpoint-fallback"
+            : "passthrough",
+          marker: checkpointFallbackTrace,
+          chatgptBaseUrl: new URL("/backend-api/", activeQuotaModel.baseUrl)
+            .href,
+        })
+      : undefined;
+    const councilWorkerEnvironment = quotaCodex
+      ? {
+          CANTRIP_CODEX_BIN: quotaCodex,
+          CODEX_CA_CERTIFICATE: activeQuotaTls.caPath,
+          SSL_CERT_FILE: activeQuotaTls.caPath,
+          HTTPS_PROXY: "http://127.0.0.1:1",
+          HTTP_PROXY: "http://127.0.0.1:1",
+          NO_PROXY: "127.0.0.1,localhost,::1",
+        }
+      : councilSteerProxy
+        ? { CANTRIP_CODEX_BIN: councilSteerProxy }
+        : {};
+    const accountSkillHome = councilAccountInventory
+      ? path.join(dataDirectory, "account-skill-home")
+      : undefined;
+    if (accountSkillHome) {
+      const skill = path.join(
+        accountSkillHome,
+        "skills",
+        "council-release-playbook",
+      );
+      await mkdir(skill, { recursive: true });
+      await writeFile(
+        path.join(skill, "SKILL.md"),
+        "---\nname: council-release-playbook\ndescription: Private fixture for checking a Council release.\n---\n\nConfirm the release identifier.\n",
+      );
+    }
+    await startWorker(enrollment.code, {
+      environment: accountSkillHome
+        ? { ...councilWorkerEnvironment, CODEX_HOME: accountSkillHome }
+        : councilWorkerEnvironment,
+    });
     await eventually(workers, (workers) => {
       assert.equal(workers.length, 1);
       assert.equal(workers[0].workerId, workerId);
@@ -1009,6 +1195,174 @@ async function flow(
       (fixture.workerFixture ?? fixture).server.origin,
     );
     assert.ok(credential);
+    if (councilDisabled) {
+      await actualCouncilDisabled({
+        page,
+        result,
+        appOrigin: vite.resolvedUrls.local[0],
+      });
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (
+      process.argv.includes("--council-steering") ||
+      process.argv.includes("--council-agent-tools") ||
+      process.argv.includes("--council-app-mode") ||
+      process.argv.includes("--council-memory") ||
+      councilHistory ||
+      councilPeerMessages ||
+      councilInventory ||
+      councilMcpSetup ||
+      councilLifecycle ||
+      councilLaunch ||
+      councilCompaction ||
+      councilBrowserHistory ||
+      councilAutomations ||
+      councilNotifications ||
+      councilProviderTest ||
+      councilActiveProvider ||
+      councilRoutineAuthoring ||
+      councilSteerTrace
+    ) {
+      await actualCouncilSteering({
+        page,
+        workerId,
+        result,
+        testCreation: process.argv.includes("--council-agent-tools"),
+        peerAppOrigin: councilPeerMessages
+          ? vite.resolvedUrls.local[0]
+          : undefined,
+        historyFixture: councilHistory ? fixture : undefined,
+        notificationsAppOrigin: councilNotifications
+          ? vite.resolvedUrls.local[0]
+          : undefined,
+        providerRecovery: councilProviderTest
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              initiallyBlocked: councilProviderBlocked || councilProviderStop,
+              stopBlockedRecovery: councilProviderStop,
+              exhaustAlternate: councilProviderExhausted,
+            }
+          : undefined,
+        activeQuota: councilActiveProvider
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              databaseUrl: fixture.environment.DATABASE_URL,
+              model: activeQuotaModel,
+              workerDirectory: dataDirectory,
+              checkpointFallbackTrace,
+              restartWorker: async () => {
+                const previous = worker.child.pid;
+                await stopWorker();
+                const replacement = await startWorker(undefined, {
+                  environment: councilWorkerEnvironment,
+                });
+                assert.notEqual(replacement.child.pid, previous);
+              },
+            }
+          : undefined,
+        routineAuthoring: councilRoutineAuthoring
+          ? vite.resolvedUrls.local[0]
+          : undefined,
+        automations: councilAutomations
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              stopWorker,
+              startWorker,
+              workers,
+            }
+          : undefined,
+        mcpSetupRoot: councilMcpSetup ? root : undefined,
+        launch: councilLaunch
+          ? {
+              mobile: councilLaunchMobile,
+              appOrigin: vite.resolvedUrls.local[0],
+              fixture,
+              root,
+              cliBinary,
+              restartPrimary: async () => {
+                const previous = worker.child.pid;
+                await stopWorker();
+                const replacement = await startWorker();
+                assert.notEqual(replacement.child.pid, previous);
+              },
+            }
+          : undefined,
+        lifecycle: councilLifecycle
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              workerDirectory: dataDirectory,
+            }
+          : undefined,
+        inventory: councilInventory
+          ? {
+              fixture,
+              root,
+              cliBinary,
+              accountMetadata: councilAccountInventory,
+              projectMessages: councilProjectMessages,
+              projectApprovals: councilProjectApprovals,
+              steeredApprovals: councilSteeredApprovals,
+              projectCreation: councilProjectCreation,
+              projectControls: councilProjectControls,
+              projectSteering: councilProjectSteering,
+              projectSteeringRace: councilProjectSteeringRace,
+              projectReplyWithoutHistory: councilProjectReplyWithoutHistory,
+            }
+          : undefined,
+        compaction: councilCompaction
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              fixture,
+              redact: councilHistoryRedaction,
+              restartWorker: async () => {
+                const previous = worker.child.pid;
+                await stopWorker();
+                const replacement = await startWorker();
+                assert.notEqual(replacement.child.pid, previous);
+              },
+            }
+          : undefined,
+        browserHistory: councilBrowserHistory
+          ? {
+              appOrigin: vite.resolvedUrls.local[0],
+              serverOrigin: fixture.server.origin,
+              stopWorker,
+            }
+          : undefined,
+        memoryAppOrigin: process.argv.includes("--council-memory")
+          ? vite.resolvedUrls.local[0]
+          : undefined,
+        raceMarker:
+          councilSteerFault === "council-steer-completion"
+            ? councilSteerTrace
+            : undefined,
+        dropReplyMarker:
+          coldCouncilSteer ||
+          councilSteerFault === "council-steer-dropped-reply"
+            ? councilSteerTrace
+            : undefined,
+        coldRecovery: coldCouncilSteer
+          ? {
+              crashWorker,
+              restartWorker: () =>
+                startWorker(undefined, {
+                  environment: { CANTRIP_CODEX_BIN: councilSteerProxy },
+                }),
+            }
+          : undefined,
+      });
+      if (process.argv.includes("--council-app-mode")) {
+        await actualCouncilAppMode({
+          page,
+          result,
+          appOrigin: vite.resolvedUrls.local[0],
+          workerId,
+        });
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (providerAuth) {
       await actualProviderAuthClient({
         page,
@@ -1069,6 +1423,30 @@ async function flow(
     result.steps.push(
       "existing project client encrypts label and full worker creates a real managed directory",
     );
+    if (claudeResponses) {
+      await actualClaudeResponses({
+        page,
+        workerId,
+        projectId: first.id,
+        workerDirectory: dataDirectory,
+        result,
+        diagnostics: () => worker.diagnostics(),
+      });
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (claudeLabel) {
+      await actualClaudeLabel({
+        page,
+        workerId,
+        projectId: first.id,
+        workerDirectory: dataDirectory,
+        result,
+        diagnostics: () => worker.diagnostics(),
+      });
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (taskLabel) {
       await actualTaskLabelClient({
         fixture,
@@ -2021,6 +2399,7 @@ async function flow(
       ["worker", stopWorker],
       ["tunnel", () => tunnel?.close()],
       ["provider boundary", () => providerBoundary?.close()],
+      ["Council quota model", () => activeQuotaModel?.close()],
       [
         "browser context",
         async () => {
@@ -2066,7 +2445,10 @@ try {
   const usesNative = runtimeCases.some((kinds) => kinds.includes("rust"));
   const executable = !usesNative
     ? undefined
-    : liveTaskDiagnostics
+    : liveTaskDiagnostics ||
+        councilHistory ||
+        councilCompaction ||
+        councilProjectReplyWithoutHistory
       ? await buildRustExample("http-sql-fixture")
       : (process.env.CANTRIP_TEST_SERVER_BINARY ?? (await buildRustServer()));
   if (
@@ -2182,9 +2564,25 @@ try {
       databaseMode,
       startupTimeoutMs: serverStartupTimeoutMs,
       providerAuthDrain: true,
-      liveSqlFixture: liveTaskDiagnostics,
+      liveSqlFixture:
+        liveTaskDiagnostics || councilHistory || councilCompaction,
       environment: {
         CANTRIP_AUTH_MODE: "accounts",
+        ...(process.argv.includes("--council-memory") ||
+        councilBrowserHistory ||
+        councilCompaction ||
+        councilAutomations ||
+        councilNotifications ||
+        councilProviderTest ||
+        councilActiveProvider ||
+        councilRoutineAuthoring ||
+        councilMcpSetup ||
+        councilLifecycle ||
+        councilPeerMessages ||
+        councilProjectMessages
+          ? { CANTRIP_COUNCIL_ENABLED: "true" }
+          : {}),
+        ...(councilDisabled ? { CANTRIP_COUNCIL_ENABLED: "false" } : {}),
         // Retained-session product flows use the normal server lifetime. The
         // short HTTP fixture lifetime can expire during an emulated restart.
         CANTRIP_SESSION_TTL_SECONDS: String(30 * 24 * 60 * 60),

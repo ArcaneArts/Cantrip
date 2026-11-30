@@ -47,6 +47,9 @@ impl EventSink {
             .cloned()
             .unwrap_or_else(|| json!("Review the attached files and respond to the user."));
         let mut command = json!({"type":"chat.turn","executionProfile":if e["contextKind"]=="standalone" {"standalone-chat"}else if e.get("osExecution").is_some(){"cantrip-os"}else{"ide"},"contextKind":e["contextKind"],"chatId":e["chatId"],"clientMessageId":t.user_message["id"],"cwd":e["cwd"],"executionLaneId":e["executionLaneId"],"worktreeId":e["worktreeId"],"scratchRootId":e["scratchRootId"],"rootKind":e["rootKind"],"threadId":thread,"isPrimary":e["isPrimary"],"worktreeMode":e["worktreeMode"],"worktreePolicy":e["worktreePolicy"],"policyProjectId":e["projectId"],"policies":t.effective_policies,"standalonePolicies":t.standalone_policies,"model":runtime["model"],"provider":runtime["provider"],"permissionProfileId":managed_console::permission_profile(e)["effectiveId"],"planMode":t.turn_plan_mode,"mcpServers":t.mcp_servers,"automationPaused":e["automationPaused"]});
+        if let Some(agent) = e.get("councilAgent") {
+            command["councilAgent"] = agent.clone();
+        }
         if let Some(job) = t.options.get("initialLabel") {
             let mut state = self.turn_state.lock().unwrap();
             if !state.initial_label_sent {
@@ -116,16 +119,14 @@ impl EventSink {
         } else {
             Vec::new()
         });
-        command["subagentDefaults"] = if let Some(child) = self
-            .subagent
-            .as_ref()
-            .filter(|_| e["contextKind"] == "project")
-        {
-            json!({"model":child["model"],"provider":child["provider"]})
-        } else {
-            Value::Null
-        };
-        if e["contextKind"] == "project"
+        let supports_subagents = e["contextKind"] == "project" || e.get("councilAgent").is_some();
+        command["subagentDefaults"] =
+            if let Some(child) = self.subagent.as_ref().filter(|_| supports_subagents) {
+                json!({"model":child["model"],"provider":child["provider"]})
+            } else {
+                Value::Null
+            };
+        if (e["contextKind"] == "project" || !command["subagentDefaults"].is_null())
             && t.attributed_worker.as_ref().is_some_and(|v| {
                 v["codexRuntime"]["nativeSubagents"]["available"] == true
                     && v["codexRuntime"]["nativeSubagents"]["protocolVersion"] == 1

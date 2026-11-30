@@ -9,7 +9,8 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use cantrip_history::{canonical::open_message, content::Encryption};
-use cantrip_wire::{Value, value::json};
+use cantrip_wire::{JsString, Value, value::json};
+use std::time::Duration;
 
 pub(in crate::codex::turn) const METHOD: &str = "turn/steer";
 
@@ -157,13 +158,24 @@ impl Turns {
         } else {
             None
         };
-        let result = dispatch(&active, &selected, params, receipt.as_ref(), || {
-            ensure!(
-                self.key(command)? == key,
-                "The worker binding changed during Chat steering."
-            );
-            signal.check()
-        })
+        let recoverable_queue = command["queueClaim"].is_object()
+            && active_binding.is_some_and(|(binding, _)| {
+                binding.council || control["recoverQueueSteer"] == true
+            });
+        let result = dispatch(
+            &active,
+            &selected,
+            params,
+            receipt.as_ref(),
+            recoverable_queue,
+            || {
+                ensure!(
+                    self.key(command)? == key,
+                    "The worker binding changed during Chat steering."
+                );
+                signal.check()
+            },
+        )
         .await;
         match result {
             Ok(_) => Ok(json!({"steered":true,"turnId":selected.turn})),
@@ -253,10 +265,17 @@ impl Turns {
                 root.activation.clone(),
             )
             .await?;
-        dispatch(&active, &selected, params.clone(), Some(&receipt), || {
-            assert_view()?;
-            signal.check()
-        })
+        dispatch(
+            &active,
+            &selected,
+            params.clone(),
+            Some(&receipt),
+            false,
+            || {
+                assert_view()?;
+                signal.check()
+            },
+        )
         .await
     }
 }
@@ -266,8 +285,13 @@ async fn dispatch(
     selected: &Selection,
     params: Value,
     receipt: Option<&Receipt<'_>>,
+    recoverable_queue: bool,
     assert_current: impl FnOnce() -> Result<()>,
 ) -> Result<Value> {
+    let client = params["clientUserMessageId"]
+        .as_js_string()
+        .filter(|client| recoverable_queue && !client.is_empty())
+        .cloned();
     if let Some(receipt) = receipt
         && let Err(error) = receipt.dispatch().await
     {
@@ -291,9 +315,12 @@ async fn dispatch(
         Ok(request) => request,
         Err(error) => {
             if let Some(receipt) = receipt {
-                receipt
-                    .rejected(&json!({"code":-32000,"message":"The steer was not forwarded."}))
-                    .await?;
+                let proof = json!({"code":-32000,"message":"The steer was not forwarded."});
+                if recoverable_queue {
+                    receipt.rejected_steer_target_ended(&proof).await?;
+                } else {
+                    receipt.rejected(&proof).await?;
+                }
             }
             return Err(error);
         }
@@ -310,16 +337,111 @@ async fn dispatch(
                 && let Some(native) = native_error(&error)
             {
                 if let Some(receipt) = receipt {
-                    receipt.rejected(native).await?;
+                    if recoverable_queue && native_target_ended(native, &selected.turn) {
+                        receipt.rejected_steer_target_ended(native).await?;
+                    } else {
+                        receipt.rejected(native).await?;
+                    }
                 }
                 return Err(error);
             }
             if let Some(receipt) = receipt {
+                if let Some(client) = client.as_ref()
+                    && let Some(item) = observed_input(selected, client).await
+                {
+                    let reply = json!({"turnId":selected.turn});
+                    receipt
+                        .applied(
+                            &json!({"result":reply,"observedInput":json!({"itemId":item,"clientUserMessageId":client})}),
+                            None,
+                        )
+                        .await?;
+                    return Ok(reply);
+                }
                 receipt.uncertain().await?;
             }
             bail!("Codex could not confirm steering for the selected turn.");
         }
     }
+}
+
+async fn observed_input(selected: &Selection, client: &JsString) -> Option<JsString> {
+    observed_inputs(
+        &selected.runtime,
+        &selected.thread,
+        &selected.turn,
+        &[client.clone()],
+    )
+    .await
+    .first()?
+    .get("itemId")?
+    .as_js_string()
+    .cloned()
+}
+
+pub(in crate::codex) async fn observed_inputs(
+    runtime: &super::Runtime,
+    thread: &JsString,
+    turn: &JsString,
+    clients: &[JsString],
+) -> Vec<Value> {
+    // An exact native item is positive evidence. Missing pages, an unavailable
+    // runtime, or an absent item cannot authorize another submission.
+    let mut cursor = Value::Null;
+    let mut found = Vec::new();
+    for _ in 0..4 {
+        let Ok(Some(page)) = runtime
+            .request(
+                "thread/items/list".into(),
+                Some(json!({"threadId":thread,"turnId":turn,
+                    "cursor":cursor,"limit":128,"sortDirection":"desc"})),
+                Some(Duration::from_secs(3)),
+                None,
+            )
+            .await
+        else {
+            break;
+        };
+        if let Some(entries) = page["data"].as_array() {
+            found.extend(entries.iter().filter_map(|entry| {
+                let item = &entry["item"];
+                let client = item["clientId"].as_js_string()?;
+                let item_id = item["id"].as_js_string().filter(|id| !id.is_empty())?;
+                (entry["turnId"].as_js_string() == Some(turn)
+                    && item["type"] == "userMessage"
+                    && clients.contains(client))
+                .then(|| json!({"itemId":item_id,"clientUserMessageId":client}))
+            }));
+        }
+        if clients.iter().all(|client| {
+            found
+                .iter()
+                .any(|entry| entry["clientUserMessageId"].as_js_string() == Some(client))
+        }) {
+            break;
+        }
+        let Some(next) = page["nextCursor"].as_js_string() else {
+            break;
+        };
+        if cursor.as_js_string() == Some(next) {
+            break;
+        }
+        cursor = json!(next);
+    }
+    found
+}
+
+fn native_target_ended(error: &Value, expected: &cantrip_wire::JsString) -> bool {
+    // The bundled App Server rejects these requests before accepting input.
+    // Other RPC errors and missing replies cannot prove the steer was unused.
+    error["code"] == json!(-32600)
+        && error["message"].as_str().is_some_and(|message| {
+            message == "no active turn to steer"
+                || message.starts_with(&format!(
+                    "expected active turn id `{}` but found `",
+                    expected.lossy()
+                ))
+        })
 }
 
 pub(in crate::codex::turn) fn native_error(error: &anyhow::Error) -> Option<&Value> {

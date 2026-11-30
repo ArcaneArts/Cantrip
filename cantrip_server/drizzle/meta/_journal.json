@@ -2024,6 +2024,244 @@
       "when": 1794457027747,
       "tag": "0288_task_provider_transfer_eligibility",
       "breakpoints": true
+    },
+    {
+      "idx": 289,
+      "version": "7",
+      "when": 1795572660000,
+      "tag": "0289_stopped_agent_chat_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 290,
+      "version": "7",
+      "when": 1795580042638,
+      "tag": "0290_external_mcp_integrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 291,
+      "version": "7",
+      "when": 1795582670804,
+      "tag": "0291_council_account_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 292,
+      "version": "7",
+      "when": 1795583300253,
+      "tag": "0292_council_agent_roster",
+      "breakpoints": true
+    },
+    {
+      "idx": 293,
+      "version": "7",
+      "when": 1795584067532,
+      "tag": "0293_external_mcp_operation_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 294,
+      "version": "7",
+      "when": 1795586488481,
+      "tag": "0294_external_mcp_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 295,
+      "version": "7",
+      "when": 1795588126182,
+      "tag": "0295_external_mcp_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 296,
+      "version": "7",
+      "when": 1795588793000,
+      "tag": "0296_council_fast_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 297,
+      "version": "7",
+      "when": 1795589600000,
+      "tag": "0297_council_history_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 298,
+      "version": "7",
+      "when": 1795592880000,
+      "tag": "0298_council_history_redaction",
+      "breakpoints": true
+    },
+    {
+      "idx": 299,
+      "version": "7",
+      "when": 1795595580000,
+      "tag": "0299_council_project_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 300,
+      "version": "7",
+      "when": 1795596840000,
+      "tag": "0300_council_project_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 301,
+      "version": "7",
+      "when": 1795599300000,
+      "tag": "0301_council_project_request_forwarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 302,
+      "version": "7",
+      "when": 1795600260000,
+      "tag": "0302_council_project_creations",
+      "breakpoints": true
+    },
+    {
+      "idx": 303,
+      "version": "7",
+      "when": 1795601400000,
+      "tag": "0303_council_project_task_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 304,
+      "version": "7",
+      "when": 1795602720000,
+      "tag": "0304_council_project_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 305,
+      "version": "7",
+      "when": 1795603380000,
+      "tag": "0305_council_project_steering",
+      "breakpoints": true
+    },
+    {
+      "idx": 306,
+      "version": "7",
+      "when": 1795604700000,
+      "tag": "0306_council_peer_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 307,
+      "version": "7",
+      "when": 1795605840000,
+      "tag": "0307_council_task_dispatches",
+      "breakpoints": true
+    },
+    {
+      "idx": 308,
+      "version": "7",
+      "when": 1795606380000,
+      "tag": "0308_council_task_interactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 309,
+      "version": "7",
+      "when": 1795607580000,
+      "tag": "0309_council_peer_lineage",
+      "breakpoints": true
+    },
+    {
+      "idx": 310,
+      "version": "7",
+      "when": 1795608120000,
+      "tag": "0310_council_steered_interactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 311,
+      "version": "7",
+      "when": 1795609680000,
+      "tag": "0311_council_protected_project_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 312,
+      "version": "7",
+      "when": 1795610700000,
+      "tag": "0312_council_automation_targets",
+      "breakpoints": true
+    },
+    {
+      "idx": 313,
+      "version": "7",
+      "when": 1795611780000,
+      "tag": "0313_council_automation_mutations",
+      "breakpoints": true
+    },
+    {
+      "idx": 314,
+      "version": "7",
+      "when": 1795612800000,
+      "tag": "0314_council_message_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 315,
+      "version": "7",
+      "when": 1795615290000,
+      "tag": "0315_council_provider_recoveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 316,
+      "version": "7",
+      "when": 1795617990000,
+      "tag": "0316_council_live_provider_switches",
+      "breakpoints": true
+    },
+    {
+      "idx": 317,
+      "version": "7",
+      "when": 1795621260000,
+      "tag": "0317_council_checkpoint_fallback",
+      "breakpoints": true
+    },
+    {
+      "idx": 318,
+      "version": "7",
+      "when": 1795624660000,
+      "tag": "0318_council_agent_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 319,
+      "version": "7",
+      "when": 1795660748000,
+      "tag": "0319_council_model_configuration",
+      "breakpoints": true
+    },
+    {
+      "idx": 320,
+      "version": "7",
+      "when": 1795778400000,
+      "tag": "0320_claude_code_worker_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 321,
+      "version": "7",
+      "when": 1795786800000,
+      "tag": "0321_claude_code_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 322,
+      "version": "7",
+      "when": 1795786900000,
+      "tag": "0322_automatic_chat_model_selection",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { workerInferenceQueryKey } from "./worker-inference";
 import { publishFileChangeActivity } from "./file-change-activity";
+import { invalidatePendingWorkerInventory } from "./api/worker-wire";
 import {
   chatMessageSchema,
   codeGraphProjectStatusSchema,
@@ -81,6 +82,8 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
     }
     case "server":
       return [["server-bootstrap"]];
+    case "council-notification":
+      return [["council-notifications"]];
     case "account-session":
       return [["account-sessions"]];
     case "account-resource-usage":
@@ -130,6 +133,12 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
           ]
         : [["projects"], ["project-workspaces"]];
     case "project-automation":
+      if (event.scope.kind === "chat") {
+        return [
+          ["council-automations", event.scope.chatId],
+          ["council-automation-runs", event.scope.chatId],
+        ];
+      }
       return projectId
         ? [["project-automations", projectId]]
         : [["project-automations"]];
@@ -173,6 +182,7 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
           ]
         : [["project-github-conversion"], ["projects"]];
     case "project-tab-layout":
+      if (event.payload?.kind === "workspace-ownership") return [];
       return projectId
         ? [["project-tab-layout", projectId]]
         : event.scope.kind === "current-user"
@@ -180,9 +190,12 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
           : [];
     case "worktree":
       return projectId
-        ? [["worktrees", projectId]]
+        ? [
+            ["worktrees", projectId],
+            ["run-configurations", projectId],
+          ]
         : event.scope.kind === "current-user"
-          ? [["worktrees"]]
+          ? [["worktrees"], ["run-configurations"]]
           : [];
     case "worktree-status":
       return projectId
@@ -253,6 +266,7 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
         : event.scope.kind === "chat"
           ? [
               ["standalone-chats"],
+              ["council", "chat", event.scope.chatId],
               ["messages", event.scope.chatId],
               ["chat-runtime-selection", event.scope.chatId],
               ["native-settings", event.scope.chatId],
@@ -260,7 +274,12 @@ export function appLiveEventQueryKeys(event: AppLiveEvent): QueryKey[] {
               ["task-dashboard", event.scope.chatId],
             ]
           : event.scope.kind === "current-user"
-            ? [["chats"], ["standalone-chats"], ["archived-standalone-chats"]]
+            ? [
+                ["chats"],
+                ["standalone-chats"],
+                ["archived-standalone-chats"],
+                ["council"],
+              ]
             : [];
     case "task":
       return projectId
@@ -444,6 +463,7 @@ export function appLiveScopeQueryKeys(scope: AppLiveScope): QueryKey[] {
   switch (scope.kind) {
     case "current-user":
       return [
+        ["council-notifications"],
         ["worker-inference"],
         ["project-alert-counts"],
         ["project-alerts"],
@@ -512,6 +532,7 @@ export function appLiveScopeQueryKeys(scope: AppLiveScope): QueryKey[] {
     case "chat":
       return [
         ["standalone-chats"],
+        ["council", "chat", scope.chatId],
         ["chat-sync", scope.chatId],
         ["chat-runtime-selection", scope.chatId],
         ["native-settings", scope.chatId],
@@ -543,6 +564,31 @@ function uniqueQueryKeys(keys: QueryKey[]): QueryKey[] {
 const MAX_DIRECT_OBSERVATION_STATE = 4_096;
 const PROVISIONAL_MESSAGE_SEQUENCE_BASE =
   Number.MAX_SAFE_INTEGER - MAX_DIRECT_OBSERVATION_STATE;
+
+// Recover every family the worker stream can affect. A gap can include events
+// from projects the worker has yet to report.
+const workerObservationRecoveryFamilies = new Set([
+  "explorer-directory",
+  "explorer-directory-commits",
+  "explorer-file",
+  "project-repository-stats",
+  "worktrees",
+  "worktree-status",
+  "worktree-history",
+  "task-git-changes",
+  "git-graph-snapshot",
+  "git-graph-metrics",
+  "git-graph-commit-overlay",
+  "git-operation",
+  "terminals",
+  "run-configuration-runtimes",
+  "codegraph",
+  "run-configurations",
+  "run-configuration-secrets",
+  "run-configuration",
+  "messages",
+  "message-history",
+]);
 
 interface ProvisionalMessageState {
   chatId: string;
@@ -813,15 +859,17 @@ export class AppLiveQueryBridge {
       this.#provisionalInference.delete(key);
     }
     if (mode === "unbounded") {
-      if (this.#coalescedFlushTimer) {
-        clearTimeout(this.#coalescedFlushTimer);
-        this.#coalescedFlushTimer = null;
+      for (const [id, key] of this.#pendingKeys) {
+        if (workerObservationRecoveryFamilies.has(String(key[0])))
+          this.#pendingKeys.delete(id);
       }
-      this.#pendingKeys.clear();
-      await this.#queryClient.invalidateQueries();
-      return;
+      this.#enqueueInvalidations(
+        Array.from(workerObservationRecoveryFamilies, (family) => [family]),
+        false,
+      );
+    } else {
+      this.#enqueueInvalidations(uniqueQueryKeys(queryKeys), false);
     }
-    this.#enqueueInvalidations(uniqueQueryKeys(queryKeys), false);
     if (this.#coalescedFlushTimer) {
       clearTimeout(this.#coalescedFlushTimer);
       this.#coalescedFlushTimer = null;
@@ -831,6 +879,8 @@ export class AppLiveQueryBridge {
 
   handleEvent(event: AppLiveEvent): void {
     this.#receivedEventCount += 1;
+    if (event.resource === "worker" || event.resource === "worker-availability")
+      invalidatePendingWorkerInventory();
     const worktreeStatus = this.#applyWorktreeStatusEvent(event);
     const directlyApplied =
       this.#applyChatMessageEvent(event) ||
@@ -1659,6 +1709,7 @@ export class AppLiveQueryBridge {
       }
     }
     if (scopes.some(({ kind }) => kind === "current-user")) {
+      invalidatePendingWorkerInventory();
       this.#providerAuthRevisions.clear();
     }
     const keys = uniqueQueryKeys(scopes.flatMap(appLiveScopeQueryKeys));

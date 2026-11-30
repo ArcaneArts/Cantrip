@@ -19,6 +19,7 @@ use crate::{
         guest_environment::Environment,
         managed::{Runtime, WeakRuntime, Worker},
         observation::{home, provider},
+        provider_errors::surround,
         revocation::{Resource, Target as RevocationTarget},
         suspension_store::{self, Opened, Store},
         task_pause::{Latch, Root},
@@ -37,7 +38,7 @@ use crate::{
     provider_access::Access,
     routing::Registry,
 };
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use cantrip_wire::{JsString, Value, payload_digest, value::json};
 use std::sync::OnceLock;
 use std::{
@@ -203,13 +204,34 @@ impl Ensurer {
                         .find(|entry| entry["id"].as_js_string() == Some(turn))
                 })
                 .map_or(Value::Null, |entry| entry["status"].clone());
-            result["recovery"] = checked(
-                "nativeTurnRecoveryObservationSchema",
-                &json!({
+            let mut observed = json!({
                     "threadId": prepared.thread.id(), "runtimeGeneration": prepared.runtime.generation(),
                     "turnId": turn, "status": status,
-                }),
-            )?;
+            });
+            let steer = &incoming["recoverySteerInputs"];
+            if let Some(clients) = steer["clientUserMessageIds"].as_array()
+                && steer["priorRuntimeGeneration"].as_str() != Some(prepared.runtime.generation())
+                && matches!(
+                    status.as_str(),
+                    Some("completed" | "failed" | "interrupted")
+                )
+            {
+                let clients = clients
+                    .iter()
+                    .filter_map(|value| value.as_js_string().cloned())
+                    .collect::<Vec<_>>();
+                observed["observedInputs"] = json!(
+                    crate::codex::turn::observed_inputs(
+                        &prepared.runtime,
+                        prepared.thread.id(),
+                        turn,
+                        &clients,
+                    )
+                    .await
+                );
+                prepared.thread.assert_current(&prepared.runtime)?;
+            }
+            result["recovery"] = checked("nativeTurnRecoveryObservationSchema", &observed)?;
         }
         self.assert_bound(&prepared.bound)?;
         Ok(result)
@@ -539,12 +561,17 @@ impl Ensurer {
             }
         };
         let provider = open_runtime_provider(&self.0.encryption, &command["provider"])?;
+        if let Some(saved) = &held
+            && session.get("councilProviderCheckpointSource").is_some()
+        {
+            home::select_council_checkpoint(&self.0.data, &scope, &provider, saved).await?;
+        }
         if let Some(defaults) = command
             .get("subagentDefaults")
             .filter(|value| value.is_object())
         {
-            if standalone || guest {
-                bail!("Custom subagents require a Host Project Chat.");
+            if (standalone && session["council"] != true) || guest {
+                bail!("Custom subagents require a Host Project Chat or Council agent.");
             }
             let child = open_runtime_provider(&self.0.encryption, &defaults["provider"])?;
             if ["id", "kind", "accountId", "credentialHomeKey"]
@@ -582,10 +609,13 @@ impl Ensurer {
         let this = self.clone();
         let retained_resource = resource.clone();
         let staged = stage.is_some();
+        let history_epoch = command["session"]["councilHistoryEpoch"]
+            .as_js_string()
+            .cloned();
         let input = Input {
             identity,
             target,
-            unbound_reuse_key: None,
+            unbound_reuse_key: history_epoch.clone(),
             replacement_settings: None,
             on_identified: None,
             on_prepared: None,
@@ -618,7 +648,7 @@ impl Ensurer {
                                 home::Source::Held,
                             )
                         };
-                        let profile = home::profile(
+                        let mut profile = home::profile(
                             &this.0.data,
                             &scope,
                             source,
@@ -629,6 +659,16 @@ impl Ensurer {
                             environment.as_deref(),
                         )
                         .await?;
+                        if command["session"]["council"] == true {
+                            // Provider recovery can retire the process for this
+                            // agent without interrupting other chats and agents.
+                            let runner =
+                                payload_digest(&json!([json!(chat), json!(history_epoch)]));
+                            profile.id = surround("", &profile.id, &format!(":council:{runner}"));
+                            // Keep the existing Council rollout location while
+                            // adding the account's configured global skills.
+                            profile.extra_skill_roots.extend(this.0.skills.clone());
+                        }
                         this.assert_bound(&bound)?;
                         let codex_home = profile.codex_home.clone();
                         let attached = held.as_ref().and_then(|saved| {
@@ -716,6 +756,13 @@ impl Ensurer {
                             };
                             let mut operations =
                                 vec!["context.get", "tool.help", "web.read", "web.search"];
+                            if standalone && session["council"] == true {
+                                operations.extend(
+                                    crate::mcp::bindings::COUNCIL_TOOLS
+                                        .into_iter()
+                                        .map(|(operation, _)| operation),
+                                );
+                            }
                             if !standalone {
                                 operations.extend(["policy.list", "policy.read"]);
                                 operations.extend(
@@ -799,6 +846,15 @@ impl Ensurer {
                             } else {
                                 attachment.codex_configuration(&std::env::current_exe()?)?
                             };
+                            if session["council"] == true {
+                                mcp["cantrip"]["tools"] = json!({
+                                    "council_memory_read":json!({"approval_mode":"approve"}),
+                                    "council_memory_write":json!({"approval_mode":"approve"}),
+                                    "council_history_search":json!({"approval_mode":"approve"}),
+                                    "council_history_read":json!({"approval_mode":"approve"}),
+                                    "council_message_post":json!({"approval_mode":"approve"}),
+                                });
+                            }
                             if computer_use {
                                 mcp["cantrip_cua"] = attachment
                                     .computer_use_configuration(&std::env::current_exe()?, guest)?;
@@ -917,6 +973,14 @@ impl Ensurer {
                                 .await?;
                             loaded
                         };
+                        if matches!(stage, Some(HandoffStage::Destination { .. })) {
+                            profile::apply_handoff_reasoning(
+                                &runtime,
+                                &loaded,
+                                &command["model"]["reasoningEffort"],
+                            )
+                            .await?;
+                        }
                         if selection.intent == Intent::Configure || change_plan {
                             profile::apply_plan_mode(
                                 &runtime,
@@ -933,8 +997,17 @@ impl Ensurer {
                                 message.clone(),
                             );
                         }
-                        if first_message.is_some() || command["taskGoalPermissions"] == true {
-                            profile::apply_goal_permissions(
+                        // Council's shared default applies between turns while the
+                        // existing native thread retains its history.
+                        let council_turn = session["council"] == true
+                            && command["type"] == "chat.turn"
+                            && held.is_none()
+                            && !stopping;
+                        if council_turn
+                            || first_message.is_some()
+                            || command["taskGoalPermissions"] == true
+                        {
+                            profile::apply_execution_permissions(
                                 &runtime,
                                 &loaded,
                                 &command,
@@ -1158,12 +1231,20 @@ impl Ensurer {
         placement: &str,
     ) -> Result<Opened> {
         let session = &command["session"];
-        let source = json!({
+        let mut source = json!({
             "chatId":session["chatId"],"threadId":command["threadId"],
             "contextKind":session["contextKind"],"projectId":session["projectId"],
             "placementId":session[placement],"modelRouteId":command["model"]["routeId"],
             "providerAccountId":command["provider"]["accountId"],
         });
+        if let Some(previous) = session.get("councilProviderCheckpointSource") {
+            ensure!(
+                session["council"] == true,
+                "Only Council can restore a provider checkpoint."
+            );
+            source["modelRouteId"] = previous["modelRouteId"].clone();
+            source["providerAccountId"] = previous["providerAccountId"].clone();
+        }
         let store = Store::new(&self.0.data, self.0.encryption.clone());
         let id = expected["storageId"]
             .as_str()
@@ -1400,6 +1481,24 @@ impl Ensurer {
         Ok(thread.id().clone())
     }
 
+    pub(in crate::codex) fn claude_code(&self) -> crate::claude_code::Manager {
+        crate::claude_code::Manager::new(&self.0.data)
+    }
+
+    pub(in crate::codex) fn headless_admission(
+        &self,
+        bound: &(JsString, Value),
+    ) -> Result<crate::inference::admission::Manager> {
+        self.assert_bound(bound)?;
+        self.0.codex.inference_manager(
+            &bound.0,
+            bound
+                .1
+                .as_js_string()
+                .context("Unverified worker server identity")?,
+        )
+    }
+
     pub(in crate::codex) async fn label_runtime(
         &self,
         job: &Value,
@@ -1527,6 +1626,10 @@ impl Ensurer {
 
     pub(crate) async fn resolve_routing(&self, incoming: &Value) -> Result<Value> {
         self.0.routing.resolve(incoming).await
+    }
+
+    pub(crate) async fn search_council_history(&self, command: &Value) -> Result<Value> {
+        self.broker().await?.search_council_history(command).await
     }
 
     fn assert_bound(&self, identity: &(JsString, Value)) -> Result<()> {

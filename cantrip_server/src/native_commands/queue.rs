@@ -73,6 +73,8 @@ pub(super) async fn stop_autonomy(tx: &Transaction<'_>, chat: &str) -> Result<()
     tx.query("UPDATE native_command_activations SET logical_cancelled=true WHERE chat_id=$1 AND active=true",&[&chat]).await?;
     changed(tx, chat).await?;
     cancel_goal_handoffs(tx, chat).await?;
+    super::council_provider_recovery::stop(tx, chat).await?;
+    super::council_live_provider::cancel(tx, chat).await?;
     let now = crate::auth::now();
     tx.query("UPDATE native_commands SET status='rejected',rejection_code='autonomy-stopped',updated_at=$1 WHERE chat_id=$2 AND status='accepted' AND intent->>'resumeAutonomy'='true'",&[&now,&chat]).await?;
     Ok(())
@@ -120,13 +122,22 @@ pub(super) async fn settle(
     }
     let consumed = (!parent_goal || truthy(claim.get("goal_cancelled")))
         && row["status"] == "applied"
-        && truthy(row.get("protected_result"))
-        && truthy(row.get("result_digest"));
+        && ((truthy(row.get("protected_result")) && truthy(row.get("result_digest")))
+            || (row["method"] == "turn/steer"
+                && row["terminal_evidence"]["kind"] == "council-steer-observed"));
     let deferred = row["status"] == "rejected"
-        && row["rejection_code"] == "native-settings-pending"
-        && row["terminal_evidence"]
-            .get("kind")
-            .is_some_and(|k| *k == "deferred");
+        && ((row["rejection_code"] == "native-settings-pending"
+            && row["terminal_evidence"].get("kind").is_some_and(|k| *k == "deferred"))
+            || (row["method"] == "turn/steer"
+                && row["rejection_code"] == "native-steer-target-ended"
+                && truthy(row.get("activation_generation"))
+                && truthy(row.get("protected_result"))
+                && truthy(row.get("result_digest"))
+                && !tx.query(
+                    "SELECT id FROM chats WHERE id=$1 AND owner_id=$2 AND (context_kind='council'
+                      OR EXISTS(SELECT 1 FROM council_project_deliveries d WHERE d.target_chat_id=$1 AND d.queued_prompt_id=$3 AND d.steer_requested))",
+                    &[&text(&row["chat_id"])?, &text(&row["owner_id"])?, &text(&claim["prompt_id"])?],
+                ).await?.is_empty()));
     let rejected = row["status"] == "rejected" && !deferred;
     let mut applied_goal = parent_goal && row["status"] == "applied";
     if truthy(claim.get("awaiting_goal")) && !parent_goal && truthy(claim.get("operation_id")) {
@@ -171,6 +182,14 @@ pub(super) async fn settle(
             &[&state, &now, &prompt, &chat, &claim["prompt_revision"].stringify()],
         )
         .await?;
+        if consumed {
+            tx.query(
+                "UPDATE council_provider_recoveries SET phase='continued',updated_at=$3
+                   WHERE chat_id=$1 AND continuation_prompt_id=$2 AND phase='continuation-queued'",
+                &[&chat, &prompt, &now],
+            )
+            .await?;
+        }
         changed(tx, &chat).await?;
     }
     Ok(())

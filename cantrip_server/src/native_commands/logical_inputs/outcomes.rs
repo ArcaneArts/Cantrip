@@ -5,6 +5,7 @@ use crate::{
     native_commands::{
         admit::{raw_one, reject, text},
         context, queue, receipt,
+        runtime::finish_gui::GuiClosure,
     },
     wire::{Value, coercion::truthy, value::json},
 };
@@ -102,9 +103,13 @@ pub(super) async fn finish(
     worker: &str,
     root: &str,
     generation: &str,
-    status: &str,
-    transport_ended: bool,
+    closure: GuiClosure<'_>,
 ) -> Result<bool> {
+    let GuiClosure {
+        status,
+        transport_ended,
+        reply,
+    } = closure;
     let captured =
         context::read(Executor::Transaction(tx), owner, worker, root, generation).await?;
     let chat = text(&captured["chat_id"])?;
@@ -174,6 +179,7 @@ pub(super) async fn finish(
         &[&chat],
     )
     .await?;
+    let logical_status = status;
     let (status, code) = match head["status"].as_str() {
         Some("accepted") => (json!("rejected"), json!("not-dispatched")),
         Some("dispatched") => (json!("uncertain"), json!("missing-native-receipt")),
@@ -207,5 +213,14 @@ pub(super) async fn finish(
     .await?
     .unwrap_or(Value::Null);
     queue::settle(tx, &completed, None, None).await?;
+    crate::chats::council_project_results::capture_result(
+        tx,
+        &original,
+        &completed,
+        logical_status,
+        transport_ended,
+        reply,
+    )
+    .await?;
     Ok(finished)
 }

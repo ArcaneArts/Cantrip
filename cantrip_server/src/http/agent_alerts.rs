@@ -25,7 +25,7 @@ pub(super) fn failure(status: u16, code: &str, message: &str) -> Response {
         json!({"code":code,"error":message}),
     )
 }
-async fn authenticate(
+pub(super) async fn authenticate(
     service: &AuthService,
     worker: &str,
     authorization: Option<&str>,
@@ -113,6 +113,37 @@ async fn execute_operation(service: &Arc<AuthService>, owner: &str, call: &Value
         crate::auth::now().timestamp_millis(),
     )
     .map_err(|error| OperationError::new(error.status, error.code, error.message))?;
+    if matches!(
+        operation,
+        "council.list"
+            | "council.create"
+            | "council.memory.read"
+            | "council.memory.write"
+            | "council.history.search"
+            | "council.history.read"
+            | "council.inventory"
+            | "council.peer.send"
+            | "council.project.send"
+            | "council.project.chat.create"
+            | "council.project.task.create"
+            | "council.project.task.start"
+            | "council.project.interrupt"
+            | "council.automation.list"
+            | "council.automation.read"
+            | "council.automation.create"
+            | "council.automation.update"
+            | "council.mcp.setup"
+            | "council.message.post"
+    ) {
+        return super::council::execute_agent_operation(
+            service,
+            owner,
+            &context,
+            operation,
+            &call["request"]["arguments"],
+        )
+        .await;
+    }
     if operation == "context.get" {
         if context["contextKind"] != "project" {
             return Err(OperationError::new(
@@ -356,6 +387,9 @@ async fn handle_operation(
                 "run-configuration.restart" => "run-configuration.mcp.restarted",
                 "run-configuration.stop" => "run-configuration.mcp.stopped",
                 "run-configuration.delete" => "run-configuration.mcp.deleted",
+                "council.project.send" if call["request"]["arguments"]["kind"] == "resolve" => {
+                    "mcp.operation.executed"
+                }
                 _ if agent_alerts::is_mutation(operation) => "mcp.operation.mutated",
                 _ => "mcp.operation.executed",
             };

@@ -69,6 +69,7 @@ import {
   type ChatSidePanelView,
 } from "@/components/chat/chat-side-panel-state";
 import { useStickyChatScroll } from "@/components/chat/use-sticky-chat-scroll";
+import { readCouncilProjectSourceLink } from "@/components/council/use-council-project-source-link";
 import { scheduleChatComposerFocus } from "@/components/chat/chat-composer-focus";
 import { type EditingSentMessage } from "@/components/chat/chat-transcript-entries";
 import {
@@ -85,6 +86,7 @@ import {
   latestEditableUserMessage,
 } from "@/components/chat/latest-message-edit";
 import { ensureChatWorkerEncryption } from "@/lib/chat-worker-encryption";
+import { ensurePrivateLabelWorkerEncryption } from "@/lib/private-label-worker-encryption";
 import { shouldSyncChatWithExternalConsole } from "@/lib/chat-transcript-sync";
 import {
   imageInputCapabilityMessage,
@@ -235,10 +237,12 @@ export function useChatTranscriptController({
   const projectId = chat.projectId;
   const projectChatQueryKey = useMemo(
     () =>
-      capabilities.context === "standalone"
-        ? (["standalone-chats"] as const)
-        : (["chats", projectId] as const),
-    [capabilities.context, projectId],
+      capabilities.council
+        ? (["council", "chat", chat.id] as const)
+        : capabilities.context === "standalone"
+          ? (["standalone-chats"] as const)
+          : (["chats", projectId] as const),
+    [capabilities.context, capabilities.council, chat.id, projectId],
   );
   const composerDraftQueryKey = useMemo(
     () => ["chat-composer-draft", chat.id] as const,
@@ -562,8 +566,11 @@ export function useChatTranscriptController({
       stopWatching?.();
     };
   }, [chat.id, refocusOnWindowActivation, transferLocked]);
-  const fallbackModelId =
-    chat.contextKind === "standalone"
+  const fallbackModelId = capabilities.council
+    ? (settings?.preferences.defaultCouncilModelId ??
+      settings?.preferences.defaultModelId ??
+      null)
+    : chat.contextKind === "standalone"
       ? (settings?.preferences.defaultChatModelId ??
         settings?.preferences.defaultModelId ??
         null)
@@ -744,6 +751,39 @@ export function useChatTranscriptController({
     messages.isFetchingOlder,
     preserveScrollDuringPrepend,
   ]);
+  const openedProjectSource = useRef<string | null>(null);
+  useEffect(() => {
+    const source = readCouncilProjectSourceLink();
+    if (
+      !source ||
+      source.chatId !== chat.id ||
+      !source.messageId ||
+      openedProjectSource.current === source.messageId ||
+      !messages.data
+    )
+      return;
+    const anchor = transcriptContentRef.current?.querySelector<HTMLElement>(
+      `[data-chat-message-id="${CSS.escape(source.messageId)}"]`,
+    );
+    if (anchor) {
+      const frame = window.requestAnimationFrame(() => {
+        openedProjectSource.current = source.messageId;
+        anchor.scrollIntoView({ block: "center" });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (messages.hasOlder && !messages.isFetchingOlder && !messages.isError) {
+      void loadOlderMessages();
+    }
+  }, [
+    chat.id,
+    loadOlderMessages,
+    messages.data,
+    messages.hasOlder,
+    messages.isError,
+    messages.isFetchingOlder,
+    transcriptContentRef,
+  ]);
   useEffect(() => {
     if (
       incomingChatView?.staging ||
@@ -822,7 +862,7 @@ export function useChatTranscriptController({
   });
   const queuedPrompts = {
     ...queuedPromptState,
-    data: queuedPromptState.data?.items,
+    data: queuedPromptState.data?.items.filter((prompt) => !prompt.internal),
   };
   const goalState = useChatGoalQuery(
     chat.id,
@@ -864,7 +904,9 @@ export function useChatTranscriptController({
     [chat.id],
   );
   const permissionProfiles = useQuery({
-    enabled: Boolean(nativeModelSettings.binding || selectedModelId),
+    enabled:
+      !capabilities.council &&
+      Boolean(nativeModelSettings.binding || selectedModelId),
     queryFn: () => getChatPermissionProfiles(chat.id),
     queryKey: [
       "permission-profiles",
@@ -1064,19 +1106,23 @@ export function useChatTranscriptController({
     ],
   );
   const slashQuery = slashCommandQuery(draft);
-  const slashSuggestions = useMemo(
-    () =>
-      slashQuery === null ||
-      (!capabilities.projectCommands && !capabilities.skillPicker)
-        ? []
-        : filterCommandPalette(slashQuery, skills.data ?? []),
-    [
-      capabilities.projectCommands,
-      capabilities.skillPicker,
-      skills.data,
-      slashQuery,
-    ],
-  );
+  const slashSuggestions = useMemo(() => {
+    if (slashQuery === null) return [];
+    if (capabilities.council) {
+      return filterCommandPalette(slashQuery, []).filter(
+        ({ invocation }) => invocation === "/compact",
+      );
+    }
+    return capabilities.projectCommands || capabilities.skillPicker
+      ? filterCommandPalette(slashQuery, skills.data ?? [])
+      : [];
+  }, [
+    capabilities.council,
+    capabilities.projectCommands,
+    capabilities.skillPicker,
+    skills.data,
+    slashQuery,
+  ]);
   const slashMenuOpen =
     !slashMenuDismissed && slashQuery !== null && slashSuggestions.length > 0;
   const skillMention = useMemo(
@@ -1299,7 +1345,14 @@ export function useChatTranscriptController({
       const worker = workers.data?.find(
         ({ workerId }) => workerId === chat.activeWorkerId,
       );
-      await ensureChatWorkerEncryption({ worker });
+      if (!capabilities.council || worker?.online) {
+        await ensureChatWorkerEncryption({ worker });
+      }
+      if (capabilities.council && worker?.online) {
+        await ensurePrivateLabelWorkerEncryption({ worker }).catch(
+          () => undefined,
+        );
+      }
       if (
         nativeModelSettings.observed.state.data?.binding &&
         nativeModeChange
@@ -1319,7 +1372,8 @@ export function useChatTranscriptController({
         },
         attachments,
         mode,
-        settings?.preferences.autoNameChats &&
+        !capabilities.council &&
+          settings?.preferences.autoNameChats &&
           !settings.preferences.randomAgentNames
           ? worker
           : undefined,
@@ -1850,8 +1904,11 @@ export function useChatTranscriptController({
   };
 
   const executeSlashCommand = async ({ command }: SlashCommandSuggestion) => {
-    if (!capabilities.projectCommands && !capabilities.skillPicker) return;
     const name = command.name;
+    const available = capabilities.council
+      ? name === "compact"
+      : capabilities.projectCommands || capabilities.skillPicker;
+    if (!available) return;
     if (runSettingsCommand(`/${name}`)) return;
     setDraft("");
     setSelectedGithubReferences([]);
@@ -1953,11 +2010,11 @@ export function useChatTranscriptController({
   const executeCommandPalette = async (
     suggestion: CommandPaletteSuggestion,
   ) => {
-    if (!capabilities.projectCommands && !capabilities.skillPicker) return;
     if (suggestion.kind === "builtin") {
       await executeSlashCommand(suggestion.command);
       return;
     }
+    if (!capabilities.projectCommands && !capabilities.skillPicker) return;
     setSlashMenuDismissed(true);
     setCommandNotice(null);
     const text = `$${suggestion.skill.name} `;

@@ -1,6 +1,20 @@
 import { AgentChatMessage, messageCommunication } from "./agent-chat-message";
+import { AutomationRunLink } from "./automation-run-link";
+import {
+  councilProjectRequestLink,
+  councilProjectResultLink,
+} from "@cantrip/protocol";
 import type { AgentActivity, ChatMessage } from "@cantrip/protocol";
-import { Bot, Check, Copy, GitFork, Loader2, Pencil, User } from "lucide-react";
+import {
+  ArrowUpRight,
+  Bot,
+  Check,
+  Copy,
+  GitFork,
+  Loader2,
+  Pencil,
+  User,
+} from "lucide-react";
 import { memo, useMemo, type FormEvent, type RefObject } from "react";
 
 import {
@@ -13,6 +27,7 @@ import {
   editableMessageText,
 } from "@/components/chat/latest-message-edit";
 import { MessageContent } from "@/components/chat/message-content";
+import { CouncilHandoffLink } from "@/components/council/council-handoff-link";
 import { ChatMessageFileSummary } from "./chat-message-file-summary";
 import {
   editedFilesByAssistantMessage,
@@ -22,7 +37,7 @@ import {
 import { SubagentLifecycleCard } from "@/components/chat/subagent-lifecycle-card";
 import { formatTurnMetadata } from "@/components/chat/timeline";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { TooltipButton } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { NativeTurnSettingsEvidence } from "@/lib/native-turn-settings-evidence";
 import { transcriptModelLabels } from "./transcript-model-labels";
@@ -111,6 +126,7 @@ function completedTurnWorkSegments(
 }
 
 export interface ChatTranscriptEntriesProps {
+  buttonTooltips?: boolean;
   chatId?: string;
   copiedMessageId: string | null;
   editedMessageRef: RefObject<HTMLTextAreaElement | null>;
@@ -125,7 +141,7 @@ export interface ChatTranscriptEntriesProps {
   onChangeEditingMessage(messageId: string, text: string): void;
   onCopyResponse(messageId: string, text: string): Promise<void>;
   onEditMessage(message: ChatMessage): void;
-  onForkMessage(messageId: string): void;
+  onForkMessage?(messageId: string): void;
   onOpenFile(path: string, worktreeId?: string | null): void;
   onSubmitEditedMessage(message: ChatMessage, event?: FormEvent): void;
   onViewSubagent?: (agentKey: string) => void;
@@ -133,6 +149,7 @@ export interface ChatTranscriptEntriesProps {
 }
 
 export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
+  buttonTooltips,
   chatId,
   copiedMessageId,
   editedMessageRef,
@@ -194,6 +211,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               ) : (
                 <div data-slot="completed-turn-thought" key={segment.key}>
                   <MessageContent
+                    buttonTooltips={buttonTooltips}
                     message={segment.message}
                     onOpenFile={onOpenFile}
                   />
@@ -212,6 +230,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
           >
             {entry.messages.map((message) => (
               <MessageContent
+                buttonTooltips={buttonTooltips}
                 key={message.id}
                 message={message}
                 onOpenFile={onOpenFile}
@@ -237,6 +256,85 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
       );
     }
     const message = entry.message;
+    const source = message.content.find(
+      (item) =>
+        item.type === "text" &&
+        (item.automation?.targetKind === "council" ||
+          item.councilPeerMessage ||
+          item.councilProjectResult ||
+          item.councilProjectRequest ||
+          item.councilProviderRecovery),
+    );
+    if (source?.type === "text") {
+      if (source.automation?.targetKind === "council") {
+        return (
+          <AutomationRunLink key={message.id} source={source.automation} />
+        );
+      }
+      if (source.councilProviderRecovery) {
+        const messageId = source.councilProviderRecovery.messageId;
+        const query = new URLSearchParams({ councilAgent: message.chatId });
+        if (messageId) query.set("message", messageId);
+        return (
+          <a
+            key={message.id}
+            href={`?${query}`}
+            className="inline-flex w-fit items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Continued after provider switch
+            <ArrowUpRight
+              aria-label="Open original request"
+              className="size-3"
+            />
+          </a>
+        );
+      }
+      const {
+        councilPeerMessage,
+        councilProjectRequest,
+        councilProjectResult,
+      } = source;
+      if (councilPeerMessage) {
+        return (
+          <CouncilHandoffLink
+            key={message.id}
+            agentId={message.chatId}
+            source={councilPeerMessage}
+          />
+        );
+      }
+      const resultTitle =
+        councilProjectResult?.targetKind === "task"
+          ? "Task result"
+          : "Project result";
+      const requestTitle =
+        councilProjectRequest?.targetKind === "task"
+          ? "Task request"
+          : "Project request";
+      return (
+        <a
+          key={message.id}
+          data-slot={
+            councilProjectRequest
+              ? "council-project-request"
+              : "council-project-result"
+          }
+          className="inline-flex w-fit items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+          href={
+            councilProjectRequest
+              ? councilProjectRequestLink(councilProjectRequest)
+              : councilProjectResult &&
+                councilProjectResultLink(councilProjectResult)
+          }
+        >
+          {councilProjectRequest ? requestTitle : resultTitle}
+          {councilProjectResult ? (
+            <span className="capitalize">· {councilProjectResult.status}</span>
+          ) : null}
+          <ArrowUpRight aria-label="Open project source" className="size-3" />
+        </a>
+      );
+    }
     const communication = messageCommunication(message);
     if (communication)
       return (
@@ -277,6 +375,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
     return (
       <div
         key={message.id}
+        data-chat-message-id={message.id}
         data-chat-history-anchor={user ? message.id : undefined}
         className={cn("flex gap-3", user && "justify-end")}
       >
@@ -351,6 +450,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                 />
                 {messageAttachments.length > 0 ? (
                   <MessageContent
+                    buttonTooltips={buttonTooltips}
                     message={{
                       ...message,
                       content: messageAttachments.map((attachment) => ({
@@ -368,7 +468,11 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                 ) : null}
               </div>
             ) : (
-              <MessageContent message={message} onOpenFile={onOpenFile} />
+              <MessageContent
+                buttonTooltips={buttonTooltips}
+                message={message}
+                onOpenFile={onOpenFile}
+              />
             )}
             {fileSummary ? (
               chatId ? (
@@ -398,7 +502,8 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               data-slot="message-actions"
               className="mt-2 flex items-center gap-1 text-muted-foreground"
             >
-              <Button
+              <TooltipButton
+                tooltip={buttonTooltips ? "Copy response" : undefined}
                 size="icon"
                 variant="ghost"
                 className="size-7"
@@ -411,18 +516,23 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                   <Copy className="size-3.5" />
                 )}
                 <span className="sr-only">Copy response</span>
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                title="Fork agent from this response"
-                disabled={forkPending}
-                onClick={() => onForkMessage(message.id)}
-              >
-                <GitFork className="size-3.5" />
-                <span className="sr-only">Fork agent from this response</span>
-              </Button>
+              </TooltipButton>
+              {onForkMessage ? (
+                <TooltipButton
+                  tooltip={
+                    buttonTooltips ? "Fork agent from this response" : undefined
+                  }
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  title="Fork agent from this response"
+                  disabled={forkPending}
+                  onClick={() => onForkMessage(message.id)}
+                >
+                  <GitFork className="size-3.5" />
+                  <span className="sr-only">Fork agent from this response</span>
+                </TooltipButton>
+              ) : null}
               {turnMetadata ? (
                 <span className="ml-1 text-[10px] tabular-nums text-muted-foreground/70">
                   {turnMetadata}
@@ -435,7 +545,9 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               data-slot="message-actions"
               className="mt-2 flex items-center gap-2"
             >
-              <Button
+              <TooltipButton
+                tooltip={buttonTooltips ? "Cancel editing" : undefined}
+                aria-label={buttonTooltips ? "Cancel" : undefined}
                 disabled={retryPending}
                 onClick={onCancelEditingMessage}
                 size="sm"
@@ -443,8 +555,10 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                 variant="ghost"
               >
                 Cancel
-              </Button>
-              <Button
+              </TooltipButton>
+              <TooltipButton
+                tooltip={buttonTooltips ? "Resend edited message" : undefined}
+                aria-label={buttonTooltips ? "Send" : undefined}
                 disabled={
                   retryPending ||
                   (!editingSentMessage.text.trim() &&
@@ -455,7 +569,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               >
                 {retryPending ? <Loader2 className="animate-spin" /> : null}
                 Send
-              </Button>
+              </TooltipButton>
             </div>
           ) : null}
           {user &&
@@ -465,7 +579,8 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               data-slot="message-actions"
               className="mt-2 flex items-center gap-1 text-muted-foreground"
             >
-              <Button
+              <TooltipButton
+                tooltip={buttonTooltips ? "Edit and resend" : undefined}
                 aria-label="Edit and resend latest message"
                 className="size-7 text-muted-foreground"
                 onClick={() => onEditMessage(message)}
@@ -475,7 +590,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                 variant="ghost"
               >
                 <Pencil className="size-3.5" />
-              </Button>
+              </TooltipButton>
             </div>
           ) : null}
         </MessageContainer>

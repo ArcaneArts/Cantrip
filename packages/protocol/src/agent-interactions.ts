@@ -331,6 +331,7 @@ export const agentInteractionRequestSchema = z
     id: z.string().min(1),
     requestKey: z.string().min(1),
     projectId: z.string().min(1).nullable(),
+    targetKind: z.literal("task").optional(),
     provenance: agentInteractionProvenanceSchema,
     payload: agentInteractionRequestPayloadSchema,
     status: agentInteractionRequestStatusSchema,
@@ -394,6 +395,7 @@ export const encryptedAgentInteractionRequestSchema = z
     id: z.string().min(1),
     requestKey: z.string().min(1),
     projectId: z.string().min(1).nullable(),
+    targetKind: z.literal("task").optional(),
     provenance: agentInteractionProvenanceSchema,
     classification: interactionProtectedClassificationSchema,
     protectedPayload:
@@ -468,6 +470,7 @@ export const agentInteractionResolutionWireCreateSchema = z.union([
 export const agentInteractionRequestQuerySchema = z
   .object({
     chatId: z.string().min(1).optional(),
+    councilAgentId: z.string().uuid().optional(),
     status: agentInteractionRequestStatusSchema.optional(),
     limit: z.coerce.number().int().min(1).max(500).default(100),
   })

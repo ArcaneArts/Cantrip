@@ -1,6 +1,6 @@
 mod support;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use cantrip_server::{
     auth::{crypto, service::AuthService},
     config::{Environment, ServerConfig},
@@ -37,6 +37,7 @@ async fn current_native_http_authority_isolated_from_reference_server() -> Resul
             .create_account(email, email, email, crypto::DUMMY_PASSWORD_HASH, "member")
             .await?;
         let id = user.id.clone();
+        service.repository.settings(&id).await?;
         let (state, cookies) = service.create_session(user, "account-password").await?;
         sessions.push((
             id,
@@ -77,7 +78,10 @@ async fn current_native_http_authority_isolated_from_reference_server() -> Resul
             StatusCode::FORBIDDEN
         );
 
-        let fixtures = support::security_fixtures(&["accountEncryptionProfileInitializeSchema"])?;
+        let fixtures = support::security_fixtures(&[
+            "accountEncryptionProfileInitializeSchema",
+            "encryptedChatTurnCreateSchema",
+        ])?;
         let initial = &fixtures["accountEncryptionProfileInitializeSchema"][0];
         let request = |method, route: &str, session: &(String, String, String), csrf: bool| {
             let request = client
@@ -90,6 +94,101 @@ async fn current_native_http_authority_isolated_from_reference_server() -> Resul
                 request
             }
         };
+        let council_path = "/api/council/agents";
+        let bootstrap: Value = serde_json::from_str(
+            &request(Method::GET, "/api/bootstrap", first, false)
+                .send().await?.error_for_status()?.text().await?,
+        )?;
+        assert_eq!(bootstrap["capabilities"]["council"], true);
+        assert_eq!(
+            client.get(origin.clone() + council_path).send().await?.status(),
+            StatusCode::UNAUTHORIZED,
+        );
+        let roster: Value = serde_json::from_str(
+            &request(Method::GET, council_path, first, false)
+                .send().await?.error_for_status()?.text().await?,
+        )?;
+        assert_eq!(roster, json!([]));
+        let missing = format!("{council_path}/9c50384b-e803-4e6b-8444-9e1811572461");
+        assert_eq!(
+            request(Method::PATCH, &missing, second, true)
+                .header("content-type", "application/json")
+                .body(json!({"expectedRevision":1,"primary":true}).to_string())
+                .send().await?.status(),
+            StatusCode::NOT_FOUND,
+        );
+
+        let settings_path = "/api/settings";
+        let initial_settings: Value = serde_json::from_str(
+            &request(Method::GET, settings_path, first, false)
+                .send().await?.error_for_status().context("initial Council settings")?.text().await?,
+        )?;
+        assert_eq!(
+            initial_settings["preferences"].get("defaultCouncilModelId"),
+            Some(&Value::Null)
+        );
+        assert_eq!(initial_settings["preferences"]["defaultCouncilPermissionProfileId"], ":workspace");
+
+        database.query(
+            "INSERT INTO model_providers(id,owner_id,name,kind,base_url) VALUES
+                 ('council-provider',$1,'Council provider','ollama','http://127.0.0.1:11434'),
+                 ('foreign-provider',$2,'Foreign provider','ollama','http://127.0.0.1:11434')",
+            &[&first.0, &second.0],
+        ).await?;
+        database.query(
+            "INSERT INTO model_profiles(id,owner_id,name,operation) VALUES
+                 ('council-language',$1,'Council language','language'),
+                 ('council-embedding',$1,'Council embedding','embedding'),
+                 ('foreign-language',$2,'Foreign language','language')",
+            &[&first.0, &second.0],
+        ).await?;
+        database.query(
+            "INSERT INTO model_routes(id,model_id,provider_id,model_name,enabled) VALUES
+                 ('council-language-route','council-language','council-provider','text',false),
+                 ('council-embedding-route','council-embedding','council-provider','embed',true),
+                 ('foreign-language-route','foreign-language','foreign-provider','text',true)",
+            &[],
+        ).await?;
+        let save = |patch: &Value| {
+            request(Method::PATCH, settings_path, first, true)
+                .header("content-type", "application/json")
+                .body(patch.to_string())
+        };
+        for patch in [
+            json!({"defaultCouncilModelId":"foreign-language"}),
+            json!({"defaultCouncilModelId":"council-embedding"}),
+            json!({"defaultCouncilSubagentModelId":"foreign-language"}),
+            json!({"defaultCouncilSubagentModelId":"council-embedding"}),
+            json!({"defaultCouncilCustomSubagentModel":true}),
+            json!({"defaultCouncilPermissionProfileId":":custom"}),
+        ] {
+            assert_eq!(save(&patch).send().await?.status(), StatusCode::BAD_REQUEST);
+        }
+        let changed: Value = serde_json::from_str(
+            &save(&json!({"defaultCouncilModelId":"council-language", "defaultCouncilPermissionProfileId":":read-only"}))
+                .send().await?.error_for_status().context("save Council defaults")?.text().await?,
+        )?;
+        assert_eq!(changed["preferences"]["defaultCouncilModelId"], "council-language");
+        assert_eq!(changed["preferences"]["defaultCouncilPermissionProfileId"], ":read-only");
+        let unrelated: Value = serde_json::from_str(
+            &save(&json!({"theme":"dark"})).send().await?.error_for_status().context("unrelated settings patch")?.text().await?,
+        )?;
+        assert_eq!(unrelated["preferences"]["defaultCouncilModelId"], "council-language");
+        assert_eq!(unrelated["preferences"]["defaultCouncilPermissionProfileId"], ":read-only");
+        assert_eq!(unrelated["preferences"]["defaultChatPermissionProfileId"], ":workspace");
+        assert_eq!(unrelated["preferences"]["defaultPermissionProfileId"], ":workspace");
+
+        database.query("DELETE FROM model_profiles WHERE id='council-language'", &[]).await?;
+        let removed: Value = serde_json::from_str(
+            &request(Method::GET, settings_path, first, false)
+                .send().await?.error_for_status().context("settings after model deletion")?.text().await?,
+        )?;
+        assert_eq!(
+            removed["preferences"].get("defaultCouncilModelId"),
+            Some(&Value::Null)
+        );
+        assert_eq!(removed["preferences"]["defaultCouncilPermissionProfileId"], ":read-only");
+
         assert_eq!(
             request(
                 Method::POST,
@@ -121,6 +220,83 @@ async fn current_native_http_authority_isolated_from_reference_server() -> Resul
             accepted["grant"]["wrappedKey"],
             initial["initialClient"]["wrappedMasterKey"]
         );
+
+        let caps = json!({"scratch":{
+            "provision":true,"resolve":true,"archive":true,"restore":true,
+            "remove":true,"reconcile":true,"routingHandles":true
+        }});
+        database.query(
+            "INSERT INTO workers(id,owner_id,name,platform,architecture,started_at,last_seen_at,standalone_chat_capabilities)
+             VALUES('offline-council-worker',$1,'Council fixture','linux','x64',now(),now(),$2)",
+            &[&first.0, &caps],
+        ).await?;
+        database.query(
+            "INSERT INTO model_profiles(id,owner_id,name,operation) VALUES('offline-council-model',$1,'Council fixture','language')",
+            &[&first.0],
+        ).await?;
+        let agent = "9c50384b-e803-4e6b-8444-9e1811572461";
+        let mut turn = fixtures["encryptedChatTurnCreateSchema"][0].clone();
+        turn["modelId"] = json!("offline-council-model");
+        turn["queuedPrompt"]["modelId"] = turn["modelId"].clone();
+        let content = &turn["message"]["protectedContent"];
+        let create = cantrip_server::wire::parse(
+            "councilAgentCreateSchema",
+            Some(&serde_json::from_value(json!({
+                "id": agent,
+                "titleProtection":{"classification":{"recordKind":"chat"},"protectedLabel":content},
+                "protectedRole": content["envelope"],
+            }))?),
+        ).map_err(|e| anyhow::anyhow!("Council agent fixture: {e:?}"))?;
+        // Seed the initial placement. No worker is connected to this HTTP router.
+        cantrip_server::chats::Repository::new(database.clone())
+            .create_council_agent(&first.0, create, |_| true).await?;
+        let conversation = format!("{council_path}/{agent}/chat");
+        assert_eq!(request(Method::GET, &conversation, second, false).send().await?.status(), StatusCode::NOT_FOUND);
+        let chat: Value = serde_json::from_str(
+            &request(Method::GET, &conversation, first, false)
+                .send().await?.error_for_status()?.text().await?,
+        )?;
+        assert_eq!(chat["id"], agent);
+        assert_eq!(chat["contextKind"], "standalone");
+        assert!(chat.get("protectedRole").is_none());
+        let memory_path = format!("{council_path}/{agent}/memory");
+        let read_memory = |session| request(Method::GET, &memory_path, session, false);
+        let initial_memory: Value = serde_json::from_str(
+            &read_memory(first).send().await?.error_for_status()?.text().await?,
+        )?;
+        assert_eq!(initial_memory, json!({"agentId":agent,"revision":1,"protectedMemory":null}));
+        let change = json!({"expectedRevision":1,"protectedMemory":content["envelope"]});
+        let write_memory = |session, csrf| request(Method::PUT, &memory_path, session, csrf)
+            .header("content-type", "application/json").body(change.to_string());
+        assert_eq!(read_memory(second).send().await?.status(), StatusCode::NOT_FOUND);
+        assert_eq!(write_memory(second, true).send().await?.status(), StatusCode::NOT_FOUND);
+        assert_eq!(write_memory(first, false).send().await?.status(), StatusCode::FORBIDDEN);
+        let sealed_memory: Value = serde_json::from_str(
+            &write_memory(first, true).send().await?.error_for_status()?.text().await?,
+        )?;
+        assert_eq!(sealed_memory, json!({"agentId":agent,"revision":2,"protectedMemory":content["envelope"]}));
+        assert_eq!(write_memory(first, true).send().await?.status(), StatusCode::CONFLICT);
+        assert_eq!(serde_json::from_str::<Value>(&read_memory(first).send().await?.error_for_status()?.text().await?)?, sealed_memory);
+        let turns = format!("/api/chats/{agent}/turns");
+        let submit = |session| request(Method::POST, &turns, session, true)
+            .header("content-type", "application/json").body(turn.to_string());
+        assert_eq!(submit(second).send().await?.status(), StatusCode::NOT_FOUND);
+        for _ in 0..2 {
+            let response = submit(first).send().await?;
+            let status = response.status();
+            let body = response.text().await?;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            let retained: Value = serde_json::from_str(&body)?;
+            assert_eq!(retained["status"], "queued");
+            assert_eq!(retained["prompt"]["id"], turn["queuedPrompt"]["id"]);
+        }
+        let queue: Value = serde_json::from_str(&request(
+            Method::GET, &format!("/api/chats/{agent}/queue"), first, false,
+        ).send().await?.error_for_status()?.text().await?)?;
+        assert_eq!(queue["items"].as_array().unwrap().len(), 1);
+        assert_eq!(queue["items"][0]["state"], "pending");
+        assert_eq!(queue["claims"], json!([]));
+
         let own_response = request(Method::GET, "/api/encryption/profile", first, false)
             .send()
             .await?

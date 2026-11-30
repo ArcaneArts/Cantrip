@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "roots": {
     "chatMessageContentSchema": 0,
-    "chatMessageProtectedClassificationSchema": 455,
-    "chatMessageProtectedContentSchema": 461,
-    "encryptedChatMessageProtectedContentSchema": 466,
-    "queuedPromptProtectedClassificationSchema": 476,
-    "queuedPromptProtectedContentSchema": 480,
-    "encryptedQueuedPromptProtectedContentSchema": 484,
-    "chatPlanProtectedClassificationSchema": 489,
-    "chatPlanProtectedContentSchema": 492,
-    "encryptedChatPlanProtectedContentSchema": 524,
-    "chatComposerDraftProtectedContentSchema": 529,
-    "encryptedChatComposerDraftProtectedContentSchema": 537,
-    "interactionProtectedClassificationSchema": 542,
-    "interactionRequestProtectedContentSchema": 545,
-    "encryptedInteractionRequestContentSchema": 549,
-    "interactionResponseProtectedContentSchema": 554,
-    "encryptedInteractionResponseContentSchema": 558,
-    "nativeHistoryItemEvidenceSchema": 563,
-    "nativeHistoryItemIdentitySchema": 570,
-    "nativeHistoryTurnSchema": 573,
-    "nativeHistoryUsageSchema": 581,
-    "nativeResponseUsageCountsSchema": 587,
-    "nativeHistoryStateItemSchema": 597,
-    "nativeHistoryTurnHeaderSchema": 625,
-    "nativeHistoryUsageSourceSchema": 626,
-    "historyContentJsonSchema": 639
+    "chatMessageProtectedClassificationSchema": 492,
+    "chatMessageProtectedContentSchema": 498,
+    "encryptedChatMessageProtectedContentSchema": 503,
+    "queuedPromptProtectedClassificationSchema": 513,
+    "queuedPromptProtectedContentSchema": 517,
+    "encryptedQueuedPromptProtectedContentSchema": 523,
+    "chatPlanProtectedClassificationSchema": 528,
+    "chatPlanProtectedContentSchema": 531,
+    "encryptedChatPlanProtectedContentSchema": 563,
+    "chatComposerDraftProtectedContentSchema": 568,
+    "encryptedChatComposerDraftProtectedContentSchema": 576,
+    "interactionProtectedClassificationSchema": 581,
+    "interactionRequestProtectedContentSchema": 584,
+    "encryptedInteractionRequestContentSchema": 588,
+    "interactionResponseProtectedContentSchema": 593,
+    "encryptedInteractionResponseContentSchema": 597,
+    "nativeHistoryItemEvidenceSchema": 602,
+    "nativeHistoryItemIdentitySchema": 609,
+    "nativeHistoryTurnSchema": 612,
+    "nativeHistoryUsageSchema": 620,
+    "nativeResponseUsageCountsSchema": 626,
+    "nativeHistoryStateItemSchema": 636,
+    "nativeHistoryTurnHeaderSchema": 664,
+    "nativeHistoryUsageSourceSchema": 665,
+    "historyContentJsonSchema": 678
   },
   "nodes": [
     {
@@ -37,7 +37,7 @@
     },
     {
       "type": "union",
-      "options": [2, 55, 441],
+      "options": [2, 92, 478],
       "discriminator": "type",
       "checks": []
     },
@@ -47,11 +47,16 @@
         "type": 3,
         "text": 4,
         "chatCommunication": 5,
-        "phase": 13,
-        "streaming": 16,
-        "correlation": 18,
-        "agentScope": 30,
-        "sourceEvent": 46
+        "automation": 15,
+        "councilPeerMessage": 22,
+        "councilProjectResult": 28,
+        "councilProjectRequest": 41,
+        "councilProviderRecovery": 46,
+        "phase": 50,
+        "streaming": 53,
+        "correlation": 55,
+        "agentScope": 67,
+        "sourceEvent": 83
       },
       "checks": []
     },
@@ -76,9 +81,10 @@
         "sourceTitle": 9,
         "targetChatId": 8,
         "targetTitle": 10,
-        "direction": 11
+        "direction": 11,
+        "senderKind": 12
       },
-      "catchall": 12,
+      "catchall": 14,
       "checks": []
     },
     {
@@ -116,15 +122,244 @@
       ]
     },
     { "type": "enum", "values": ["sent", "received"], "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 13,
+      "checks": []
+    },
+    { "type": "literal", "values": ["council"], "checks": [] },
     { "type": "never", "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 14,
+      "innerType": 16,
       "checks": []
     },
-    { "type": "nullable", "innerType": 15, "checks": [] },
+    {
+      "type": "object",
+      "shape": {
+        "automationId": 17,
+        "runId": 18,
+        "name": 19,
+        "targetKind": 20
+      },
+      "catchall": 21,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        { "check": "min_length", "minimum": 1, "when": "length" },
+        { "check": "max_length", "maximum": 200, "when": "length" }
+      ]
+    },
+    { "type": "enum", "values": ["project", "council"], "checks": [] },
+    { "type": "never", "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 23,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilPeerMessageSourceSchema",
+      "shape": {
+        "senderAgentId": 24,
+        "recipientAgentId": 25,
+        "operationId": 26
+      },
+      "catchall": 27,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    { "type": "never", "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 29,
+      "checks": []
+    },
+    {
+      "type": "union",
+      "name": "councilProjectResultSourceSchema",
+      "options": [30, 38],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "projectId": 31,
+        "chatId": 31,
+        "threadId": 32,
+        "turnId": 33,
+        "status": 34,
+        "targetKind": 35,
+        "inputMessageId": 31
+      },
+      "catchall": 37,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        { "check": "min_length", "minimum": 1, "when": "length" },
+        { "check": "max_length", "maximum": 255, "when": "length" }
+      ]
+    },
+    { "type": "nullable", "innerType": 31, "checks": [] },
+    { "type": "nullable", "innerType": 31, "checks": [] },
+    {
+      "type": "enum",
+      "values": ["completed", "failed", "interrupted", "unavailable"],
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 36,
+      "checks": []
+    },
+    { "type": "literal", "values": ["chat"], "checks": [] },
+    { "type": "never", "checks": [] },
+    {
+      "type": "object",
+      "shape": {
+        "projectId": 31,
+        "chatId": 31,
+        "threadId": 32,
+        "turnId": 33,
+        "status": 34,
+        "targetKind": 39,
+        "inputMessageId": 40
+      },
+      "catchall": 37,
+      "checks": []
+    },
+    { "type": "literal", "values": ["task"], "checks": [] },
+    { "type": "nullable", "innerType": 31, "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 42,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectRequestSourceSchema",
+      "shape": {
+        "projectId": 31,
+        "chatId": 31,
+        "requestId": 31,
+        "targetKind": 43
+      },
+      "catchall": 45,
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 44,
+      "checks": []
+    },
+    { "type": "literal", "values": ["task"], "checks": [] },
+    { "type": "never", "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 47,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProviderRecoverySourceSchema",
+      "shape": { "runId": 31, "turnId": 31, "messageId": 48 },
+      "catchall": 49,
+      "checks": []
+    },
+    { "type": "nullable", "innerType": 31, "checks": [] },
+    { "type": "never", "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 51,
+      "checks": []
+    },
+    { "type": "nullable", "innerType": 52, "checks": [] },
     {
       "type": "enum",
       "name": "agentMessagePhaseSchema",
@@ -135,7 +370,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 17,
+      "innerType": 54,
       "checks": []
     },
     { "type": "boolean", "checks": [] },
@@ -143,19 +378,19 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 19,
+      "innerType": 56,
       "checks": []
     },
-    { "type": "nullable", "innerType": 20, "checks": [] },
+    { "type": "nullable", "innerType": 57, "checks": [] },
     {
       "type": "object",
       "name": "codexEventCorrelationSchema",
       "shape": {
-        "sourceMethod": 21,
-        "diagnosticId": 22,
-        "threadId": 24,
-        "turnId": 26,
-        "itemId": 28
+        "sourceMethod": 58,
+        "diagnosticId": 59,
+        "threadId": 61,
+        "turnId": 63,
+        "itemId": 65
       },
       "checks": []
     },
@@ -166,7 +401,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 23, "checks": [] },
+    { "type": "nullable", "innerType": 60, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -174,7 +409,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 25, "checks": [] },
+    { "type": "nullable", "innerType": 62, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -182,7 +417,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 27, "checks": [] },
+    { "type": "nullable", "innerType": 64, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -190,7 +425,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 29, "checks": [] },
+    { "type": "nullable", "innerType": 66, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -202,24 +437,24 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 31,
+      "innerType": 68,
       "checks": []
     },
     {
       "type": "object",
       "name": "agentScopeSchema",
       "shape": {
-        "agentThreadId": 32,
-        "rootThreadId": 33,
-        "parentThreadId": 34,
-        "rootTurnId": 36,
-        "agentPath": 37,
-        "nickname": 39,
-        "role": 41,
-        "depth": 43,
-        "isRoot": 44
+        "agentThreadId": 69,
+        "rootThreadId": 70,
+        "parentThreadId": 71,
+        "rootTurnId": 73,
+        "agentPath": 74,
+        "nickname": 76,
+        "role": 78,
+        "depth": 80,
+        "isRoot": 81
       },
-      "catchall": 45,
+      "catchall": 82,
       "checks": []
     },
     {
@@ -236,7 +471,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 35, "checks": [] },
+    { "type": "nullable", "innerType": 72, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -253,7 +488,7 @@
     },
     {
       "type": "array",
-      "element": 38,
+      "element": 75,
       "checks": [{ "check": "max_length", "maximum": 32, "when": "length" }]
     },
     {
@@ -263,7 +498,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 40, "checks": [] },
+    { "type": "nullable", "innerType": 77, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -271,7 +506,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 42, "checks": [] },
+    { "type": "nullable", "innerType": 79, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -293,19 +528,19 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 47,
+      "innerType": 84,
       "checks": []
     },
     {
       "type": "object",
       "name": "workerObservationEventIdentitySchema",
       "shape": {
-        "operationId": 48,
-        "turnId": 49,
-        "messageId": 51,
-        "sequence": 53
+        "operationId": 85,
+        "turnId": 86,
+        "messageId": 88,
+        "sequence": 90
       },
-      "catchall": 54,
+      "catchall": 91,
       "checks": []
     },
     {
@@ -315,7 +550,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 50, "checks": [] },
+    { "type": "nullable", "innerType": 87, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -323,7 +558,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 52, "checks": [] },
+    { "type": "nullable", "innerType": 89, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -342,7 +577,7 @@
     { "type": "never", "checks": [] },
     {
       "type": "object",
-      "shape": { "type": 56, "activity": 57, "sourceEvent": 440 },
+      "shape": { "type": 93, "activity": 94, "sourceEvent": 477 },
       "checks": []
     },
     { "type": "literal", "values": ["activity"], "checks": [] },
@@ -350,8 +585,8 @@
       "type": "union",
       "name": "agentActivitySchema",
       "options": [
-        58, 179, 202, 218, 231, 237, 246, 250, 270, 279, 295, 300, 308, 313,
-        321, 324, 328, 330, 351, 381, 407
+        95, 216, 239, 255, 268, 274, 283, 287, 307, 316, 332, 337, 345, 350,
+        358, 361, 365, 367, 388, 418, 444
       ],
       "discriminator": "type",
       "checks": []
@@ -359,29 +594,29 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 61,
-        "updatedAtMs": 61,
-        "completedAtMs": 61,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 88,
-        "source": 89,
-        "operation": 90,
-        "operationId": 91,
-        "requestId": 92,
-        "binding": 94,
-        "target": 100,
-        "cursor": 104,
-        "input": 128,
-        "observation": 163,
-        "outcome": 175,
-        "errorCode": 176,
-        "durationMs": 177
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 98,
+        "updatedAtMs": 98,
+        "completedAtMs": 98,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 125,
+        "source": 126,
+        "operation": 127,
+        "operationId": 128,
+        "requestId": 129,
+        "binding": 131,
+        "target": 137,
+        "cursor": 141,
+        "input": 165,
+        "observation": 200,
+        "outcome": 212,
+        "errorCode": 213,
+        "durationMs": 214
       },
-      "catchall": 178,
+      "catchall": 215,
       "checks": [
         {
           "check": "refinement",
@@ -412,47 +647,47 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 63,
+      "innerType": 100,
       "checks": []
     },
-    { "type": "nullable", "innerType": 20, "checks": [] },
+    { "type": "nullable", "innerType": 57, "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 31,
+      "innerType": 68,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 66,
+      "innerType": 103,
       "checks": []
     },
     {
       "type": "object",
       "name": "agentActivityRawEnvelopeSchema",
       "shape": {
-        "schemaVersion": 67,
-        "request": 68,
-        "response": 81,
-        "metadata": 85
+        "schemaVersion": 104,
+        "request": 105,
+        "response": 118,
+        "metadata": 122
       },
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
-    { "type": "nullable", "innerType": 69, "checks": [] },
+    { "type": "nullable", "innerType": 106, "checks": [] },
     {
       "type": "object",
       "name": "agentActivityRawRequestDocumentSchema",
       "shape": {
-        "mediaType": 70,
-        "originalBytes": 71,
-        "truncated": 72,
-        "digest": 73,
-        "omittedReason": 76,
-        "text": 79
+        "mediaType": 107,
+        "originalBytes": 108,
+        "truncated": 109,
+        "digest": 110,
+        "omittedReason": 113,
+        "text": 116
       },
       "checks": []
     },
@@ -476,10 +711,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 74,
+      "innerType": 111,
       "checks": []
     },
-    { "type": "nullable", "innerType": 75, "checks": [] },
+    { "type": "nullable", "innerType": 112, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -491,10 +726,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 77,
+      "innerType": 114,
       "checks": []
     },
-    { "type": "nullable", "innerType": 78, "checks": [] },
+    { "type": "nullable", "innerType": 115, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -502,7 +737,7 @@
         { "check": "max_length", "maximum": 500, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 80, "checks": [] },
+    { "type": "nullable", "innerType": 117, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -513,21 +748,21 @@
         }
       ]
     },
-    { "type": "nullable", "innerType": 82, "checks": [] },
+    { "type": "nullable", "innerType": 119, "checks": [] },
     {
       "type": "object",
       "name": "agentActivityRawResponseDocumentSchema",
       "shape": {
-        "mediaType": 70,
-        "originalBytes": 71,
-        "truncated": 72,
-        "digest": 73,
-        "omittedReason": 76,
-        "text": 83
+        "mediaType": 107,
+        "originalBytes": 108,
+        "truncated": 109,
+        "digest": 110,
+        "omittedReason": 113,
+        "text": 120
       },
       "checks": []
     },
-    { "type": "nullable", "innerType": 84, "checks": [] },
+    { "type": "nullable", "innerType": 121, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -540,8 +775,8 @@
     },
     {
       "type": "record",
-      "keyType": 86,
-      "valueType": 87,
+      "keyType": 123,
+      "valueType": 124,
       "checks": [
         {
           "check": "refinement",
@@ -606,7 +841,7 @@
         }
       ]
     },
-    { "type": "nullable", "innerType": 93, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
     {
       "type": "string",
       "name": "cuaIdSchema",
@@ -626,27 +861,27 @@
     {
       "type": "object",
       "shape": {
-        "workerId": 93,
-        "chatId": 93,
-        "taskId": 95,
-        "threadId": 96,
-        "turnId": 97,
-        "sessionId": 98
+        "workerId": 130,
+        "chatId": 130,
+        "taskId": 132,
+        "threadId": 133,
+        "turnId": 134,
+        "sessionId": 135
       },
-      "catchall": 99,
+      "catchall": 136,
       "checks": []
     },
-    { "type": "nullable", "innerType": 93, "checks": [] },
-    { "type": "nullable", "innerType": 93, "checks": [] },
-    { "type": "nullable", "innerType": 93, "checks": [] },
-    { "type": "nullable", "innerType": 93, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
     { "type": "never", "checks": [] },
-    { "type": "nullable", "innerType": 101, "checks": [] },
+    { "type": "nullable", "innerType": 138, "checks": [] },
     {
       "type": "object",
       "name": "cuaTargetReferenceSchema",
-      "shape": { "targetId": 93, "targetGeneration": 102 },
-      "catchall": 103,
+      "shape": { "targetId": 130, "targetGeneration": 139 },
+      "catchall": 140,
       "checks": []
     },
     {
@@ -658,33 +893,33 @@
       ]
     },
     { "type": "never", "checks": [] },
-    { "type": "nullable", "innerType": 105, "checks": [] },
+    { "type": "nullable", "innerType": 142, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "appearance": 106,
-        "position": 116,
-        "trailPoints": 120,
-        "updatedAtMs": 121,
-        "revision": 102,
-        "action": 122
+        "appearance": 143,
+        "position": 153,
+        "trailPoints": 157,
+        "updatedAtMs": 158,
+        "revision": 139,
+        "action": 159
       },
-      "catchall": 127,
+      "catchall": 164,
       "checks": []
     },
     {
       "type": "object",
       "name": "cuaCursorAppearanceSchema",
       "shape": {
-        "version": 107,
-        "style": 108,
-        "color": 109,
-        "size": 110,
-        "label": 111,
-        "trail": 113,
-        "visible": 114
+        "version": 144,
+        "style": 145,
+        "color": 146,
+        "size": 147,
+        "label": 148,
+        "trail": 150,
+        "visible": 151
       },
-      "catchall": 115,
+      "catchall": 152,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -713,7 +948,7 @@
         { "check": "less_than", "value": 96, "inclusive": true }
       ]
     },
-    { "type": "nullable", "innerType": 112, "checks": [] },
+    { "type": "nullable", "innerType": 149, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -735,8 +970,8 @@
     {
       "type": "object",
       "name": "cuaPointSchema",
-      "shape": { "x": 117, "y": 118 },
-      "catchall": 119,
+      "shape": { "x": 154, "y": 155 },
+      "catchall": 156,
       "checks": []
     },
     { "type": "number", "checks": [] },
@@ -744,7 +979,7 @@
     { "type": "never", "checks": [] },
     {
       "type": "array",
-      "element": 116,
+      "element": 153,
       "checks": [{ "check": "max_length", "maximum": 24, "when": "length" }]
     },
     {
@@ -759,13 +994,13 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 123,
+      "innerType": 160,
       "checks": []
     },
     {
       "type": "object",
-      "shape": { "method": 124, "outcome": 125, "atMs": 121 },
-      "catchall": 126,
+      "shape": { "method": 161, "outcome": 162, "atMs": 158 },
+      "catchall": 163,
       "checks": []
     },
     {
@@ -799,58 +1034,58 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 129,
+      "innerType": 166,
       "checks": []
     },
-    { "type": "nullable", "innerType": 130, "checks": [] },
+    { "type": "nullable", "innerType": 167, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "control": 131,
-        "method": 146,
-        "activation": 147,
-        "outcome": 149,
-        "windowDelivery": 150,
-        "position": 152,
-        "globalPosition": 153,
-        "effects": 154
+        "control": 168,
+        "method": 183,
+        "activation": 184,
+        "outcome": 186,
+        "windowDelivery": 187,
+        "position": 189,
+        "globalPosition": 190,
+        "effects": 191
       },
-      "catchall": 162,
+      "catchall": 199,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 132,
+      "innerType": 169,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "reference": 93,
-        "role": 133,
-        "label": 134,
-        "bounds": 136,
-        "actions": 143
+        "reference": 130,
+        "role": 170,
+        "label": 171,
+        "bounds": 173,
+        "actions": 180
       },
-      "catchall": 145,
+      "catchall": 182,
       "checks": []
     },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 64, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 135, "checks": [] },
+    { "type": "nullable", "innerType": 172, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 320, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 137, "checks": [] },
+    { "type": "nullable", "innerType": 174, "checks": [] },
     {
       "type": "object",
-      "shape": { "x": 138, "y": 139, "width": 140, "height": 141 },
-      "catchall": 142,
+      "shape": { "x": 175, "y": 176, "width": 177, "height": 178 },
+      "catchall": 179,
       "checks": []
     },
     { "type": "number", "checks": [] },
@@ -866,7 +1101,7 @@
     { "type": "never", "checks": [] },
     {
       "type": "array",
-      "element": 144,
+      "element": 181,
       "checks": [{ "check": "max_length", "maximum": 1, "when": "length" }]
     },
     { "type": "literal", "values": ["press"], "checks": [] },
@@ -891,7 +1126,7 @@
       ],
       "checks": []
     },
-    { "type": "nullable", "innerType": 148, "checks": [] },
+    { "type": "nullable", "innerType": 185, "checks": [] },
     { "type": "boolean", "checks": [] },
     {
       "type": "enum",
@@ -909,7 +1144,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 151,
+      "innerType": 188,
       "checks": []
     },
     { "type": "literal", "values": ["unverified"], "checks": [] },
@@ -917,35 +1152,35 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 116,
+      "innerType": 153,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 116,
+      "innerType": 153,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 155,
+      "innerType": 192,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "sampling": 156,
-        "beforeAtMs": 121,
-        "afterAtMs": 121,
-        "pointer": 157,
-        "foregroundApplication": 158,
-        "foregroundWindow": 159,
-        "windowOrder": 160
+        "sampling": 193,
+        "beforeAtMs": 158,
+        "afterAtMs": 158,
+        "pointer": 194,
+        "foregroundApplication": 195,
+        "foregroundWindow": 196,
+        "windowOrder": 197
       },
-      "catchall": 161,
+      "catchall": 198,
       "checks": []
     },
     { "type": "literal", "values": ["before-after-dispatch"], "checks": [] },
@@ -971,11 +1206,11 @@
     },
     { "type": "never", "checks": [] },
     { "type": "never", "checks": [] },
-    { "type": "nullable", "innerType": 164, "checks": [] },
+    { "type": "nullable", "innerType": 201, "checks": [] },
     {
       "type": "object",
-      "shape": { "revision": 165, "image": 166 },
-      "catchall": 174,
+      "shape": { "revision": 202, "image": 203 },
+      "catchall": 211,
       "checks": []
     },
     {
@@ -990,14 +1225,14 @@
       "type": "object",
       "name": "cuaImageSchema",
       "shape": {
-        "mediaType": 167,
-        "width": 168,
-        "height": 169,
-        "byteCount": 170,
-        "sha256": 171,
-        "cursorIncluded": 172
+        "mediaType": 204,
+        "width": 205,
+        "height": 206,
+        "byteCount": 207,
+        "sha256": 208,
+        "cursorIncluded": 209
       },
-      "catchall": 173,
+      "catchall": 210,
       "checks": [
         {
           "check": "refinement",
@@ -1051,7 +1286,7 @@
       "values": ["completed", "failed", "declined", "cancelled"],
       "checks": []
     },
-    { "type": "nullable", "innerType": 93, "checks": [] },
+    { "type": "nullable", "innerType": 130, "checks": [] },
     {
       "type": "number",
       "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
@@ -1060,24 +1295,24 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 184,
-        "provenance": 185,
-        "text": 186,
-        "sources": 188,
-        "model": 190,
-        "provider": 192,
-        "reasoningEffort": 194,
-        "collaborationMode": 196,
-        "permissionProfile": 198,
-        "runtimeVersion": 200
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 221,
+        "provenance": 222,
+        "text": 223,
+        "sources": 225,
+        "model": 227,
+        "provider": 229,
+        "reasoningEffort": 231,
+        "collaborationMode": 233,
+        "permissionProfile": 235,
+        "runtimeVersion": 237
       },
       "checks": []
     },
@@ -1085,38 +1320,38 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 61,
+      "innerType": 98,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 61,
+      "innerType": 98,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 183,
+      "innerType": 220,
       "checks": []
     },
-    { "type": "nullable", "innerType": 61, "checks": [] },
+    { "type": "nullable", "innerType": 98, "checks": [] },
     { "type": "literal", "values": ["instructionContext"], "checks": [] },
     {
       "type": "enum",
       "values": ["exact", "assembled", "unavailable"],
       "checks": []
     },
-    { "type": "nullable", "innerType": 187, "checks": [] },
+    { "type": "nullable", "innerType": 224, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 65536, "when": "length" }]
     },
     {
       "type": "array",
-      "element": 189,
+      "element": 226,
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
     {
@@ -1126,32 +1361,32 @@
         { "check": "max_length", "maximum": 500, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 191, "checks": [] },
+    { "type": "nullable", "innerType": 228, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 200, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 193, "checks": [] },
+    { "type": "nullable", "innerType": 230, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 200, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 195, "checks": [] },
+    { "type": "nullable", "innerType": 232, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 197, "checks": [] },
+    { "type": "nullable", "innerType": 234, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 199, "checks": [] },
+    { "type": "nullable", "innerType": 236, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 200, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 201, "checks": [] },
+    { "type": "nullable", "innerType": 238, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
@@ -1159,22 +1394,22 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 203,
-        "command": 204,
-        "cwd": 205,
-        "exitCode": 206,
-        "output": 208,
-        "outputTail": 210,
-        "outputTruncated": 213,
-        "durationMs": 215
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 240,
+        "command": 241,
+        "cwd": 242,
+        "exitCode": 243,
+        "output": 245,
+        "outputTail": 247,
+        "outputTruncated": 250,
+        "durationMs": 252
       },
       "checks": []
     },
@@ -1187,23 +1422,23 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 207, "checks": [] },
+    { "type": "nullable", "innerType": 244, "checks": [] },
     {
       "type": "number",
       "checks": [
         { "check": "number_format", "format": "safeint", "abort": false }
       ]
     },
-    { "type": "nullable", "innerType": 209, "checks": [] },
+    { "type": "nullable", "innerType": 246, "checks": [] },
     { "type": "string", "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 211,
+      "innerType": 248,
       "checks": []
     },
-    { "type": "nullable", "innerType": 212, "checks": [] },
+    { "type": "nullable", "innerType": 249, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -1218,7 +1453,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 214,
+      "innerType": 251,
       "checks": []
     },
     { "type": "boolean", "checks": [] },
@@ -1226,10 +1461,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 216,
+      "innerType": 253,
       "checks": []
     },
-    { "type": "nullable", "innerType": 217, "checks": [] },
+    { "type": "nullable", "innerType": 254, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1240,29 +1475,29 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 219,
-        "changes": 220
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 256,
+        "changes": 257
       },
       "checks": []
     },
     { "type": "literal", "values": ["fileChange"], "checks": [] },
-    { "type": "array", "element": 221, "checks": [] },
+    { "type": "array", "element": 258, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "path": 222,
-        "kind": 223,
-        "latestLine": 224,
-        "diffPreview": 227,
-        "lastActivityAtMs": 230
+        "path": 259,
+        "kind": 260,
+        "latestLine": 261,
+        "diffPreview": 264,
+        "lastActivityAtMs": 267
       },
       "checks": []
     },
@@ -1275,10 +1510,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 225,
+      "innerType": 262,
       "checks": []
     },
-    { "type": "nullable", "innerType": 226, "checks": [] },
+    { "type": "nullable", "innerType": 263, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 8192, "when": "length" }]
@@ -1287,10 +1522,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 228,
+      "innerType": 265,
       "checks": []
     },
-    { "type": "nullable", "innerType": 229, "checks": [] },
+    { "type": "nullable", "innerType": 266, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 8192, "when": "length" }]
@@ -1299,24 +1534,24 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 61,
+      "innerType": 98,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 232,
-        "operation": 233,
-        "summary": 234,
-        "worktreeId": 235
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 269,
+        "operation": 270,
+        "summary": 271,
+        "worktreeId": 272
       },
       "checks": []
     },
@@ -1329,7 +1564,7 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 236, "checks": [] },
+    { "type": "nullable", "innerType": 273, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
@@ -1337,27 +1572,27 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 238,
-        "text": 239,
-        "explanation": 240,
-        "steps": 242
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 275,
+        "text": 276,
+        "explanation": 277,
+        "steps": 279
       },
       "checks": []
     },
     { "type": "literal", "values": ["plan"], "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 241, "checks": [] },
+    { "type": "nullable", "innerType": 278, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "array", "element": 243, "checks": [] },
-    { "type": "object", "shape": { "step": 244, "status": 245 }, "checks": [] },
+    { "type": "array", "element": 280, "checks": [] },
+    { "type": "object", "shape": { "step": 281, "status": 282 }, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
@@ -1370,23 +1605,23 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 247,
-        "summary": 248
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 284,
+        "summary": 285
       },
       "checks": []
     },
     { "type": "literal", "values": ["reasoning"], "checks": [] },
     {
       "type": "array",
-      "element": 249,
+      "element": 286,
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
     {
@@ -1396,23 +1631,23 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 251,
-        "server": 252,
-        "tool": 253,
-        "query": 254,
-        "resultText": 257,
-        "error": 260,
-        "errorCode": 262,
-        "retryable": 265,
-        "durationMs": 268
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 288,
+        "server": 289,
+        "tool": 290,
+        "query": 291,
+        "resultText": 294,
+        "error": 297,
+        "errorCode": 299,
+        "retryable": 302,
+        "durationMs": 305
       },
       "checks": []
     },
@@ -1429,10 +1664,10 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 255,
+      "innerType": 292,
       "checks": []
     },
-    { "type": "nullable", "innerType": 256, "checks": [] },
+    { "type": "nullable", "innerType": 293, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 4000, "when": "length" }]
@@ -1441,24 +1676,24 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 258,
+      "innerType": 295,
       "checks": []
     },
-    { "type": "nullable", "innerType": 259, "checks": [] },
+    { "type": "nullable", "innerType": 296, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 20000, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 261, "checks": [] },
+    { "type": "nullable", "innerType": 298, "checks": [] },
     { "type": "string", "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 263,
+      "innerType": 300,
       "checks": []
     },
-    { "type": "nullable", "innerType": 264, "checks": [] },
+    { "type": "nullable", "innerType": 301, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -1470,12 +1705,12 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 266,
+      "innerType": 303,
       "checks": []
     },
-    { "type": "nullable", "innerType": 267, "checks": [] },
+    { "type": "nullable", "innerType": 304, "checks": [] },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 269, "checks": [] },
+    { "type": "nullable", "innerType": 306, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1486,24 +1721,24 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 271,
-        "namespace": 272,
-        "tool": 274,
-        "success": 275,
-        "durationMs": 277
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 308,
+        "namespace": 309,
+        "tool": 311,
+        "success": 312,
+        "durationMs": 314
       },
       "checks": []
     },
     { "type": "literal", "values": ["dynamicToolCall"], "checks": [] },
-    { "type": "nullable", "innerType": 273, "checks": [] },
+    { "type": "nullable", "innerType": 310, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
@@ -1512,9 +1747,9 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 276, "checks": [] },
+    { "type": "nullable", "innerType": 313, "checks": [] },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 278, "checks": [] },
+    { "type": "nullable", "innerType": 315, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1525,21 +1760,21 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 280,
-        "tool": 281,
-        "senderThreadId": 282,
-        "receiverThreadIds": 283,
-        "prompt": 285,
-        "model": 287,
-        "agentStates": 289
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 317,
+        "tool": 318,
+        "senderThreadId": 319,
+        "receiverThreadIds": 320,
+        "prompt": 322,
+        "model": 324,
+        "agentStates": 326
       },
       "checks": []
     },
@@ -1554,21 +1789,21 @@
     },
     {
       "type": "array",
-      "element": 284,
+      "element": 321,
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
     {
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 286, "checks": [] },
+    { "type": "nullable", "innerType": 323, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 288, "checks": [] },
+    { "type": "nullable", "innerType": 325, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "array", "element": 290, "checks": [] },
+    { "type": "array", "element": 327, "checks": [] },
     {
       "type": "object",
-      "shape": { "threadId": 291, "status": 292, "message": 293 },
+      "shape": { "threadId": 328, "status": 329, "message": 330 },
       "checks": []
     },
     {
@@ -1579,23 +1814,23 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 294, "checks": [] },
+    { "type": "nullable", "innerType": 331, "checks": [] },
     { "type": "string", "checks": [] },
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 296,
-        "kind": 297,
-        "agentThreadId": 298,
-        "agentPath": 299
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 333,
+        "kind": 334,
+        "agentThreadId": 335,
+        "agentPath": 336
       },
       "checks": []
     },
@@ -1616,19 +1851,19 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 301,
-        "kind": 302,
-        "senderThreadId": 303,
-        "receiverThreadIds": 304,
-        "message": 306
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 338,
+        "kind": 339,
+        "senderThreadId": 340,
+        "receiverThreadIds": 341,
+        "message": 343
       },
       "checks": []
     },
@@ -1657,7 +1892,7 @@
     },
     {
       "type": "array",
-      "element": 305,
+      "element": 342,
       "checks": [{ "check": "max_length", "maximum": 100, "when": "length" }]
     },
     {
@@ -1667,7 +1902,7 @@
         { "check": "max_length", "maximum": 200, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 307, "checks": [] },
+    { "type": "nullable", "innerType": 344, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100000, "when": "length" }]
@@ -1675,40 +1910,40 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 309,
-        "query": 310,
-        "action": 311
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 346,
+        "query": 347,
+        "action": 348
       },
       "checks": []
     },
     { "type": "literal", "values": ["webSearch"], "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 312, "checks": [] },
+    { "type": "nullable", "innerType": 349, "checks": [] },
     { "type": "string", "checks": [] },
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 314,
-        "kind": 315,
-        "title": 316,
-        "details": 317,
-        "durationMs": 319
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 351,
+        "kind": 352,
+        "title": 353,
+        "details": 354,
+        "durationMs": 356
       },
       "checks": []
     },
@@ -1728,9 +1963,9 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 318, "checks": [] },
+    { "type": "nullable", "innerType": 355, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 320, "checks": [] },
+    { "type": "nullable", "innerType": 357, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1742,16 +1977,16 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 322,
-        "path": 323
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 359,
+        "path": 360
       },
       "checks": []
     },
@@ -1763,17 +1998,17 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 325,
-        "state": 326,
-        "review": 327
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 362,
+        "state": 363,
+        "review": 364
       },
       "checks": []
     },
@@ -1783,15 +2018,15 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 329
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 366
       },
       "checks": []
     },
@@ -1799,21 +2034,21 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 331,
-        "level": 332,
-        "message": 333,
-        "details": 334,
-        "willRetry": 336,
-        "reasonCode": 338,
-        "retry": 341
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 368,
+        "level": 369,
+        "message": 370,
+        "details": 371,
+        "willRetry": 373,
+        "reasonCode": 375,
+        "retry": 378
       },
       "checks": []
     },
@@ -1823,18 +2058,18 @@
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 335, "checks": [] },
+    { "type": "nullable", "innerType": 372, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 337, "checks": [] },
+    { "type": "nullable", "innerType": 374, "checks": [] },
     { "type": "boolean", "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 339,
+      "innerType": 376,
       "checks": []
     },
-    { "type": "nullable", "innerType": 340, "checks": [] },
+    { "type": "nullable", "innerType": 377, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -1846,22 +2081,22 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 342,
+      "innerType": 379,
       "checks": []
     },
-    { "type": "nullable", "innerType": 343, "checks": [] },
+    { "type": "nullable", "innerType": 380, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "owner": 344,
-        "attempt": 345,
-        "maxAttempts": 347,
-        "nextAttemptAtMs": 349
+        "owner": 381,
+        "attempt": 382,
+        "maxAttempts": 384,
+        "nextAttemptAtMs": 386
       },
       "checks": []
     },
     { "type": "enum", "values": ["codex", "cantrip"], "checks": [] },
-    { "type": "nullable", "innerType": 346, "checks": [] },
+    { "type": "nullable", "innerType": 383, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1869,7 +2104,7 @@
         { "check": "greater_than", "value": 0, "inclusive": false }
       ]
     },
-    { "type": "nullable", "innerType": 348, "checks": [] },
+    { "type": "nullable", "innerType": 385, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1877,7 +2112,7 @@
         { "check": "greater_than", "value": 0, "inclusive": false }
       ]
     },
-    { "type": "nullable", "innerType": 350, "checks": [] },
+    { "type": "nullable", "innerType": 387, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -1888,20 +2123,20 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 352,
-        "nativeModelAttribution": 353,
-        "total": 370,
-        "last": 370,
-        "modelContextWindow": 377,
-        "contextUsedPercent": 379
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 389,
+        "nativeModelAttribution": 390,
+        "total": 407,
+        "last": 407,
+        "modelContextWindow": 414,
+        "contextUsedPercent": 416
       },
       "checks": []
     },
@@ -1910,20 +2145,20 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 354,
+      "innerType": 391,
       "checks": []
     },
     {
       "type": "object",
       "name": "nativeTurnModelAttributionSchema",
       "shape": {
-        "threadId": 355,
-        "turnId": 356,
-        "isRoot": 357,
-        "reasoningEffort": 358,
-        "selection": 360
+        "threadId": 392,
+        "turnId": 393,
+        "isRoot": 394,
+        "reasoningEffort": 395,
+        "selection": 397
       },
-      "catchall": 369,
+      "catchall": 406,
       "checks": []
     },
     {
@@ -1935,26 +2170,26 @@
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
     },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 359, "checks": [] },
+    { "type": "nullable", "innerType": 396, "checks": [] },
     { "type": "string", "checks": [] },
     {
       "type": "union",
       "name": "nativeModelAttributionSchema",
-      "options": [361, 366],
+      "options": [398, 403],
       "discriminator": "status",
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "status": 362,
-        "workerId": 363,
-        "providerId": 363,
-        "providerAccountId": 364,
-        "modelId": 363,
-        "routeId": 363
+        "status": 399,
+        "workerId": 400,
+        "providerId": 400,
+        "providerAccountId": 401,
+        "modelId": 400,
+        "routeId": 400
       },
-      "catchall": 365,
+      "catchall": 402,
       "checks": []
     },
     { "type": "literal", "values": ["resolved"], "checks": [] },
@@ -1965,12 +2200,12 @@
         { "check": "max_length", "maximum": 255, "when": "length" }
       ]
     },
-    { "type": "nullable", "innerType": 363, "checks": [] },
+    { "type": "nullable", "innerType": 400, "checks": [] },
     { "type": "never", "checks": [] },
     {
       "type": "object",
-      "shape": { "status": 367 },
-      "catchall": 368,
+      "shape": { "status": 404 },
+      "catchall": 405,
       "checks": []
     },
     {
@@ -1984,12 +2219,12 @@
       "type": "object",
       "name": "agentTokenUsageSchema",
       "shape": {
-        "totalTokens": 371,
-        "inputTokens": 372,
-        "cachedInputTokens": 373,
-        "cacheWriteInputTokens": 374,
-        "outputTokens": 375,
-        "reasoningOutputTokens": 376
+        "totalTokens": 408,
+        "inputTokens": 409,
+        "cachedInputTokens": 410,
+        "cacheWriteInputTokens": 411,
+        "outputTokens": 412,
+        "reasoningOutputTokens": 413
       },
       "checks": []
     },
@@ -2035,7 +2270,7 @@
         { "check": "greater_than", "value": 0, "inclusive": true }
       ]
     },
-    { "type": "nullable", "innerType": 378, "checks": [] },
+    { "type": "nullable", "innerType": 415, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -2043,7 +2278,7 @@
         { "check": "greater_than", "value": 0, "inclusive": false }
       ]
     },
-    { "type": "nullable", "innerType": 380, "checks": [] },
+    { "type": "nullable", "innerType": 417, "checks": [] },
     {
       "type": "number",
       "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
@@ -2051,22 +2286,22 @@
     {
       "type": "object",
       "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 382,
-        "credits": 383,
-        "limitId": 390,
-        "limitName": 393,
-        "planType": 395,
-        "reachedType": 397,
-        "primary": 399,
-        "secondary": 406
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 419,
+        "credits": 420,
+        "limitId": 427,
+        "limitName": 430,
+        "planType": 432,
+        "reachedType": 434,
+        "primary": 436,
+        "secondary": 443
       },
       "checks": []
     },
@@ -2075,19 +2310,19 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 384,
+      "innerType": 421,
       "checks": []
     },
-    { "type": "nullable", "innerType": 385, "checks": [] },
+    { "type": "nullable", "innerType": 422, "checks": [] },
     {
       "type": "object",
       "name": "providerCreditsSnapshotSchema",
-      "shape": { "hasCredits": 386, "unlimited": 387, "balance": 388 },
+      "shape": { "hasCredits": 423, "unlimited": 424, "balance": 425 },
       "checks": []
     },
     { "type": "boolean", "checks": [] },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 389, "checks": [] },
+    { "type": "nullable", "innerType": 426, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 200, "when": "length" }]
@@ -2095,165 +2330,41 @@
     {
       "type": "default",
       "optionalIn": true,
-      "innerType": 391,
+      "innerType": 428,
       "defaultValue": null,
       "checks": []
     },
-    { "type": "nullable", "innerType": 392, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 394, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 396, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 398, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 400, "checks": [] },
-    {
-      "type": "object",
-      "shape": {
-        "usedPercent": 401,
-        "windowDurationMins": 402,
-        "resetsAt": 404
-      },
-      "checks": []
-    },
-    {
-      "type": "number",
-      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
-    },
-    { "type": "nullable", "innerType": 403, "checks": [] },
-    {
-      "type": "number",
-      "checks": [
-        { "check": "number_format", "format": "safeint", "abort": false },
-        { "check": "greater_than", "value": 0, "inclusive": true }
-      ]
-    },
-    { "type": "nullable", "innerType": 405, "checks": [] },
-    {
-      "type": "number",
-      "checks": [
-        { "check": "number_format", "format": "safeint", "abort": false },
-        { "check": "greater_than", "value": 0, "inclusive": true }
-      ]
-    },
-    { "type": "nullable", "innerType": 400, "checks": [] },
-    {
-      "type": "object",
-      "shape": {
-        "id": 59,
-        "status": 60,
-        "startedAtMs": 180,
-        "updatedAtMs": 181,
-        "completedAtMs": 182,
-        "correlation": 62,
-        "agentScope": 64,
-        "raw": 65,
-        "type": 408,
-        "tokenPerformance": 409,
-        "nativeModelAttribution": 417,
-        "initialSettings": 418,
-        "initialSettingsConflict": 432,
-        "durationMs": 434,
-        "startedAt": 436,
-        "completedAt": 438
-      },
-      "checks": []
-    },
-    { "type": "literal", "values": ["turnSummary"], "checks": [] },
-    {
-      "type": "optional",
-      "optionalIn": true,
-      "optionalOut": true,
-      "innerType": 410,
-      "checks": []
-    },
-    {
-      "type": "object",
-      "shape": {
-        "totalTokens": 411,
-        "outputTokens": 412,
-        "outputDurationMs": 413,
-        "durationMs": 415
-      },
-      "checks": []
-    },
-    {
-      "type": "number",
-      "checks": [
-        { "check": "number_format", "format": "safeint", "abort": false },
-        { "check": "greater_than", "value": 0, "inclusive": true },
-        { "check": "number_format", "format": "safeint", "abort": false }
-      ]
-    },
-    {
-      "type": "number",
-      "checks": [
-        { "check": "number_format", "format": "safeint", "abort": false },
-        { "check": "greater_than", "value": 0, "inclusive": true },
-        { "check": "number_format", "format": "safeint", "abort": false }
-      ]
-    },
-    { "type": "nullable", "innerType": 414, "checks": [] },
-    {
-      "type": "number",
-      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
-    },
-    { "type": "nullable", "innerType": 416, "checks": [] },
-    {
-      "type": "number",
-      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
-    },
-    {
-      "type": "optional",
-      "optionalIn": true,
-      "optionalOut": true,
-      "innerType": 354,
-      "checks": []
-    },
-    {
-      "type": "optional",
-      "optionalIn": true,
-      "optionalOut": true,
-      "innerType": 419,
-      "checks": []
-    },
-    {
-      "type": "object",
-      "name": "nativeInitialTurnSettingsSchema",
-      "shape": {
-        "model": 420,
-        "modelProvider": 421,
-        "reasoningEffort": 422,
-        "effectiveReasoningEffort": 424,
-        "serviceTier": 426,
-        "effectiveServiceTier": 428,
-        "collaborationMode": 430
-      },
-      "catchall": 431,
-      "checks": []
-    },
-    { "type": "string", "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 423, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 425, "checks": [] },
-    { "type": "string", "checks": [] },
-    { "type": "nullable", "innerType": 427, "checks": [] },
-    { "type": "string", "checks": [] },
     { "type": "nullable", "innerType": 429, "checks": [] },
     { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 431, "checks": [] },
     { "type": "string", "checks": [] },
-    { "type": "never", "checks": [] },
+    { "type": "nullable", "innerType": 433, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 435, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 437, "checks": [] },
     {
-      "type": "optional",
-      "optionalIn": true,
-      "optionalOut": true,
-      "innerType": 433,
+      "type": "object",
+      "shape": {
+        "usedPercent": 438,
+        "windowDurationMins": 439,
+        "resetsAt": 441
+      },
       "checks": []
     },
-    { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 435, "checks": [] },
+    {
+      "type": "number",
+      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
+    },
+    { "type": "nullable", "innerType": 440, "checks": [] },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true }
+      ]
+    },
+    { "type": "nullable", "innerType": 442, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -2263,13 +2374,137 @@
     },
     { "type": "nullable", "innerType": 437, "checks": [] },
     {
+      "type": "object",
+      "shape": {
+        "id": 96,
+        "status": 97,
+        "startedAtMs": 217,
+        "updatedAtMs": 218,
+        "completedAtMs": 219,
+        "correlation": 99,
+        "agentScope": 101,
+        "raw": 102,
+        "type": 445,
+        "tokenPerformance": 446,
+        "nativeModelAttribution": 454,
+        "initialSettings": 455,
+        "initialSettingsConflict": 469,
+        "durationMs": 471,
+        "startedAt": 473,
+        "completedAt": 475
+      },
+      "checks": []
+    },
+    { "type": "literal", "values": ["turnSummary"], "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 447,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "totalTokens": 448,
+        "outputTokens": 449,
+        "outputDurationMs": 450,
+        "durationMs": 452
+      },
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true },
+        { "check": "number_format", "format": "safeint", "abort": false }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true },
+        { "check": "number_format", "format": "safeint", "abort": false }
+      ]
+    },
+    { "type": "nullable", "innerType": 451, "checks": [] },
+    {
+      "type": "number",
+      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
+    },
+    { "type": "nullable", "innerType": 453, "checks": [] },
+    {
+      "type": "number",
+      "checks": [{ "check": "greater_than", "value": 0, "inclusive": true }]
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 391,
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 456,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "nativeInitialTurnSettingsSchema",
+      "shape": {
+        "model": 457,
+        "modelProvider": 458,
+        "reasoningEffort": 459,
+        "effectiveReasoningEffort": 461,
+        "serviceTier": 463,
+        "effectiveServiceTier": 465,
+        "collaborationMode": 467
+      },
+      "catchall": 468,
+      "checks": []
+    },
+    { "type": "string", "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 460, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 462, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 464, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "nullable", "innerType": 466, "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "string", "checks": [] },
+    { "type": "never", "checks": [] },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 470,
+      "checks": []
+    },
+    { "type": "boolean", "checks": [] },
+    { "type": "nullable", "innerType": 472, "checks": [] },
+    {
       "type": "number",
       "checks": [
         { "check": "number_format", "format": "safeint", "abort": false },
         { "check": "greater_than", "value": 0, "inclusive": true }
       ]
     },
-    { "type": "nullable", "innerType": 439, "checks": [] },
+    { "type": "nullable", "innerType": 474, "checks": [] },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true }
+      ]
+    },
+    { "type": "nullable", "innerType": 476, "checks": [] },
     {
       "type": "number",
       "checks": [
@@ -2281,12 +2516,12 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 47,
+      "innerType": 84,
       "checks": []
     },
     {
       "type": "object",
-      "shape": { "type": 442, "attachment": 443 },
+      "shape": { "type": 479, "attachment": 480 },
       "checks": []
     },
     { "type": "literal", "values": ["attachment"], "checks": [] },
@@ -2294,16 +2529,16 @@
       "type": "object",
       "name": "chatAttachmentSummarySchema",
       "shape": {
-        "id": 444,
-        "chatId": 445,
-        "fileName": 446,
-        "mimeType": 447,
-        "sizeBytes": 448,
-        "kind": 449,
-        "source": 450,
-        "status": 451,
-        "previewText": 452,
-        "createdAt": 454
+        "id": 481,
+        "chatId": 482,
+        "fileName": 483,
+        "mimeType": 484,
+        "sizeBytes": 485,
+        "kind": 486,
+        "source": 487,
+        "status": 488,
+        "previewText": 489,
+        "createdAt": 491
       },
       "checks": []
     },
@@ -2356,7 +2591,7 @@
       "checks": []
     },
     { "type": "enum", "values": ["ready", "failed"], "checks": [] },
-    { "type": "nullable", "innerType": 453, "checks": [] },
+    { "type": "nullable", "innerType": 490, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 8000, "when": "length" }]
@@ -2376,15 +2611,15 @@
     {
       "type": "object",
       "name": "chatMessageProtectedClassificationSchema",
-      "shape": { "role": 456, "mode": 457, "attachmentIds": 458 },
-      "catchall": 460,
+      "shape": { "role": 493, "mode": 494, "attachmentIds": 495 },
+      "catchall": 497,
       "checks": []
     },
     { "type": "enum", "values": ["user", "assistant", "system"], "checks": [] },
     { "type": "enum", "values": ["default", "plan", "goal"], "checks": [] },
     {
       "type": "array",
-      "element": 459,
+      "element": 496,
       "checks": [{ "check": "max_length", "maximum": 20, "when": "length" }]
     },
     {
@@ -2398,8 +2633,8 @@
     {
       "type": "object",
       "name": "chatMessageProtectedContentSchema",
-      "shape": { "version": 462, "classification": 455, "content": 463 },
-      "catchall": 465,
+      "shape": { "version": 499, "classification": 492, "content": 500 },
+      "catchall": 502,
       "checks": [
         {
           "check": "refinement",
@@ -2411,7 +2646,7 @@
     { "type": "literal", "values": [1], "checks": [] },
     {
       "type": "array",
-      "element": 464,
+      "element": 501,
       "checks": [
         { "check": "min_length", "minimum": 1, "when": "length" },
         { "check": "max_length", "maximum": 1000, "when": "length" }
@@ -2422,8 +2657,8 @@
     {
       "type": "object",
       "name": "encryptedChatMessageProtectedContentSchema",
-      "shape": { "formatVersion": 467, "keyRevision": 468, "envelope": 469 },
-      "catchall": 475,
+      "shape": { "formatVersion": 504, "keyRevision": 505, "envelope": 506 },
+      "catchall": 512,
       "checks": [
         {
           "check": "refinement",
@@ -2445,13 +2680,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 473
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 510
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -2507,13 +2742,13 @@
     {
       "type": "object",
       "name": "queuedPromptProtectedClassificationSchema",
-      "shape": { "mode": 457, "attachmentIds": 477 },
-      "catchall": 479,
+      "shape": { "mode": 494, "attachmentIds": 514 },
+      "catchall": 516,
       "checks": []
     },
     {
       "type": "array",
-      "element": 478,
+      "element": 515,
       "checks": [{ "check": "max_length", "maximum": 20, "when": "length" }]
     },
     {
@@ -2527,8 +2762,13 @@
     {
       "type": "object",
       "name": "queuedPromptProtectedContentSchema",
-      "shape": { "version": 481, "classification": 476, "text": 482 },
-      "catchall": 483,
+      "shape": {
+        "version": 518,
+        "classification": 513,
+        "text": 519,
+        "internal": 520
+      },
+      "catchall": 522,
       "checks": [
         {
           "check": "refinement",
@@ -2546,12 +2786,20 @@
         { "check": "max_length", "maximum": 100000, "when": "length" }
       ]
     },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 521,
+      "checks": []
+    },
+    { "type": "literal", "values": [true], "checks": [] },
     { "type": "never", "checks": [] },
     {
       "type": "object",
       "name": "encryptedQueuedPromptProtectedContentSchema",
-      "shape": { "formatVersion": 485, "keyRevision": 468, "envelope": 486 },
-      "catchall": 488,
+      "shape": { "formatVersion": 524, "keyRevision": 505, "envelope": 525 },
+      "catchall": 527,
       "checks": [
         {
           "check": "refinement",
@@ -2564,13 +2812,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 487
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 526
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -2598,8 +2846,8 @@
     {
       "type": "object",
       "name": "chatPlanProtectedClassificationSchema",
-      "shape": { "hasQuestion": 490 },
-      "catchall": 491,
+      "shape": { "hasQuestion": 529 },
+      "catchall": 530,
       "checks": []
     },
     { "type": "boolean", "checks": [] },
@@ -2608,13 +2856,13 @@
       "type": "object",
       "name": "chatPlanProtectedContentSchema",
       "shape": {
-        "version": 493,
-        "classification": 489,
-        "explanation": 494,
-        "steps": 496,
-        "question": 501
+        "version": 532,
+        "classification": 528,
+        "explanation": 533,
+        "steps": 535,
+        "question": 540
       },
-      "catchall": 523,
+      "catchall": 562,
       "checks": [
         {
           "check": "refinement",
@@ -2626,20 +2874,20 @@
       ]
     },
     { "type": "literal", "values": [1], "checks": [] },
-    { "type": "nullable", "innerType": 495, "checks": [] },
+    { "type": "nullable", "innerType": 534, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100000, "when": "length" }]
     },
     {
       "type": "array",
-      "element": 497,
+      "element": 536,
       "checks": [{ "check": "max_length", "maximum": 1000, "when": "length" }]
     },
     {
       "type": "object",
-      "shape": { "step": 498, "status": 499 },
-      "catchall": 500,
+      "shape": { "step": 537, "status": 538 },
+      "catchall": 539,
       "checks": []
     },
     {
@@ -2655,18 +2903,18 @@
       "checks": []
     },
     { "type": "never", "checks": [] },
-    { "type": "nullable", "innerType": 502, "checks": [] },
+    { "type": "nullable", "innerType": 541, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "id": 503,
-        "threadId": 504,
-        "turnId": 505,
-        "itemId": 506,
-        "questions": 507,
-        "createdAt": 521
+        "id": 542,
+        "threadId": 543,
+        "turnId": 544,
+        "itemId": 545,
+        "questions": 546,
+        "createdAt": 560
       },
-      "catchall": 522,
+      "catchall": 561,
       "checks": []
     },
     {
@@ -2699,7 +2947,7 @@
     },
     {
       "type": "array",
-      "element": 508,
+      "element": 547,
       "checks": [
         { "check": "min_length", "minimum": 1, "when": "length" },
         { "check": "max_length", "maximum": 3, "when": "length" }
@@ -2708,14 +2956,14 @@
     {
       "type": "object",
       "shape": {
-        "id": 509,
-        "header": 510,
-        "question": 511,
-        "isOther": 512,
-        "isSecret": 513,
-        "options": 514
+        "id": 548,
+        "header": 549,
+        "question": 550,
+        "isOther": 551,
+        "isSecret": 552,
+        "options": 553
       },
-      "catchall": 520,
+      "catchall": 559,
       "checks": []
     },
     {
@@ -2741,10 +2989,10 @@
     },
     { "type": "boolean", "checks": [] },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 515, "checks": [] },
+    { "type": "nullable", "innerType": 554, "checks": [] },
     {
       "type": "array",
-      "element": 516,
+      "element": 555,
       "checks": [
         { "check": "min_length", "minimum": 1, "when": "length" },
         { "check": "max_length", "maximum": 100, "when": "length" }
@@ -2752,8 +3000,8 @@
     },
     {
       "type": "object",
-      "shape": { "label": 517, "description": 518 },
-      "catchall": 519,
+      "shape": { "label": 556, "description": 557 },
+      "catchall": 558,
       "checks": []
     },
     {
@@ -2786,8 +3034,8 @@
     {
       "type": "object",
       "name": "encryptedChatPlanProtectedContentSchema",
-      "shape": { "formatVersion": 525, "keyRevision": 468, "envelope": 526 },
-      "catchall": 528,
+      "shape": { "formatVersion": 564, "keyRevision": 505, "envelope": 565 },
+      "catchall": 567,
       "checks": [
         {
           "check": "refinement",
@@ -2800,13 +3048,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 527
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 566
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -2835,13 +3083,13 @@
       "type": "object",
       "name": "chatComposerDraftProtectedContentSchema",
       "shape": {
-        "version": 530,
-        "text": 531,
-        "mode": 457,
-        "reasoningEffort": 532,
-        "attachments": 534
+        "version": 569,
+        "text": 570,
+        "mode": 494,
+        "reasoningEffort": 571,
+        "attachments": 573
       },
-      "catchall": 536,
+      "catchall": 575,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -2849,7 +3097,7 @@
       "type": "string",
       "checks": [{ "check": "max_length", "maximum": 100000, "when": "length" }]
     },
-    { "type": "nullable", "innerType": 533, "checks": [] },
+    { "type": "nullable", "innerType": 572, "checks": [] },
     {
       "type": "string",
       "checks": [
@@ -2861,20 +3109,20 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 535,
+      "innerType": 574,
       "checks": []
     },
     {
       "type": "array",
-      "element": 443,
+      "element": 480,
       "checks": [{ "check": "max_length", "maximum": 20, "when": "length" }]
     },
     { "type": "never", "checks": [] },
     {
       "type": "object",
       "name": "encryptedChatComposerDraftProtectedContentSchema",
-      "shape": { "formatVersion": 538, "keyRevision": 468, "envelope": 539 },
-      "catchall": 541,
+      "shape": { "formatVersion": 577, "keyRevision": 505, "envelope": 578 },
+      "catchall": 580,
       "checks": [
         {
           "check": "refinement",
@@ -2887,13 +3135,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 540
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 579
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -2921,8 +3169,8 @@
     {
       "type": "object",
       "name": "interactionProtectedClassificationSchema",
-      "shape": { "kind": 543 },
-      "catchall": 544,
+      "shape": { "kind": 582 },
+      "catchall": 583,
       "checks": []
     },
     {
@@ -2940,8 +3188,8 @@
     {
       "type": "object",
       "name": "interactionRequestProtectedContentSchema",
-      "shape": { "version": 546, "classification": 542, "payload": 547 },
-      "catchall": 548,
+      "shape": { "version": 585, "classification": 581, "payload": 586 },
+      "catchall": 587,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -2950,8 +3198,8 @@
     {
       "type": "object",
       "name": "encryptedInteractionRequestContentSchema",
-      "shape": { "formatVersion": 550, "keyRevision": 468, "envelope": 551 },
-      "catchall": 553,
+      "shape": { "formatVersion": 589, "keyRevision": 505, "envelope": 590 },
+      "catchall": 592,
       "checks": [
         {
           "check": "refinement",
@@ -2964,13 +3212,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 552
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 591
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -2998,8 +3246,8 @@
     {
       "type": "object",
       "name": "interactionResponseProtectedContentSchema",
-      "shape": { "version": 555, "classification": 542, "response": 556 },
-      "catchall": 557,
+      "shape": { "version": 594, "classification": 581, "response": 595 },
+      "catchall": 596,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -3008,8 +3256,8 @@
     {
       "type": "object",
       "name": "encryptedInteractionResponseContentSchema",
-      "shape": { "formatVersion": 559, "keyRevision": 468, "envelope": 560 },
-      "catchall": 562,
+      "shape": { "formatVersion": 598, "keyRevision": 505, "envelope": 599 },
+      "catchall": 601,
       "checks": [
         {
           "check": "refinement",
@@ -3022,13 +3270,13 @@
     {
       "type": "object",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 561
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 600
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -3057,13 +3305,13 @@
       "type": "object",
       "name": "nativeHistoryItemEvidenceSchema",
       "shape": {
-        "version": 564,
-        "bindingId": 565,
-        "workerId": 565,
-        "revision": 566,
-        "content": 567
+        "version": 603,
+        "bindingId": 604,
+        "workerId": 604,
+        "revision": 605,
+        "content": 606
       },
-      "catchall": 569,
+      "catchall": 608,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -3086,13 +3334,13 @@
       "type": "object",
       "name": "encryptedPayloadEnvelopeSchema",
       "shape": {
-        "version": 470,
-        "algorithm": 471,
-        "keyRevision": 468,
-        "nonce": 472,
-        "ciphertext": 568
+        "version": 507,
+        "algorithm": 508,
+        "keyRevision": 505,
+        "nonce": 509,
+        "ciphertext": 607
       },
-      "catchall": 474,
+      "catchall": 511,
       "checks": []
     },
     {
@@ -3120,13 +3368,13 @@
       "type": "object",
       "name": "nativeHistoryItemIdentitySchema",
       "shape": {
-        "threadId": 565,
-        "turnId": 565,
-        "itemId": 565,
-        "component": 565,
-        "identityKind": 571
+        "threadId": 604,
+        "turnId": 604,
+        "itemId": 604,
+        "component": 604,
+        "identityKind": 610
       },
-      "catchall": 572,
+      "catchall": 611,
       "checks": []
     },
     { "type": "enum", "values": ["canonical", "legacy"], "checks": [] },
@@ -3135,18 +3383,18 @@
       "type": "object",
       "name": "nativeHistoryTurnSchema",
       "shape": {
-        "threadId": 565,
-        "turnId": 565,
-        "revision": 566,
-        "ordinal": 574,
-        "status": 575,
-        "startedAtMs": 576,
-        "completedAtMs": 578,
-        "usage": 580,
-        "modelAttribution": 595,
-        "metadata": 567
+        "threadId": 604,
+        "turnId": 604,
+        "revision": 605,
+        "ordinal": 613,
+        "status": 614,
+        "startedAtMs": 615,
+        "completedAtMs": 617,
+        "usage": 619,
+        "modelAttribution": 634,
+        "metadata": 606
       },
-      "catchall": 596,
+      "catchall": 635,
       "checks": []
     },
     {
@@ -3162,28 +3410,28 @@
       "values": ["inProgress", "completed", "failed", "interrupted"],
       "checks": []
     },
-    { "type": "nullable", "innerType": 577, "checks": [] },
+    { "type": "nullable", "innerType": 616, "checks": [] },
     { "type": "number", "checks": [] },
-    { "type": "nullable", "innerType": 579, "checks": [] },
+    { "type": "nullable", "innerType": 618, "checks": [] },
     { "type": "number", "checks": [] },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 581,
+      "innerType": 620,
       "checks": []
     },
     {
       "type": "object",
       "name": "nativeHistoryUsageSchema",
       "shape": {
-        "version": 582,
-        "modelAttribution": 583,
-        "responses": 584,
-        "complete": 591,
-        "conflictingResponseIds": 592
+        "version": 621,
+        "modelAttribution": 622,
+        "responses": 623,
+        "complete": 630,
+        "conflictingResponseIds": 631
       },
-      "catchall": 594,
+      "catchall": 633,
       "checks": []
     },
     { "type": "literal", "values": [1], "checks": [] },
@@ -3191,14 +3439,14 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 354,
+      "innerType": 391,
       "checks": []
     },
-    { "type": "array", "element": 585, "checks": [] },
+    { "type": "array", "element": 624, "checks": [] },
     {
       "type": "object",
-      "shape": { "responseId": 586, "usage": 587 },
-      "catchall": 590,
+      "shape": { "responseId": 625, "usage": 626 },
+      "catchall": 629,
       "checks": []
     },
     {
@@ -3209,14 +3457,14 @@
       "type": "object",
       "name": "nativeResponseUsageCountsSchema",
       "shape": {
-        "totalTokens": 588,
-        "inputTokens": 588,
-        "cachedInputTokens": 588,
-        "cacheWriteInputTokens": 588,
-        "outputTokens": 588,
-        "reasoningOutputTokens": 588
+        "totalTokens": 627,
+        "inputTokens": 627,
+        "cachedInputTokens": 627,
+        "cacheWriteInputTokens": 627,
+        "outputTokens": 627,
+        "reasoningOutputTokens": 627
       },
-      "catchall": 589,
+      "catchall": 628,
       "checks": []
     },
     {
@@ -3230,7 +3478,7 @@
     { "type": "never", "checks": [] },
     { "type": "never", "checks": [] },
     { "type": "boolean", "checks": [] },
-    { "type": "array", "element": 593, "checks": [] },
+    { "type": "array", "element": 632, "checks": [] },
     {
       "type": "string",
       "checks": [{ "check": "min_length", "minimum": 1, "when": "length" }]
@@ -3240,29 +3488,29 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 354,
+      "innerType": 391,
       "checks": []
     },
     { "type": "never", "checks": [] },
     {
       "type": "object",
       "shape": {
-        "body": 598,
-        "lifecycle": 601,
-        "completeBody": 602,
-        "startedAtMs": 603,
-        "completedAtMs": 605,
-        "origin": 607,
-        "id": 618,
-        "identityKind": 619,
-        "revision": 620,
-        "ordinal": 609,
-        "conflicts": 621
+        "body": 637,
+        "lifecycle": 640,
+        "completeBody": 641,
+        "startedAtMs": 642,
+        "completedAtMs": 644,
+        "origin": 646,
+        "id": 657,
+        "identityKind": 658,
+        "revision": 659,
+        "ordinal": 648,
+        "conflicts": 660
       },
-      "catchall": 624,
+      "catchall": 663,
       "checks": []
     },
-    { "type": "record", "keyType": 599, "valueType": 600, "checks": [] },
+    { "type": "record", "keyType": 638, "valueType": 639, "checks": [] },
     { "type": "string", "checks": [] },
     { "type": "json", "checks": [] },
     {
@@ -3271,19 +3519,19 @@
       "checks": []
     },
     { "type": "boolean", "checks": [] },
-    { "type": "nullable", "innerType": 604, "checks": [] },
+    { "type": "nullable", "innerType": 643, "checks": [] },
     { "type": "number", "checks": [] },
-    { "type": "nullable", "innerType": 606, "checks": [] },
+    { "type": "nullable", "innerType": 645, "checks": [] },
     { "type": "number", "checks": [] },
     {
       "type": "object",
       "shape": {
-        "generation": 608,
-        "sequence": 609,
-        "kind": 610,
-        "nativeCursor": 611
+        "generation": 647,
+        "sequence": 648,
+        "kind": 649,
+        "nativeCursor": 650
       },
-      "catchall": 617,
+      "catchall": 656,
       "checks": []
     },
     {
@@ -3302,13 +3550,13 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 612,
+      "innerType": 651,
       "checks": []
     },
     {
       "type": "object",
-      "shape": { "epoch": 613, "sequence": 614, "previousSequence": 615 },
-      "catchall": 616,
+      "shape": { "epoch": 652, "sequence": 653, "previousSequence": 654 },
+      "catchall": 655,
       "checks": []
     },
     {
@@ -3334,7 +3582,7 @@
         }
       ]
     },
-    { "type": "nullable", "innerType": 614, "checks": [] },
+    { "type": "nullable", "innerType": 653, "checks": [] },
     { "type": "never", "checks": [] },
     { "type": "never", "checks": [] },
     {
@@ -3350,18 +3598,18 @@
         { "check": "greater_than", "value": 0, "inclusive": false }
       ]
     },
-    { "type": "array", "element": 622, "checks": [] },
+    { "type": "array", "element": 661, "checks": [] },
     {
       "type": "object",
       "shape": {
-        "body": 598,
-        "lifecycle": 601,
-        "completeBody": 602,
-        "startedAtMs": 603,
-        "completedAtMs": 605,
-        "origin": 607
+        "body": 637,
+        "lifecycle": 640,
+        "completeBody": 641,
+        "startedAtMs": 642,
+        "completedAtMs": 644,
+        "origin": 646
       },
-      "catchall": 623,
+      "catchall": 662,
       "checks": []
     },
     { "type": "never", "checks": [] },
@@ -3369,25 +3617,25 @@
     {
       "type": "object",
       "shape": {
-        "threadId": 565,
-        "turnId": 565,
-        "revision": 566,
-        "ordinal": 574,
-        "status": 575,
-        "startedAtMs": 576,
-        "completedAtMs": 578,
-        "usage": 580,
-        "modelAttribution": 595
+        "threadId": 604,
+        "turnId": 604,
+        "revision": 605,
+        "ordinal": 613,
+        "status": 614,
+        "startedAtMs": 615,
+        "completedAtMs": 617,
+        "usage": 619,
+        "modelAttribution": 634
       },
-      "catchall": 596,
+      "catchall": 635,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "retention": 627,
-        "cantripModelAttribution": 628,
-        "usage": 630
+        "retention": 666,
+        "cantripModelAttribution": 667,
+        "usage": 669
       },
       "checks": []
     },
@@ -3400,20 +3648,20 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 629,
+      "innerType": 668,
       "checks": []
     },
     { "type": "unknown", "checks": [] },
-    { "type": "nullable", "innerType": 631, "checks": [] },
+    { "type": "nullable", "innerType": 670, "checks": [] },
     {
       "type": "object",
-      "shape": { "responses": 632, "conflictingResponseIds": 637 },
+      "shape": { "responses": 671, "conflictingResponseIds": 676 },
       "checks": []
     },
-    { "type": "array", "element": 633, "checks": [] },
+    { "type": "array", "element": 672, "checks": [] },
     {
       "type": "object",
-      "shape": { "threadId": 634, "responseId": 635, "usage": 636 },
+      "shape": { "threadId": 673, "responseId": 674, "usage": 675 },
       "checks": []
     },
     { "type": "string", "checks": [] },
@@ -3424,16 +3672,16 @@
     {
       "type": "object",
       "shape": {
-        "totalTokens": 588,
-        "inputTokens": 588,
-        "cachedInputTokens": 588,
-        "cacheWriteInputTokens": 588,
-        "outputTokens": 588,
-        "reasoningOutputTokens": 588
+        "totalTokens": 627,
+        "inputTokens": 627,
+        "cachedInputTokens": 627,
+        "cacheWriteInputTokens": 627,
+        "outputTokens": 627,
+        "reasoningOutputTokens": 627
       },
       "checks": []
     },
-    { "type": "array", "element": 638, "checks": [] },
+    { "type": "array", "element": 677, "checks": [] },
     { "type": "string", "checks": [] },
     { "type": "json", "checks": [] }
   ]

@@ -1,8 +1,12 @@
 //! Durable queued inputs and pending worktree transitions. Task continuation
 //! and native account preparation are required collaborators, never defaults.
+mod council_providers;
+mod council_live_provider;
+mod council_steers;
 pub mod outcomes;
 mod queue;
 pub mod scheduler;
+mod steering;
 pub mod task_services;
 mod transitions;
 use super::{
@@ -30,7 +34,7 @@ use std::{
 pub type Begin =
     Arc<dyn Fn(String, Value, Value, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 pub type PrepareAccount =
-    Arc<dyn Fn(String, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+    Arc<dyn Fn(String, Value, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 pub trait TaskTransitions: Send + Sync {
     fn recover(&self, owner: String, chat: String) -> BoxFuture<'static, Result<bool>>;
     fn continue_goal(
@@ -49,6 +53,8 @@ pub struct Dependencies {
     pub console: Arc<ManagedConsole>,
     pub begin: Begin,
     pub prepare_account: PrepareAccount,
+    pub account_failover: Arc<super::account_failover::Service>,
+    pub council_pause: Option<Arc<super::automation_pause::Service>>,
     pub tasks: Arc<dyn TaskTransitions>,
     pub outcomes: Arc<scheduler::Scheduler>,
     pub logger: Logger,

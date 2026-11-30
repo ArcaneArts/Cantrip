@@ -225,6 +225,7 @@ impl AuthService {
         let provider_catalogs = crate::settings::catalog_runtime::CatalogRuntime::new(
             crate::settings::repository::SettingsRepository::new(repository.database.clone()),
             workers.commands.clone(),
+            server_id.clone(),
         )?;
         let provider_accounts = crate::settings::account_service::AccountService::new(
             crate::settings::repository::SettingsRepository::new(repository.database.clone()),
@@ -340,6 +341,8 @@ impl AuthService {
             repository.database.clone(),
             provider_catalogs.clone(),
             workers.bridge.clone(),
+            workers.commands.clone(),
+            server_id.clone(),
         );
         let publisher = Arc::downgrade(&live);
         // The coordinator and observer refer to each other. The callback uses
@@ -489,6 +492,7 @@ impl AuthService {
         let account_failover = crate::chats::account_failover::Service::new(
             repository.database.clone(),
             native_handoffs.clone(),
+            model_routing.clone(),
         );
         let execution = crate::chats::execution_services::Service::new(
             crate::chats::execution_services::Dependencies {

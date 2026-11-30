@@ -1,5 +1,6 @@
 import {
   codexAuthStatusSchema,
+  claudeCodeAccountUsageSchema,
   codexDeviceLoginSchema,
   providerQuotaSnapshotSchema,
   providerRateLimitResetConsumeResultSchema,
@@ -12,7 +13,10 @@ import {
   modelProfileUpdateSchema,
 } from "@cantrip/protocol";
 import { request, post } from "@/lib/api-client";
-import { getClientSession } from "@/lib/client-session";
+import {
+  getClientSession,
+  type ClientSessionIdentitySnapshot,
+} from "@/lib/client-session";
 import { clientEncryption } from "@/lib/client-encryption";
 import { authorizeWorkerEncryption } from "@/lib/worker-encryption-grants";
 import type {
@@ -144,12 +148,14 @@ export async function getProviderModelCatalog(
 export async function refreshProviderModelCatalog(
   providerId: string,
   workerId?: string | null,
+  expectedIdentity?: ClientSessionIdentitySnapshot,
 ) {
   const query = workerId ? `?workerId=${encodeURIComponent(workerId)}` : "";
   return providerModelCatalogResultSchema.parse(
     await request(
       `/api/settings/providers/${encodeURIComponent(providerId)}/catalog/refresh${query}`,
       { method: "POST" },
+      { expectedIdentity },
     ),
   );
 }
@@ -165,6 +171,23 @@ export async function testModelProviderConnection(
       { method: "POST" },
     ),
   );
+}
+
+export async function getClaudeCodeAccountStatus(
+  providerId: string,
+  accountId: string,
+) {
+  return request(
+    `/api/settings/providers/${encodeURIComponent(providerId)}/accounts/${encodeURIComponent(accountId)}/claude-status`,
+  );
+}
+
+export async function getClaudeCodeAccountUsage(
+  providerId: string,
+  accountId: string,
+) {
+  const path = `/api/settings/providers/${encodeURIComponent(providerId)}/accounts/${encodeURIComponent(accountId)}/claude-usage`;
+  return claudeCodeAccountUsageSchema.parse(await request(path));
 }
 
 export async function listModelProviderAccounts(providerId: string) {

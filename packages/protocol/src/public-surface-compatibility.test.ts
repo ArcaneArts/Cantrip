@@ -783,6 +783,95 @@ const desktopIoExports = [
 
 // Reviewed canonical-resource authorization, physical outcome facts, timing and
 // captured OS tunnel source helpers. Preserve every unrelated export baseline.
+const councilExports = [
+  "COUNCIL_MEMORY_BYTE_LIMIT",
+  "councilAgentCreateSchema",
+  "councilAgentLink",
+  "councilAgentTurnContextSchema",
+  "councilAgentUpdateSchema",
+  "councilAgentWireListSchema",
+  "councilAgentWireSummarySchema",
+  "councilAutomationCreateInputSchema",
+  "councilAutomationCreateWireSchema",
+  "councilAutomationListInputSchema",
+  "councilAutomationListOutputSchema",
+  "councilAutomationMutationOutputSchema",
+  "councilAutomationMutationReceiptSchema",
+  "councilAutomationReadInputSchema",
+  "councilAutomationReadOutputSchema",
+  "councilAutomationUpdateInputSchema",
+  "councilAutomationUpdateWireSchema",
+  "councilConversationWireSchema",
+  "councilCreateToolInputSchema",
+  "councilCreateToolOutputSchema",
+  "councilHistoryHeadSchema",
+  "councilHistoryReadInputSchema",
+  "councilHistoryReadResultSchema",
+  "councilHistoryReadToolOutputSchema",
+  "councilHistorySearchCommandSchema",
+  "councilHistorySearchExchangeSchema",
+  "councilHistorySearchInputSchema",
+  "councilHistorySearchReplySchema",
+  "councilHistorySearchResultSchema",
+  "councilHistorySearchToolOutputSchema",
+  "councilHistorySourceChangesSchema",
+  "councilHistorySourcePageSchema",
+  "councilHistorySourceRangeSchema",
+  "councilHistorySourceRequestSchema",
+  "councilHistoryWorkerSourceSchema",
+  "councilInventoryInputSchema",
+  "councilInventoryResultSchema",
+  "councilInventoryToolOutputSchema",
+  "councilInventoryWireSchema",
+  "councilLinkedWorkLink",
+  "councilLinkedWorkWireListSchema",
+  "councilListToolInputSchema",
+  "councilListToolOutputSchema",
+  "councilMcpSetupInputSchema",
+  "councilMcpSetupToolOutputSchema",
+  "councilMcpSetupWireSchema",
+  "councilMemoryReadToolInputSchema",
+  "councilMemoryReadToolOutputSchema",
+  "councilMemoryUpdateSchema",
+  "councilMemoryWireSchema",
+  "councilMemoryWriteToolInputSchema",
+  "councilMemoryWriteToolOutputSchema",
+  "councilMessagePostInputSchema",
+  "councilMessagePostOutputSchema",
+  "councilMessagePostWireSchema",
+  "councilNotificationClaimSchema",
+  "councilOriginSchema",
+  "councilOriginWireSchema",
+  "councilPeerMessageSourceSchema",
+  "councilPeerPageQuerySchema",
+  "councilPeerPageSchema",
+  "councilPeerSendExchangeSchema",
+  "councilPeerSendInputSchema",
+  "councilPeerSendOutputSchema",
+  "councilPeerTargetWireSchema",
+  "councilPendingNotificationsSchema",
+  "councilProjectChatCreateInputSchema",
+  "councilProjectChatCreateOutputSchema",
+  "councilProjectChatCreateWireSchema",
+  "councilProjectChatTargetWireSchema",
+  "councilProjectInterruptInputSchema",
+  "councilProjectInterruptOutputSchema",
+  "councilProjectRequestLink",
+  "councilProjectRequestPrepareCommandSchema",
+  "councilProjectRequestSourceSchema",
+  "councilProjectResultLink",
+  "councilProjectResultPrepareCommandSchema",
+  "councilProjectResultSourceSchema",
+  "councilProjectSendExchangeSchema",
+  "councilProjectSendInputSchema",
+  "councilProjectSendToolOutputSchema",
+  "councilProjectTaskCreateInputSchema",
+  "councilProjectTaskCreateOutputSchema",
+  "councilProjectTaskCreateWireSchema",
+  "councilProjectTaskStartInputSchema",
+  "councilProjectTaskStartOutputSchema",
+  "councilProviderRecoverySourceSchema",
+];
 const nativeResourceAndTimingExports = [
   "inferenceCommandTimingSchema",
   "inferenceProviderCommandTimingSchema",
@@ -884,6 +973,7 @@ const nativeWorkerExports = [
   "codexExternalImportStatusRequestSchema",
   "computerUseNativePreviewActionSchema",
   "computerUseNativePreviewResultSchema",
+  "githubToolsStatusSchema",
   "managedQueueNativeActionSchema",
   "managedQueueNativeInputSchema",
   "nativeQueueUserInputSchema",
@@ -930,8 +1020,12 @@ describe("protocol public surface compatibility", () => {
     expect(
       currentExportNames.filter((name) => nativeWorkerExports.includes(name)),
     ).toEqual(nativeWorkerExports);
+    expect(
+      currentExportNames.filter((name) => councilExports.includes(name)),
+    ).toEqual(councilExports);
     const allExportNames = currentExportNames.filter(
       (name) =>
+        !councilExports.includes(name) &&
         !modelAndGoalExports.includes(name) &&
         !endpointProviderExports.includes(name) &&
         !desktopIoExports.includes(name) &&
@@ -940,6 +1034,7 @@ describe("protocol public surface compatibility", () => {
     );
     expect(currentExportNames).toHaveLength(
       allExportNames.length +
+        councilExports.length +
         modelAndGoalExports.length +
         endpointProviderExports.length +
         desktopIoExports.length +
@@ -1133,8 +1228,20 @@ describe("protocol public surface compatibility", () => {
         modelAndGoalCommands.includes(type),
       ),
     ).toEqual(modelAndGoalCommands);
+    const councilCommands = [
+      "council.history.search",
+      "council.project-result.prepare",
+      "council.project-request.prepare",
+      "council.provider-continuation.prepare",
+    ];
+    expect(
+      currentAdvertisedCommandTypes.filter((type) =>
+        type.startsWith("council."),
+      ),
+    ).toEqual(councilCommands);
     const advertisedCommandTypes = currentAdvertisedCommandTypes.filter(
-      (type) => !modelAndGoalCommands.includes(type),
+      (type) =>
+        !modelAndGoalCommands.includes(type) && !councilCommands.includes(type),
     );
     // Reviewed explicit cold recovery preserves every previous discriminator.
     expect(
@@ -1201,6 +1308,11 @@ describe("protocol public surface compatibility", () => {
     expect(advertisedCommandTypes.indexOf("chat.goal.recover")).toBe(
       advertisedCommandTypes.indexOf("chat.automation.resume") + 1,
     );
+    expect(
+      advertisedCommandTypes.filter(
+        (type) => type === "chat.council-provider-retire",
+      ),
+    ).toEqual(["chat.council-provider-retire"]);
     const inferenceStatusCommandTypes = advertisedCommandTypes.filter(
       (type) =>
         type !== "surface.desktop.os-prepare" &&
@@ -1208,6 +1320,7 @@ describe("protocol public surface compatibility", () => {
         type !== "inference.revoke" &&
         type !== "inference.task-revoke" &&
         type !== "chat.suspension.resume" &&
+        type !== "chat.council-provider-retire" &&
         !type.startsWith("cantrip-os.power.") &&
         !type.startsWith("cantrip-os.packages.") &&
         !type.startsWith("cantrip-os.system.") &&
@@ -1222,9 +1335,15 @@ describe("protocol public surface compatibility", () => {
     const currentCommandTypes = inferenceStatusCommandTypes.filter(
       (type) => type !== "inference.status",
     );
-    const allEventTypes = workerEventSchema.options
-      .map((option) => option.shape.type.value)
-      .filter((type) => type !== "agent.task-resumed");
+    const advertisedEventTypes = workerEventSchema.options.map(
+      (option) => option.shape.type.value,
+    );
+    expect(advertisedEventTypes[0]).toBe("agent.council-provider-quota");
+    const allEventTypes = advertisedEventTypes.filter(
+      (type) =>
+        type !== "agent.task-resumed" &&
+        type !== "agent.council-provider-quota",
+    );
     const advertisedNotificationTypes = workerNotificationSchema.options.map(
       (option) => option.shape.type.value,
     );

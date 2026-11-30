@@ -21,7 +21,14 @@ export function latestEditableUserMessage(
     .find((message) => message.role === "user");
   if (
     latest?.content.some(
-      (item) => item.type === "text" && item.chatCommunication,
+      (item) =>
+        item.type === "text" &&
+        (item.automation ||
+          item.chatCommunication ||
+          item.councilPeerMessage ||
+          item.councilProjectResult ||
+          item.councilProjectRequest ||
+          item.councilProviderRecovery),
     )
   )
     return null;

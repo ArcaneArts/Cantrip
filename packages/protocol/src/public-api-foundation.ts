@@ -377,6 +377,8 @@ export {
   providerCatalogSyncStatusSchema,
   providerCatalogSyncStateSchema,
   providerModelCatalogResultSchema,
+  claudeCodeModelListSchema,
+  claudeCodeAccountUsageSchema,
   providerConnectionTestStageSchema,
   providerConnectionTestResultSchema,
   workerProviderConnectionTestResultSchema,
@@ -539,6 +541,8 @@ export type {
 
 export {
   githubAuthStatusSchema,
+  githubToolsStatusSchema,
+  type GithubToolsStatus,
   githubRepositorySchema,
   githubRepositoryListSchema,
   githubRepositoryOwnerSchema,

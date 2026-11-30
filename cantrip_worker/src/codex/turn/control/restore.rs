@@ -203,8 +203,12 @@ impl Turns {
                 };
 
                 // Codex can ask for approval as soon as Resume releases the saved turn.
+                let session = receipt.session();
                 let mut native_interactions = runtime.interaction_requests(
-                    &thread, receipt.session()["contextKind"] == "project" && prepared.environment.is_none())?;
+                    &thread,
+                    (session["contextKind"] == "project" || session["council"] == true)
+                        && prepared.environment.is_none(),
+                )?;
                 native_interactions.bind_turn(&turn)?;
                 {
                     let _control = binding.pause_control.lock().await;
@@ -249,10 +253,20 @@ impl Turns {
                         }
                     };
                     if let Err(error) = &resume
-                        && error.downcast_ref::<Failure>().is_some_and(|failure| failure.native_error.is_some())
+                        && let Some(native) = error.downcast_ref::<Failure>().and_then(|failure| failure.native_error.as_ref())
                     {
                         execution.rejected()?;
                         let _ = control.settle_durable("uncertain", None, None).await;
+                        if command["session"].get("councilProviderCheckpointSource").is_some()
+                            && native["code"].as_i64() == Some(-32600)
+                            && matches!(native["message"].as_str(), Some(
+                                "restored runtime provider, permissions or working directory differ from the suspended turn" |
+                                "restored turn permissions or native collaboration mode differ from the suspension"
+                            ))
+                            && selected.confirm_held(checkpoint).await.is_ok()
+                        {
+                            return Err(CouncilCheckpointIncompatible.into());
+                        }
                         bail!("Codex could not resume the saved turn. Its checkpoint has been retained.");
                     }
                     let result = match resume {
@@ -272,7 +286,7 @@ impl Turns {
                 let terminal = interactions::Turn {
                     runtime, authority: interactions::Authority::Receipt(&receipt), thread: &thread, turn: &turn,
                     thread_version: binding.thread_version, encryption: &self.encryption,
-                    emit: &emit, protected: true,
+                    emit: &emit, protected: true, auto_approve: Some(binding.auto_approve.subscribe()),
                 }.observe(&binding.interactions, &mut native_interactions.events, collecting).await;
                 drop(native_interactions);
                 active.set(Phase::Terminal);
@@ -291,6 +305,13 @@ impl Turns {
                 let terminal = terminal?;
                 cua_finished?;
                 published.await?;
+                if binding.council && terminal.result.as_ref().err()
+                    .and_then(|error| error.downcast_ref::<output::NativeFailure>())
+                    .is_some_and(|failure| failure.provider_quota)
+                {
+                    receipt.finish_native_council_quota(&turn).await?;
+                    return Ok(Value::Null);
+                }
                 let result = match terminal.status {
                     "completed" => terminal.result?,
                     "interrupted" => json!({"interrupted":true}),

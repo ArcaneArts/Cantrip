@@ -1,5 +1,254 @@
 # Managed Cantrip MCP
 
+## External MCP
+
+External MCP lets another agent discover Cantrip projects and delegate work
+to their assigned workers. The standalone Worker distribution includes the
+bridge in `bin/cantrip-worker` or `bin/cantrip-worker.exe`. The Desktop
+distribution includes the same executable in its Worker runtime. Start an
+enrolled worker for the project and approve the worker's existing encryption
+grants for the content it will use.
+
+### Enable local access
+
+Enable the external control listener on
+a local server with `CANTRIP_AUTH_MODE=none` by passing
+`--external-mcp-local-port 4314` to `cantrip-server`. The server prints the
+selected control origin as `server.external-mcp.listening`. Use port `0` to
+let the OS choose the port.
+
+Configure a stdio MCP client to launch the worker with these arguments.
+
+```sh
+cantrip-worker external-mcp --server http://127.0.0.1:4314
+```
+
+A Codex stdio configuration can use the absolute path to the packaged binary.
+
+```toml
+[mcp_servers.cantrip]
+command = "/absolute/path/to/worker/bin/cantrip-worker"
+args = ["external-mcp", "--server", "http://127.0.0.1:4314"]
+```
+
+For a Streamable HTTP client, start the bridge and use the loopback URL it prints.
+
+```sh
+cantrip-worker external-mcp --server http://127.0.0.1:4314 --http-port 4315
+```
+
+Both listeners bind to `127.0.0.1`. Give the MCP URL to clients on the same
+machine and keep these ports out of reverse-proxy and port-forwarding rules.
+Use `project_list` to find a stable project ID, then pass it to
+`agent_list`, `chat_list`, `task_list`, or
+`placement_list`. Discovery returns stored metadata for offline workers and
+placements. Encrypted display names remain in Cantrip's protected store.
+Discovery marks these entries with `labelProtected`.
+
+### Hosted integrations
+
+Sign in to an account-mode Cantrip Server to manage integrations. Use the
+account session and its CSRF token for mutations to the integration API.
+
+| Method | Path                                                 | Result                                                                                |
+| ------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| GET    | `/api/account/external-mcp-integrations`             | List your grants and their expiration or revocation times.                            |
+| POST   | `/api/account/external-mcp-integrations`             | Create a grant and return its credential once.                                        |
+| POST   | `/api/account/external-mcp-integrations/{id}/rotate` | Set a new expiration and replace the credential. Send `expiresInSeconds` in the body. |
+| DELETE | `/api/account/external-mcp-integrations/{id}`        | Revoke the grant and close its relay connections.                                     |
+
+For example, this create request allows project discovery and worker context for
+one project for 24 hours. Replace the example UUID with the project ID shown in
+Cantrip.
+
+```json
+{
+  "label": "Project assistant",
+  "permissions": {
+    "projects": {
+      "kind": "selected",
+      "projectIds": ["af64fefd-7f60-4aa6-aca5-006c7bbcb2d7"]
+    },
+    "scopes": ["projects-read", "placements-read"]
+  },
+  "expiresInSeconds": 86400
+}
+```
+
+Use `{"kind":"all"}` for access to all your account's projects. Available
+scopes include `projects-read`, `chats-read`, `chats-write`, `tasks-read`,
+`tasks-write`, `placements-read`, `files-read`, `codegraph-read`,
+`commands-execute`, `cli-read`, and `cli-runs-write`.
+
+Write the returned `credential` to a private file as a single line. On Unix,
+make the file owner-readable and owner-writable only (mode `0600`). Configure
+the MCP client to launch the stdio bridge with the file path.
+
+```sh
+cantrip-worker external-mcp --server https://cantrip.example.com \
+  --credential-file /path/to/cantrip-mcp.credential
+```
+
+After rotating the credential, replace the file contents and restart the
+bridge. Use `project_list` to find a project, then call `worker_context` with
+its ID to check the assigned worker. The project must have a live Explorer
+placement and the worker must have an approved encryption identity.
+
+Cantrip Server verifies the integration credential and issues a separate,
+short-lived WorkerLink grant for the exact integration generation, worker
+process, project, and worktree. The headless bridge tries enabled WorkerLink
+routes in LOCAL, LAN, WAN, then RELAY order. LOCAL requires the worker's
+loopback broker to be accessible from the bridge machine. LAN and WAN use
+the server's existing ICE and interface policy. The bridge falls back to RELAY
+when a direct route cannot carry the call.
+
+Every carrier carries the request and reply as ciphertext.
+The bridge wraps a fresh per-call key to the approved worker's public key.
+The worker opens the request with its private key and encrypts the reply under
+the per-call key held by the bridge. The existing account encryption keys stay
+with their provisioned clients and workers.
+
+### Connect a URL-only MCP client
+
+Run a dedicated bridge on the same machine as a trusted HTTPS reverse proxy.
+For an account-mode Cantrip Server with `CANTRIP_PUBLIC_ORIGIN` set to its
+HTTPS API origin, configure these additional settings.
+
+| Setting                           | Value                                                                                          |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `CANTRIP_EXTERNAL_MCP_PUBLIC_URL` | The exact public resource URL, such as `https://mcp.example.com/mcp`.                          |
+| `CANTRIP_EXTERNAL_MCP_BRIDGE_KEY` | A private value with prefix `ctbk_` followed by 32 random bytes encoded as unpadded base64url. |
+
+Provide the same bridge key in a private single-line file readable by the
+bridge service account. Start the packaged worker executable in bridge mode.
+
+```sh
+cantrip-worker external-mcp --server https://cantrip.example.com \
+  --http-port 4315 --public-url https://mcp.example.com/mcp \
+  --issuer https://cantrip.example.com \
+  --bridge-key-file /path/to/cantrip-bridge.credential
+```
+
+On the MCP hostname, forward `/mcp` and
+`/.well-known/oauth-protected-resource/mcp` to `127.0.0.1:4315`. Preserve
+the public Host header and Authorization header on that hop. The API hostname
+serves `/.well-known/oauth-authorization-server` and
+`/api/external-mcp/oauth/*` through the normal Cantrip Server HTTPS proxy.
+Avoid logging request bodies, credentials, and OAuth query strings. The bridge
+listener is loopback-only.
+
+Give the client the public `/mcp` URL. Compatible clients discover the
+authorization server, register an OAuth public client, and open a browser
+for consent. Sign in to Cantrip and select an existing scoped integration.
+The client uses authorization code with PKCE and can refresh access while the
+same integration generation remains active. Cantrip validates the token's
+audience and issues the bridge a separate short-lived credential for calls to
+Cantrip Server. Rotation and revocation invalidate existing OAuth tokens and
+close active WorkerLink channels for that integration.
+
+### Delegate and monitor work
+
+Use `agent_list` to find an existing project Agent chat. If you need a new
+chat, call `agent_create` with the project ID, an operation UUID, and an
+optional title. Call `chat_send` with the chat ID, the message, and its own
+operation UUID. Cantrip attributes the message to the integration and admits
+it through the chat queue.
+
+Read the transcript with `chat_read`. Use its cursor with `chat_wait` to
+watch for messages and status changes. Use `agent_read` to inspect the
+chat's placement and recent native subagents.
+
+To schedule work, call `task_create` with a description and a new operation
+UUID. Pass `start: false` to keep it as a draft, then use `task_start` to
+queue it. Use `task_status` or `task_wait` with the returned task ID.
+
+For hosted integrations, grant chat and task read or write scopes separately.
+The responsible worker needs existing chat, task, and private label encryption
+grants for the actions that use that content. Reuse an operation UUID only for
+an identical request, including a retry after a lost response. Wait calls can
+run for up to ten seconds. After a timeout, use the latest cursor for another
+wait. Work already admitted continues under Cantrip's normal controls.
+
+An orchestration client can use this sequence. Replace values in angle
+brackets with IDs from the preceding results, and generate one UUID for each
+new mutation.
+
+| Tool           | Arguments                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `project_list` | `{}`                                                                                                                               |
+| `agent_create` | `{"projectId":"<project>","operationId":"<create UUID>","title":"Project review"}`                                                 |
+| `chat_send`    | `{"projectId":"<project>","chatId":"<chat>","operationId":"<send UUID>","message":"Summarize how the test suite is organized."}`   |
+| `chat_read`    | `{"projectId":"<project>","chatId":"<chat>"}`                                                                                      |
+| `chat_wait`    | `{"projectId":"<project>","chatId":"<chat>","afterCursor":"<cursor>","timeoutMs":5000}`                                            |
+| `task_create`  | `{"projectId":"<project>","operationId":"<task UUID>","description":"Run the project tests and summarize failures.","start":true}` |
+| `task_wait`    | `{"projectId":"<project>","taskIds":["<task>"],"timeoutMs":5000}`                                                                  |
+
+Start with `agent_list` when the project already has a chat you can reuse.
+Carry the returned read cursor into the next `chat_wait`. The app shows the
+same Agent chat and Task records.
+
+### Inspect project files and CodeGraph
+
+Use `directory_list` for checkout entries, `file_metadata` for a single entry,
+`file_read` for UTF-8 text, and `file_search` to find filenames. Paths are
+relative to the selected checkout. The default is the project's Explorer
+checkout. Call `placement_list` to find another checkout and pass its
+`worktreeId` to any inspection tool.
+
+Pass `nextCursor` back to `directory_list` with the same checkout and path to
+read the next page. If the directory changes, start again without the cursor.
+Use `nextOffset` from `file_read` as the next byte offset until it returns
+`null`. Files larger than a single page are read in chunks. Links are listed
+as links. Directory traversal and file reads stay inside the selected checkout.
+
+With `codegraph-read`, use `codegraph_status` to check the selected checkout's
+index, then `codegraph_query` with `kind` set to `symbols`, `references`, or
+`context`. Queries use the index maintained by the assigned worker. Check that
+CodeGraph is enabled for the checkout in Cantrip, and wait for any pending index
+updates before querying.
+
+### Execute a command or invoke the Cantrip CLI
+
+Worker commands require `commands-execute` and an enabled workspace execution
+policy. Find the project's workspace ID in `GET /api/workspaces`. An account
+owner can read or set its policy at
+`/api/workspaces/{workspaceId}/external-mcp-execution` using `GET` or `PUT`.
+Send `{"policy":"read-only"}` to allow sandboxed reads, or
+`{"policy":"workspace-write"}` to also allow checkout writes. Workspaces
+start with `{"policy":"disabled"}`. These policies also apply to local MCP.
+
+Call `command_start` with a project ID, operation UUID, executable, and
+argument array. For example, use `executable: "grep"` and
+`args: ["TODO", "src/main.rs"]`. Supply a checkout-relative `cwd` to run
+from a subdirectory and a `worktreeId` to select a checkout explicitly.
+The worker runs the command in the installed Codex sandbox with network
+access disabled. Commands use the worker platform's available sandbox and
+process-tree supervision. Each command has a timeout of at most two minutes.
+
+Use the returned `commandId` with `command_status`, `command_wait`, and
+`command_cancel`. Pass `afterRevision` to wait for a change, or omit it to
+wait for completion. Use `command_output` to read the retained text and pass
+`nextOffset` back to continue. When old output has been discarded,
+`outputTruncated` is set and `outputStart` identifies the earliest remaining
+byte. The worker retains command receipts for up to seven days. A restart
+preserves the receipt and any recorded exit status, while text remains
+available during that worker process generation.
+
+With `cli-read`, call `cantrip_cli` with a typed command such as
+`{"name":"context"}`, `{"name":"target_list"}`, or
+`{"name":"run_status","configurationId":"…"}`. Read commands for a Git
+checkout also include `worktree_list` and `worktree_status`. Run commands
+support listing, inspecting, and reading bounded logs for existing
+configurations.
+
+With `cli-runs-write`, call `cantrip_cli_run` with an existing Run
+configuration ID, an operation UUID, and the action `start`, `restart`,
+or `stop`. Start and restart require `workspace-write` and use the existing
+Run configuration lifecycle, including its configured environment and
+authorization. Scope the integration to the projects it needs.
+
+## In-chat MCP
+
 Cantrip gives every project Agent chat and standalone Chat a worker-owned MCP
 server named `cantrip`. One server implementation is exposed through two
 profiles: IDE/project agents receive the full catalog, while standalone Chat

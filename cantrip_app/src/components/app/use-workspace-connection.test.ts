@@ -11,6 +11,12 @@ import {
   type WorkspaceSelection,
 } from "@/lib/workspace-selection";
 import { WorkspaceCommandClient } from "@/lib/workspace-command-client";
+import type {
+  AppLiveClient,
+  AppLiveClientStatus,
+  AppLiveEvent,
+} from "@/lib/app-live-client";
+import { AppLiveProvider } from "@/lib/app-live-react";
 import { WorkspacePresentationStore } from "@/lib/workspace-presentation-store";
 import { WorkspaceRecoveryBanner } from "./workspace-recovery-banner";
 import type { bootstrapWorkspace } from "@/lib/workspace-bootstrap";
@@ -46,12 +52,9 @@ it("automatically replaces a disposed window attachment after the banner countdo
     .mockResolvedValueOnce(replacement);
   let current!: ReturnType<typeof useWorkspaceConnection>;
   const Probe = () => {
-    current = useWorkspaceConnection(
-      "a",
-      emptyWorkspaceSelection("a"),
-      undefined,
+    current = useWorkspaceConnection("a", emptyWorkspaceSelection("a"), {
       connect,
-    );
+    });
     return createElement(WorkspaceRecoveryBanner, { workspace: current });
   };
   let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -86,12 +89,7 @@ it("refreshes on interval, focus and reconnect, then removes observers on unmoun
   const refresh = vi.spyOn(active.controller, "refresh");
   const connect = vi.fn<typeof bootstrapWorkspace>().mockResolvedValue(active);
   const Probe = () => {
-    useWorkspaceConnection(
-      "a",
-      emptyWorkspaceSelection("a"),
-      undefined,
-      connect,
-    );
+    useWorkspaceConnection("a", emptyWorkspaceSelection("a"), { connect });
     return null;
   };
   let renderer: TestRenderer.ReactTestRenderer | undefined;
@@ -188,8 +186,7 @@ it("disposes late bootstrap results and never exposes another project's connecti
     current = useWorkspaceConnection(
       project,
       emptyWorkspaceSelection(project),
-      undefined,
-      connect,
+      { connect },
     );
     seen.push(current.connection?.workspaceId);
     return null;
@@ -214,6 +211,110 @@ it("disposes late bootstrap results and never exposes another project's connecti
   expect(b.dispose).toHaveBeenCalledOnce();
 });
 
+it("uses scoped live layout revisions and polls through a disconnection", async () => {
+  vi.useFakeTimers();
+  const active = connection("a");
+  const refresh = vi.spyOn(active.controller, "refresh");
+  const connect = vi.fn<typeof bootstrapWorkspace>().mockResolvedValue(active);
+  let statusListener!: (status: AppLiveClientStatus) => void;
+  let eventListener!: (event: AppLiveEvent) => void;
+  const live = {
+    status: () => "live",
+    subscribeStatus: (listener: typeof statusListener) => {
+      statusListener = listener;
+      listener("live");
+      return () => {};
+    },
+    subscribeEvents: (listener: typeof eventListener) => {
+      eventListener = listener;
+      return () => {};
+    },
+  } as unknown as AppLiveClient;
+  const Probe = () => {
+    useWorkspaceConnection("a", emptyWorkspaceSelection("a"), {
+      connect,
+      supportsLiveUpdates: true,
+    });
+    return null;
+  };
+  let renderer: TestRenderer.ReactTestRenderer | undefined;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(
+        createElement(AppLiveProvider, { client: live }, createElement(Probe)),
+      );
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WORKSPACE_REFRESH_INTERVAL_MS * 3);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const snapshot = active.controller.getSnapshot().authoritative;
+    const hint: AppLiveEvent = {
+      type: "event",
+      cursor: 1,
+      action: "invalidated",
+      occurredAt: "2026-11-28T00:00:00.000Z",
+      resource: "project-tab-layout",
+      scope: { kind: "project", projectId: "a" },
+      entityId: snapshot.id,
+      revision: snapshot.revision + 1,
+      payload: { kind: "workspace-ownership" },
+    };
+    await act(async () => {
+      eventListener({ ...hint, entityId: "another-workspace" });
+      eventListener({ ...hint, revision: snapshot.revision });
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => eventListener(hint));
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await active.controller.openResource({
+        kind: "entity",
+        definitionId: "project.agent",
+        resourceId: "open-chat",
+      });
+    });
+    const resourceChange: AppLiveEvent = {
+      ...hint,
+      scope: { kind: "current-user" },
+      entityId: "unrelated-chat",
+      revision: null,
+      payload: null,
+    };
+    refresh.mockClear();
+    await act(async () => {
+      eventListener(resourceChange);
+      eventListener({
+        ...resourceChange,
+        scope: { kind: "project", projectId: "another-project" },
+        entityId: "open-chat",
+      });
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () =>
+      eventListener({ ...resourceChange, entityId: "open-chat" }),
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+
+    await act(async () => statusListener("waiting-to-reconnect"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WORKSPACE_REFRESH_INTERVAL_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await act(async () => statusListener("live"));
+    expect(refresh).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WORKSPACE_REFRESH_INTERVAL_MS * 3);
+    });
+    expect(refresh).toHaveBeenCalledTimes(3);
+  } finally {
+    if (renderer) await act(async () => renderer!.unmount());
+    vi.useRealTimers();
+  }
+});
+
 it("projects owned selection and fences retained setters across project changes", async () => {
   const a = connection("a");
   const b = connection("b");
@@ -225,8 +326,7 @@ it("projects owned selection and fences retained setters across project changes"
     current = useWorkspaceConnection(
       project,
       emptyWorkspaceSelection(project),
-      undefined,
-      connect,
+      { connect },
     );
     return null;
   };
@@ -289,12 +389,9 @@ it("does not execute a selection update while initialization is pending", async 
     .mockReturnValue(pending.promise);
   let current!: ReturnType<typeof useWorkspaceConnection>;
   const Probe = () => {
-    current = useWorkspaceConnection(
-      "a",
-      emptyWorkspaceSelection("a"),
-      undefined,
+    current = useWorkspaceConnection("a", emptyWorkspaceSelection("a"), {
       connect,
-    );
+    });
     return null;
   };
   let renderer!: TestRenderer.ReactTestRenderer;
@@ -317,7 +414,7 @@ it("does not reconnect for selection changes or retry a healthy connection by re
   const refresh = vi.spyOn(active.controller, "refresh");
   let current!: ReturnType<typeof useWorkspaceConnection>;
   const Probe = ({ selection }: { selection: WorkspaceSelection }) => {
-    current = useWorkspaceConnection("a", selection, undefined, connect);
+    current = useWorkspaceConnection("a", selection, { connect });
     return null;
   };
   let renderer!: TestRenderer.ReactTestRenderer;
@@ -361,12 +458,9 @@ it("reports an initialization failure and permits explicit retry without legacy 
     .mockResolvedValueOnce(active);
   let current!: ReturnType<typeof useWorkspaceConnection>;
   const Probe = () => {
-    current = useWorkspaceConnection(
-      "a",
-      emptyWorkspaceSelection("a"),
-      undefined,
+    current = useWorkspaceConnection("a", emptyWorkspaceSelection("a"), {
       connect,
-    );
+    });
     return null;
   };
   let renderer!: TestRenderer.ReactTestRenderer;

@@ -496,8 +496,9 @@ pub(super) fn refine(
                 && value["policyProjectId"].is_null()
                 && value["planMode"] == "default"
                 && value["automationPaused"] == false
-                && value.get("subagentDefaults").is_none_or(Value::is_null)
-                && value.get("subagentProtocolVersion").is_none()
+                && (value.get("councilAgent").is_some()
+                    || (value.get("subagentDefaults").is_none_or(Value::is_null)
+                        && value.get("subagentProtocolVersion").is_none()))
                 && value.get("taskDispatchLease").is_none();
             if !project && !standalone {
                 issue!(
@@ -916,6 +917,14 @@ pub(super) fn refine(
             false
         }
         "link-grant" => {
+            if (value["binding"]["resource"]["kind"] == "external-mcp")
+                != value.get("externalMcp").is_some()
+            {
+                issue!(
+                    &[json!("externalMcp")],
+                    "External MCP grants require the approved worker principal."
+                );
+            }
             if (value["binding"]["resource"]["kind"] == "observations")
                 != value.get("observation").is_some()
             {

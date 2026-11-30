@@ -1,7 +1,6 @@
 import { workspacePaneViews } from "@cantrip/protocol";
 import type {
   AppDestinationUpdate,
-  AppMode,
   ChatSummary,
   ClientControlCommand,
   ProjectSummary,
@@ -15,6 +14,7 @@ import type {
   TunnelSummary,
 } from "@cantrip/protocol";
 import { projectSurfaceViewId } from "@cantrip/protocol";
+import type { ShellAppMode } from "@/lib/app-mode";
 import type { WorkspaceCommandClient } from "@/lib/workspace-command-client";
 import { openWorkspaceWindowPresentation } from "@/lib/workspace-window-presentation";
 import type { QueryClient } from "@tanstack/react-query";
@@ -45,6 +45,7 @@ import {
 } from "@/lib/api";
 import { revealDockPresentation } from "@/components/app/project-dock-presentation";
 import { resolveAppStartupNavigation } from "@/lib/app-navigation";
+import { clearGitHistoryRoute } from "@/lib/git-history-navigation";
 import { useAppLiveClientControl } from "@/lib/app-live-react";
 import { openClientNotification } from "@/lib/client-control-content-encryption";
 import { clientLogger, operationalErrorMetadata } from "@/lib/client-log-relay";
@@ -318,7 +319,7 @@ export function useShellNavigationState(
     popoutProjectId,
     projectOverviewPopoutTarget,
   } = environment;
-  const [appMode, setAppModeState] = useState<AppMode | null>(
+  const [appMode, setAppModeState] = useState<ShellAppMode | null>(
     isPopout || gitHistoryTarget ? "ide" : null,
   );
   const [selectedStandaloneChatId, setSelectedStandaloneChatId] = useState<
@@ -335,11 +336,12 @@ export function useShellNavigationState(
   const startupNavigationResolvedRef = useRef(
     isPopout || Boolean(gitHistoryTarget),
   );
-  const setAppMode = useCallback<Dispatch<SetStateAction<AppMode | null>>>(
+  const setAppMode = useCallback<Dispatch<SetStateAction<ShellAppMode | null>>>(
     (mode) => {
       // A local destination is newer than pending startup preferences. Resolve
       // startup synchronously, before its queries can publish an older choice.
       startupNavigationResolvedRef.current = true;
+      if (mode === "chat" || mode === "council") clearGitHistoryRoute();
       setAppModeState(mode);
     },
     [],
@@ -574,13 +576,15 @@ export function useShellStartupNavigation({
     setSelectedStandaloneChatId,
     startupNavigationResolvedRef,
   } = navigation;
+  const deferredStandaloneChatId = useRef<string | null>(null);
+  const standaloneChatsSettled =
+    standaloneChats.isSuccess || standaloneChats.isError;
   useEffect(() => {
     if (
       startupNavigationResolvedRef.current ||
       !settings.isSuccess ||
       !projects.isSuccess ||
-      !projectWorkspaces.isSuccess ||
-      (!standaloneChats.isSuccess && !standaloneChats.isError)
+      !projectWorkspaces.isSuccess
     ) {
       return;
     }
@@ -609,6 +613,11 @@ export function useShellStartupNavigation({
       savedProjectId: popoutProjectId ?? preferences.lastIdeProjectId,
       standaloneChatIds: (standaloneChats.data ?? []).map(({ id }) => id),
     });
+    const pendingStandaloneChatId = standaloneChatsSettled
+      ? null
+      : preferences.lastStandaloneChatId;
+    if (destination.mode === "chat" && pendingStandaloneChatId) return;
+    deferredStandaloneChatId.current = pendingStandaloneChatId;
     startupNavigationResolvedRef.current = true;
     setAppMode(destination.mode);
     setSelectedStandaloneChatId(destination.standaloneChatId);
@@ -642,9 +651,21 @@ export function useShellStartupNavigation({
     settings.data,
     settings.isSuccess,
     standaloneChats.data,
-    standaloneChats.isError,
-    standaloneChats.isSuccess,
+    standaloneChatsSettled,
     startupNavigationResolvedRef,
+  ]);
+
+  useEffect(() => {
+    const savedId = deferredStandaloneChatId.current;
+    if (!standaloneChatsSettled || !savedId) return;
+    deferredStandaloneChatId.current = null;
+    if (standaloneChats.data?.some(({ id }) => id === savedId)) {
+      setSelectedStandaloneChatId((selectedId) => selectedId ?? savedId);
+    }
+  }, [
+    setSelectedStandaloneChatId,
+    standaloneChats.data,
+    standaloneChatsSettled,
   ]);
 }
 
@@ -950,7 +971,9 @@ export function createShellNavigationCommands({
     setCommandBarOpen(false);
     void persistAppDestination({
       lastAppMode: "chat",
-      lastStandaloneChatId: selectedStandaloneChatId,
+      ...(selectedStandaloneChatId
+        ? { lastStandaloneChatId: selectedStandaloneChatId }
+        : {}),
     });
   };
   const switchToIde = () => {
@@ -972,7 +995,7 @@ export function createShellNavigationCommands({
       setWorkspaceSelection(emptyWorkspaceSelection(candidate));
       setPendingSurfaceSelection(null);
     }
-    setShowImporter(candidate === null);
+    setShowImporter(projects !== undefined && candidate === null);
     setShowSettings(false);
     setShowArchivedStandaloneChats(false);
     setShowServerAdmin(false);

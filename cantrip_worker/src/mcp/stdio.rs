@@ -24,7 +24,7 @@ pub(super) async fn serve(
     input: impl AsyncRead + Unpin + Send + 'static,
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<()> {
-    let standalone = profile == "standalone-web";
+    let standalone = matches!(profile, "standalone-web" | "council");
     let is_cua = profile == "cua";
     let profile = &rpc::catalog()["profiles"][profile];
     let (sender, mut frames) = mpsc::channel(16);
@@ -113,7 +113,7 @@ pub(super) async fn serve(
     outcome
 }
 
-async fn read_frames(
+pub(super) async fn read_frames(
     mut input: BufReader<impl AsyncRead + Unpin>,
     frames: mpsc::Sender<Value>,
     maximum_line: usize,
@@ -147,7 +147,7 @@ async fn read_frames(
     }
 }
 
-async fn write_frame(
+pub(super) async fn write_frame(
     output: &mut (impl AsyncWrite + Unpin),
     frame: Value,
     unicode_scalars: bool,

@@ -13,7 +13,7 @@ import { Check, ChevronRight, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ModelCombobox } from "@/components/chat/model-combobox";
-import { Button } from "@/components/ui/button";
+import { TooltipButton } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +24,10 @@ import {
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/lib/error-message";
 import { cn } from "@/lib/utils";
+import {
+  OllamaModelPickerRefresh,
+  type OllamaModelPickerScope,
+} from "./ollama-model-picker-refresh";
 
 export { filterConfiguredModels } from "@/components/chat/model-combobox";
 
@@ -66,11 +70,13 @@ function sameConfiguration(
 }
 
 export interface ModelReasoningPickerProps {
+  buttonTooltips?: boolean;
   open?: boolean;
   onOpenChange?(open: boolean): void;
   configuration: ModelConfiguration;
   disabled?: boolean;
   models: ModelProfileSummary[];
+  ollamaCatalog?: OllamaModelPickerScope;
   mode?: "chat" | "settings";
   pending?: boolean;
   readOnly?: boolean;
@@ -84,6 +90,7 @@ export interface ModelReasoningPickerProps {
   loadReasoningState?: (modelId: string) => Promise<ChatReasoningState>;
   subagentCapability?: NativeSubagentRuntimeCapability;
   subagents?: boolean;
+  label?: string;
   onSave(configuration: ModelConfiguration): Promise<unknown> | unknown;
 }
 
@@ -177,6 +184,61 @@ export function standaloneChatModelConfigurationSettingsUpdate(
   };
 }
 
+type CouncilModelPreferences = Pick<
+  UserSettings,
+  | "defaultCouncilModelId"
+  | "defaultCouncilReasoningEffort"
+  | "defaultCouncilCustomSubagentModel"
+  | "defaultCouncilSubagentModelId"
+  | "defaultCouncilSubagentReasoningEffort"
+>;
+
+export function inheritsCouncilModelConfiguration(
+  settings: CouncilModelPreferences,
+) {
+  return (
+    settings.defaultCouncilModelId == null &&
+    settings.defaultCouncilReasoningEffort == null &&
+    settings.defaultCouncilCustomSubagentModel == null &&
+    settings.defaultCouncilSubagentModelId == null &&
+    settings.defaultCouncilSubagentReasoningEffort == null
+  );
+}
+
+export function defaultCouncilModelConfiguration(
+  settings: CouncilModelPreferences &
+    Parameters<typeof defaultModelConfiguration>[0],
+): ModelConfiguration {
+  if (inheritsCouncilModelConfiguration(settings)) {
+    return defaultModelConfiguration(settings);
+  }
+  return modelConfigurationSchema.parse({
+    modelId: settings.defaultCouncilModelId ?? settings.defaultModelId,
+    reasoningEffort: settings.defaultCouncilReasoningEffort ?? null,
+    customSubagentModel: Boolean(
+      settings.defaultCouncilCustomSubagentModel &&
+      settings.defaultCouncilSubagentModelId,
+    ),
+    subagentModelId: settings.defaultCouncilSubagentModelId ?? null,
+    subagentReasoningEffort:
+      settings.defaultCouncilSubagentReasoningEffort ?? null,
+  });
+}
+
+export function councilModelConfigurationSettingsUpdate(
+  configuration: ModelConfiguration | null,
+): UserSettingsUpdate {
+  return {
+    defaultCouncilModelId: configuration?.modelId ?? null,
+    defaultCouncilReasoningEffort: configuration?.reasoningEffort ?? null,
+    defaultCouncilCustomSubagentModel:
+      configuration?.customSubagentModel ?? null,
+    defaultCouncilSubagentModelId: configuration?.subagentModelId ?? null,
+    defaultCouncilSubagentReasoningEffort:
+      configuration?.subagentReasoningEffort ?? null,
+  };
+}
+
 export function modelConfigurationSettingsUpdate(
   configuration: ModelConfiguration,
 ): UserSettingsUpdate {
@@ -246,7 +308,7 @@ export function modelsShareProvider(
   );
 }
 
-function useModelReasoningState({
+export function useModelReasoningState({
   enabled,
   fallbackState,
   loader,
@@ -365,12 +427,14 @@ function ReasoningSlider({
 }
 
 export function ModelReasoningPicker({
+  buttonTooltips = false,
   open: controlledOpen,
   onOpenChange,
   configuration,
   disabled = false,
   loadReasoningState,
   models: configuredModels,
+  ollamaCatalog,
   mode = "chat",
   onSave,
   pending = false,
@@ -381,6 +445,7 @@ export function ModelReasoningPicker({
   renderAdditionalSettings,
   subagentCapability,
   subagents = true,
+  label,
 }: ModelReasoningPickerProps) {
   const models = useMemo(
     () => configuredModels.filter(isLanguageModelProfile),
@@ -575,7 +640,11 @@ export function ModelReasoningPicker({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <Button
+      {open && ollamaCatalog ? (
+        <OllamaModelPickerRefresh {...ollamaCatalog} />
+      ) : null}
+      <TooltipButton
+        tooltip={buttonTooltips ? "Configure model and reasoning" : undefined}
         type="button"
         variant={mode === "settings" ? "outline" : "ghost"}
         className={cn(
@@ -586,9 +655,10 @@ export function ModelReasoningPicker({
         )}
         disabled={disabled}
         aria-label={
-          mode === "settings"
+          label ??
+          (mode === "settings"
             ? "Configure default models"
-            : "Configure agent models"
+            : "Configure agent models")
         }
         title="Configure model and reasoning"
         onClick={() => handleOpenChange(true)}
@@ -607,14 +677,18 @@ export function ModelReasoningPicker({
         ) : configuration.customSubagentModel ? (
           <Check className="size-3.5 shrink-0 text-primary" />
         ) : null}
-      </Button>
+      </TooltipButton>
 
-      <DialogContent className="max-w-xl">
+      <DialogContent
+        className="max-w-xl"
+        closeTooltip={buttonTooltips ? "Close model configuration" : undefined}
+      >
         <DialogHeader>
           <DialogTitle>
-            {mode === "settings"
-              ? "Default model configuration"
-              : "Model configuration"}
+            {label ??
+              (mode === "settings"
+                ? "Default model configuration"
+                : "Model configuration")}
           </DialogTitle>
           <DialogDescription>
             {mode === "settings"
@@ -655,6 +729,7 @@ export function ModelReasoningPicker({
             </div>
             <ModelCombobox
               ariaLabel="Root model"
+              tooltip={buttonTooltips ? "Choose the root model" : undefined}
               className="w-full"
               value={draft.modelId ?? ""}
               disabled={readOnly || effectivePending}
@@ -714,6 +789,9 @@ export function ModelReasoningPicker({
                 <div className="space-y-2 pl-0 sm:pl-4">
                   <ModelCombobox
                     ariaLabel="Subagent model"
+                    tooltip={
+                      buttonTooltips ? "Choose the subagent model" : undefined
+                    }
                     className="w-full"
                     value={draft.subagentModelId ?? ""}
                     disabled={
@@ -774,15 +852,17 @@ export function ModelReasoningPicker({
           pending: effectivePending,
         })}
         <DialogFooter>
-          <Button
+          <TooltipButton
+            tooltip={buttonTooltips ? "Cancel" : undefined}
             type="button"
             variant="outline"
             disabled={effectivePending}
             onClick={() => handleOpenChange(false)}
           >
             Cancel
-          </Button>
-          <Button
+          </TooltipButton>
+          <TooltipButton
+            tooltip={buttonTooltips ? "Save configuration" : undefined}
             type="button"
             disabled={
               readOnly ||
@@ -799,7 +879,7 @@ export function ModelReasoningPicker({
               <Loader2 className="size-4 animate-spin" />
             ) : null}
             Save configuration
-          </Button>
+          </TooltipButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

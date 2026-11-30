@@ -10,7 +10,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import TestRenderer, { act } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ModelsSettings } from "./models-settings";
+import { ProviderSetupIcon } from "./provider-setup-icon";
 import {
   modelsForProvider,
   modelsSettingsSearchTab,
@@ -168,21 +170,59 @@ function props(
   };
 }
 
+describe("Council default model", () => {
+  it("shows the model control when account settings support Council", () => {
+    const older = renderToStaticMarkup(<ModelsSettings {...props()} />);
+    const current = renderToStaticMarkup(
+      <TooltipProvider>
+        <ModelsSettings
+          {...props({
+            preferences: { ...preferences, defaultCouncilModelId: null },
+          })}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(older).not.toContain("Council default model");
+    expect(current).toContain('aria-label="Council default model"');
+    expect(current).toContain("Use IDE default model");
+  });
+
+  it("opens the shared full configuration on servers with Council model defaults", () => {
+    const settings = renderToStaticMarkup(
+      <TooltipProvider>
+        <ModelsSettings
+          {...props({
+            preferences: {
+              ...preferences,
+              defaultCouncilModelId: null,
+              defaultCouncilReasoningEffort: null,
+            },
+          })}
+        />
+      </TooltipProvider>,
+    );
+    expect(settings).toContain(
+      'aria-label="Council default model configuration"',
+    );
+    expect(settings).not.toContain('aria-label="Council default model"');
+  });
+});
+
 describe("Models provider navigation", () => {
   it.each(["general", "provider:local"] as const)(
-    "leaves the tab strip transparent with %s selected",
+    "keeps the tab strip outside the scroll viewport with %s selected",
     async (activeTab) => {
       let view!: TestRenderer.ReactTestRenderer;
       await act(async () => {
         view = createView(<ModelsSettings {...props({ activeTab })} />);
       });
       const strip = view.root.findByProps({ role: "tablist" }).parent!;
-      const classes = (strip.props.className as string).split(/\s+/);
-      expect(classes.filter((name) => name.startsWith("bg-"))).toEqual([
-        "bg-transparent",
-      ]);
-      expect(classes).toContain("sticky");
-      expect(classes).toContain("border-b");
+      const panel = view.root.findByProps({ role: "tabpanel" });
+      expect(strip.parent?.parent).toBe(panel.parent);
+      expect(strip.props.className).toContain("border-b");
+      expect(strip.props.className).not.toMatch(/\b(sticky|bg-|backdrop-)/);
+      expect(panel.props.className).toContain("overflow-y-auto");
       await act(async () => view.unmount());
     },
   );
@@ -251,7 +291,7 @@ describe("Models provider navigation", () => {
     const general = renderToStaticMarkup(<ModelsSettings {...props()} />);
     expect(general).toContain("Default model configuration");
     expect(general).toContain("Standalone Chat defaults");
-    expect(general).toContain('aria-label="Unassigned language models"');
+    expect(general).toContain("Unassigned models");
     expect(general).not.toContain('aria-label="Edit local-only"');
     const selected = renderToStaticMarkup(
       <ModelsSettings {...props({ activeTab: providerModelsTab("local") })} />,
@@ -274,10 +314,46 @@ describe("Models provider navigation", () => {
         {...props({ activeTab: "provider:local", models: [] })}
       />,
     );
-    for (const operation of ["language", "embedding", "decision"]) {
-      expect(empty).toContain(`aria-label="Ollama ${operation} models"`);
-      expect(empty).toContain(`No ${operation} models configured.`);
-    }
+    expect(empty).toContain(
+      "No models configured. Refresh the catalog or add a model by ID.",
+    );
+  });
+
+  it("searches language, embedding and decision models in a single provider grid", async () => {
+    const mixed = [
+      model("Composer", [["local", true]]),
+      {
+        ...model("Vector", [["local", true]]),
+        operation: "embedding" as const,
+      },
+      {
+        ...model("Resolver", [["local", true]]),
+        operation: "decision" as const,
+      },
+    ];
+    const inputs = props({ activeTab: "provider:local", models: mixed });
+    let view!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      view = createView(<ModelsSettings {...inputs} />);
+    });
+    const cards = () =>
+      view.root
+        .findAllByType("article")
+        .map(
+          (card) =>
+            card.findByType("h3").findByType("button").props["aria-label"],
+        );
+    expect(cards()).toEqual(["Edit Composer", "Edit Vector", "Edit Resolver"]);
+    const search = view.root.findByType("input");
+    await act(async () =>
+      search.props.onChange({ target: { value: "embedding" } }),
+    );
+    expect(cards()).toEqual(["Edit Vector"]);
+    await act(async () =>
+      search.props.onChange({ target: { value: "Resolver" } }),
+    );
+    expect(cards()).toEqual(["Edit Resolver"]);
+    await act(async () => view.unmount());
   });
 
   it("preserves provider identity through rename and recovers after removal", async () => {
@@ -354,6 +430,10 @@ describe("Models provider navigation", () => {
       await act(async () => item.props.onClick());
       expect(inputs.onAddProvider).toHaveBeenLastCalledWith(setup.id);
     }
+    const providerTabIcons = buttons
+      .filter((button) => button.props.role === "tab" && button.props.title)
+      .map((tab) => tab.findByType(ProviderSetupIcon).props.setup);
+    expect(providerTabIcons).toEqual(["ollama", "openrouter"]);
     const edits = buttons.filter(
       (button) =>
         Array.isArray(button.props.children) &&
@@ -364,7 +444,10 @@ describe("Models provider navigation", () => {
     for (const operation of ["language", "embedding", "decision"]) {
       await act(async () =>
         view.root
-          .findByProps({ "aria-label": `Add ${operation} model` })
+          .findAllByType("button")
+          .find(
+            (button) => button.props["aria-label"] === `Add ${operation} model`,
+          )!
           .props.onClick(),
       );
       expect(inputs.onAddModel).toHaveBeenLastCalledWith("local", operation);
@@ -372,7 +455,7 @@ describe("Models provider navigation", () => {
     await act(async () => view.unmount());
   });
 
-  it.each(["chatgpt", "grok"] as const)(
+  it.each(["chatgpt", "grok", "claude-code"] as const)(
     "disables adding a second %s provider but permits other types and re-enables after removal",
     async (kind) => {
       const accountProvider = { ...providers[0]!, id: kind, kind, name: kind };
@@ -385,6 +468,13 @@ describe("Models provider navigation", () => {
         .findAllByType("button")
         .filter((button) => button.props.disabled);
       expect(disabled).toHaveLength(1);
+      const tab = view.root
+        .findAllByType("button")
+        .find(
+          (button) =>
+            button.props.role === "tab" && button.props.title === kind,
+        )!;
+      expect(tab.findByType(ProviderSetupIcon).props.setup).toBe(kind);
       expect(disabled[0]!.props.title).toContain(
         "Add sign-ins to that provider instead",
       );
@@ -509,6 +599,7 @@ describe("provider setup presets", () => {
       "openai-compatible",
       "chatgpt",
       "grok",
+      "claude-code",
     ]);
     for (const preset of providerSetupOptions) {
       expect(providerSetupDefaults(preset.id)).toBe(preset);

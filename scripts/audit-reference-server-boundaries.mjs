@@ -118,17 +118,17 @@ const CONTENT_CLASSIFICATIONS = new Set([
 // digest; regenerating the inventory alone cannot silently accept it.
 const REVIEWED_CONTRACT_DIGESTS = {
   agentOperations:
-    "c01cedeb5ad07aa7eeee81033073509e4be8826ed45621e68200d85a2c5c61b9",
+    "dbb17409639e7a1a84a7fd0c24c1c15dcf9aa51df6f2e0b677a7c983300d7b8d",
   applicationRoutes:
     "7f79fe780180625d9f56319ce8702d280a4263786aba54143897468dc7ae749f",
   clientControlCommands:
     "cd4cad8f39d936184828bcdfac69382c639c9eb2b52b5427b811a6c068739269",
   cliCommands:
-    "dac89683226ba9ee6f6211eba252fb0b83a5a022aa9150f107315733a4e44251",
+    "eda5c53bda92870bd738663b686243a6183683a8d04af6af5f1bd43e02893f57",
   liveResources:
-    "e45939021b223626ec22a30500fff896e905a29201c9072fb57f3523aa5b2472",
+    "08ae093282f7451cc3b9ff34413133d5a8fc51ad8a91b9b2f20463aba8747477",
   workerCommands:
-    "f294dd3dcd68cf6417e52570b7efc90726d603a39131a22c1c57c72e164f0db3",
+    "64e0da3c1e2daa0484c0ae30049c55823a103ed010867dbfd629a0ac327969e8",
   tunnelFrameKinds:
     "27d422d79d199318f4c3d662192f7b35dc1b878bc4f13c7dd5c58a5f2e7edae8",
 };
@@ -3775,6 +3775,48 @@ function applicationRouteContentClassification(route) {
 }
 
 function workerCommandContentClassification(command) {
+  if (command === "terminal.claude-code.open")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "Owned account and operation identifiers open an ephemeral worker PTY. Its input and output use the encrypted terminal stream.",
+    };
+  if (["claude-code.auth.status", "claude-code.auth.remove"].includes(command))
+    return {
+      classification: "intentionally-public-control-plane",
+      rationale:
+        "Owned account and server identifiers select a worker-local profile. The worker returns only sign-in status or removal confirmation.",
+    };
+  if (command === "chat.council-provider-retire")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The exact paused Council runtime and worker-owned checkpoint are reverified on the assigned Worker before retiring its process.",
+    };
+  if (command === "council.project-request.prepare")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "Core relays the original request identity and sealed interaction to the assigned Council worker. The worker opens its authorized account content and returns a sealed Council input.",
+    };
+  if (command === "council.project-result.prepare")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "Core relays the exact target turn identity and protected native result to the assigned Council worker. The worker verifies the receipt context and seals the input before it returns to Core.",
+    };
+  if (command === "council.provider-continuation.prepare")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "Core relays the original run identity and protected history records to the assigned Council worker. The worker opens the records and seals the bounded continuation before returning it.",
+    };
+  if (command === "council.history.search")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "A Council agent and request ID scope encrypted search queries and results between the authorized browser and the assigned worker.",
+    };
   if (["model.embedding", "model.decision"].includes(command))
     return {
       classification: "endpoint-protected",
@@ -3971,6 +4013,13 @@ function workerCommandContentClassification(command) {
 }
 
 function liveResourceContentClassification(resource) {
+  if (resource === "council-notification") {
+    return {
+      classification: "minimized-operational-metadata",
+      rationale:
+        "The invalidation carries a message ID. Clients fetch the encrypted content under account authorization.",
+    };
+  }
   if (resource === "worker-inference")
     return {
       classification: "minimized-operational-metadata",
@@ -4039,6 +4088,13 @@ function liveResourceContentClassification(resource) {
 }
 
 function cliCommandContentClassification(command) {
+  if (command === "council.inventory") {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The worker opens account-owned inventory labels only for the bound Council lane.",
+    };
+  }
   if (/^run\./u.test(command)) {
     return {
       classification: "endpoint-protected",
@@ -4064,6 +4120,93 @@ function cliCommandContentClassification(command) {
 }
 
 function agentOperationContentClassification(operation) {
+  if (operation === "council.mcp.setup") {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council worker seals the MCP configuration with the existing settings key. Core stores the protected configuration for the bound Worker, and the tool returns only setup metadata.",
+    };
+  }
+  if (operation === "council.message.post") {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The Council worker encrypts the visible message. Core persists the notification intent and message ID with the encrypted content.",
+    };
+  }
+  if (operation.startsWith("council.automation.")) {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council worker opens and seals routine content. Core authorizes the owned recipient, stores ciphertext, and returns bounded metadata and mutation receipts.",
+    };
+  }
+  if (operation === "council.project.task.start")
+    return {
+      classification: "intentionally-public-control-plane",
+      rationale:
+        "Core queues an owned Task through its existing scheduler and returns only the attributed dispatch identity and operation kind.",
+    };
+  if (operation === "council.peer.send")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council worker seals the handoff and protected history. Core authorizes both agents and records durable delivery identities.",
+    };
+  if (operation === "council.project.interrupt")
+    return {
+      classification: "intentionally-public-control-plane",
+      rationale:
+        "The bound Council agent submits owned project and target identities to the existing interruption control. The replay receipt carries only the interruption status.",
+    };
+  if (
+    operation === "council.project.chat.create" ||
+    operation === "council.project.task.create"
+  )
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council worker seals the project chat title and any Task definition. Core resolves the owned placement and reserves the original encrypted creation request.",
+    };
+  if (operation === "council.project.send")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council worker seals the input and history copies. Core verifies the owned target and records only delivery and message identities for retry.",
+    };
+  if (operation === "council.inventory")
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "An active Council binding can list account-owned project, chat, and Task identities. Core returns encrypted labels that the assigned worker opens.",
+    };
+  if (
+    operation === "council.history.search" ||
+    operation === "council.history.read"
+  ) {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council binding selects its own retained records. Core sends protected records and cursors. Search queries and decrypted evidence stay in the worker and model endpoint.",
+    };
+  }
+  if (operation === "council.list" || operation === "council.create") {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "An active Council binding authorizes account-owned roster access. The worker seals names and roles before relaying them and opens protected labels for the model.",
+    };
+  }
+  if (
+    operation === "council.memory.read" ||
+    operation === "council.memory.write"
+  ) {
+    return {
+      classification: "endpoint-protected",
+      rationale:
+        "The active Council binding selects its own fast memory. Browser and worker endpoints open and seal row-bound content, while Core stores ciphertext and revision.",
+    };
+  }
   if (
     ["task.create", "task.list", "task.status", "task.wait"].includes(operation)
   )

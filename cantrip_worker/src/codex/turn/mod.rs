@@ -7,12 +7,14 @@ mod computer_use;
 pub(crate) mod console;
 pub(crate) mod context;
 mod control;
+pub(in crate::codex) use control::steer::observed_inputs;
 mod deferred;
 pub(crate) mod goal_recovery;
 pub(crate) mod handoff;
 pub(crate) mod interactions;
 pub(crate) mod label;
 mod output;
+mod owner;
 mod params;
 mod policy;
 mod protected;
@@ -75,8 +77,34 @@ pub(crate) const STEER: &str = "chat.steer";
 pub(crate) use control::PAUSE_SET;
 pub(crate) const RESUME: &str = "chat.suspension.resume";
 pub(crate) const STOP_SUSPENSION: &str = "chat.suspension.stop";
+pub(crate) const COUNCIL_PROVIDER_RETIRE: &str = "chat.council-provider-retire";
 pub(crate) const COMPLETE: &str = "chat.native-logical.complete";
 pub(crate) const CANCEL: &str = "chat.native-logical.cancel";
+pub(crate) const COUNCIL_PROVIDER_QUOTA: &str = "council-provider-quota";
+pub(crate) const COUNCIL_CHECKPOINT_INCOMPATIBLE: &str = "checkpoint-incompatible";
+
+#[derive(Debug)]
+pub(crate) struct CouncilCheckpointIncompatible;
+
+impl std::fmt::Display for CouncilCheckpointIncompatible {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Codex rejected resuming this exact held Council turn.")
+    }
+}
+
+impl std::error::Error for CouncilCheckpointIncompatible {}
+
+#[derive(Debug)]
+pub(crate) struct CouncilProviderQuota;
+
+impl std::fmt::Display for CouncilProviderQuota {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The Council provider reached its quota.")
+    }
+}
+
+impl std::error::Error for CouncilProviderQuota {}
+
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
 
 type Key = (JsString, JsString, JsString);
@@ -689,40 +717,7 @@ impl Turns {
             )),
             changed: watch::channel(0).0,
         });
-        {
-            let mut entries = self.active.lock().unwrap();
-            if entries.active.contains_key(&key)
-                || entries.restoring.contains_key(&key)
-                || entries.stopping.contains_key(&key)
-            {
-                bail!("This chat already has an active native turn.");
-            }
-            if let Some(input) = &active.task_input
-                && entries.active.values().any(|owned| {
-                    owned.task_input.as_ref().is_some_and(|other| {
-                        other.operation() == input.operation()
-                            && !matches!(*owned.phase.lock().unwrap(), Phase::Finished)
-                    })
-                })
-            {
-                bail!("The Task input already has a live physical command owner.");
-            }
-            if root.as_ref().is_some_and(|root| {
-                entries.cancelled.contains(&(
-                    key.clone(),
-                    root.operation.clone(),
-                    root.generation.clone(),
-                ))
-            }) {
-                bail!("The GUI request was stopped before native dispatch.");
-            }
-            entries.active.insert(key.clone(), active.clone());
-        }
-        let mut owner = Some(Owner {
-            sessions: self.active.clone(),
-            key: key.clone(),
-            active: active.clone(),
-        });
+        let mut owner = Some(Owner::claim(&self.active, &key, &active).await?);
         let command = self.preparation.resolve_routing(incoming).await?;
         if !command["taskResumption"].is_null() {
             let task = task.context("The restored Task has no canonical owner.")?;
@@ -915,7 +910,7 @@ impl Turns {
             }
             if let Some(title) = shared_title {
                 let result = title
-                    .shared(runtime, &execution, self.encryption.clone())
+                    .shared(runtime, &execution, self.encryption.clone(), &self.preparation, signal.clone())
                     .await;
                 title.report(&emit, result)?;
             }
@@ -953,7 +948,7 @@ impl Turns {
                 Vec::new()
             };
             let mut input = if is_queued
-                || (guest
+                || ((guest || task::is_round(&command))
                     && command["attachments"]
                         .as_array()
                         .is_some_and(|items| !items.is_empty()))
@@ -1009,6 +1004,10 @@ impl Turns {
                 output::subscribe_with_context(&runtime.history(), thread, context.clone(),
                     cua.as_ref().map(|lifetime| Arc::new(OnceLock::from(Arc::downgrade(&lifetime.0)))))?;
             let transport = subscription.signal();
+            let quota = command
+                .get("councilAgent")
+                .filter(|_| command["provider"]["accountId"].is_string())
+                .map(|_| runtime.account_quota());
             let result = async {
                 execution.bind_thread(thread.clone())?;
                 execution.seal_input_dispatch().await?;
@@ -1076,7 +1075,8 @@ impl Turns {
                 };
                 let mut native_interactions = if interactions.is_some() {
                     Some(runtime.interaction_requests(thread,
-                        command["contextKind"] == "project" && prepared.environment.is_none())?)
+                        (command["contextKind"] == "project" || command.get("councilAgent").is_some())
+                        && prepared.environment.is_none())?)
                 } else { None };
                 let send = || async {
                     if goal {
@@ -1228,6 +1228,9 @@ impl Turns {
                 let observe = async {
                     let saved = Value::Null;
                     let collecting = output::collect_restored(&mut events, &transport, thread, &turn, &emit, &saved, task_summary);
+                    let collecting = output::with_quota_observation(
+                        collecting, quota, thread, &turn, runtime.generation(), &emit,
+                    );
                     let result = if let (Some((handle, authority)), Some(subscribed)) = (interactions, native_interactions.as_mut()) {
                         interactions::Turn {
                             runtime, authority, thread, turn: &turn,
@@ -1235,6 +1238,7 @@ impl Turns {
                             encryption: &self.encryption,
                             emit: if task_interactions.is_some() { &interaction_events } else { &emit },
                             protected: task_interactions.is_some() || protection.is_some(),
+                            auto_approve: active.control.get().map(|binding| binding.auto_approve.subscribe()),
                         }.observe(handle, &mut subscribed.events, collecting).await
                     } else { collecting.await };
                     drop(native_interactions.take());
@@ -1268,11 +1272,19 @@ impl Turns {
                     if settled.status == "interrupted" {
                         self.preparation.renew_runner_on_next_prepare(&key.2, &prepared.bound, runtime, thread);
                     }
+                    let quota = command.get("councilAgent").is_some()
+                        && settled.result.as_ref().err().and_then(|error|
+                            error.downcast_ref::<output::NativeFailure>()
+                        ).is_some_and(|failure| failure.provider_quota);
                     if let Some(receipt) = &receipt {
-                        receipt.observed(&turn, Some(settled.status)).await?;
+                        if quota {
+                            receipt.observed_council_quota(&turn).await?;
+                        } else {
+                            receipt.observed(&turn, Some(settled.status)).await?;
+                        }
                     }
                     applied?;
-                    settled.result
+                    if quota { Err(CouncilProviderQuota.into()) } else { settled.result }
                 }
                 .await;
                 let published = match publish {

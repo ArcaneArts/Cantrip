@@ -188,22 +188,23 @@ fn create_task(service: &Service, authorization: &Authorized, input: &Value) -> 
         &digest[17..20],
         &digest[20..32]
     );
-    let content = checked(
-        "taskProtectedContentSchema",
+    let (title, task) = protect_task_creation(service, authorization, input, &id)?;
+    checked(
+        "agentTaskCreateWireSchema",
         &json!({
-            "version":1,
-            "classification":json!({
-                "state":"draft","stableStateBeforeFailure":Value::Null,
-                "activeOperationKind":Value::Null,"planAuthorship":"agent","planningRound":0,
-                "hasPlan":false,"hasQuestions":false,"hasFinalPlan":false,"hasGoalPrompt":false,
-                "lastError":Value::Null,
-            }),
-            "briefMarkdown":input["description"],"planMarkdown":Value::Null,
-            "currentQuestions":Vec::<Value>::new(),"currentAnswers":Vec::<Value>::new(),
-            "additionalDirection":"","finalPlanMarkdown":Value::Null,"goalPrompt":Value::Null,
-            "lastError":Value::Null,
+            "operationId":operation_id,
+            "task":json!({"chatId":id,"planGoalEnabled":false,"autoTitle":false,"titleProtection":title,"task":task}),
         }),
-    )?;
+    )
+}
+
+pub(super) fn protect_task_creation(
+    service: &Service,
+    authorization: &Authorized,
+    input: &Value,
+    id: &str,
+) -> Result<(Value, Value)> {
+    let content = task_content::initial(&input["description"])?;
     let label = input["title"].as_js_string().cloned().unwrap_or_else(|| {
         let description = input["description"].as_js_string().unwrap().units();
         let first = description.split(|unit| *unit == 10).next().unwrap();
@@ -225,13 +226,7 @@ fn create_task(service: &Service, authorization: &Authorized, input: &Value) -> 
         &json!({"ownerId":task_grant.owner_id,"keyRevision":task_grant.component.key_revision,"chatId":id}),
         &content,
     )?;
-    checked(
-        "agentTaskCreateWireSchema",
-        &json!({
-            "operationId":operation_id,
-            "task":json!({"chatId":id,"planGoalEnabled":false,"autoTitle":false,"titleProtection":title,"task":task}),
-        }),
-    )
+    Ok((title, task))
 }
 
 fn open_titles(service: &Service, authorization: &Authorized, data: &mut Value) -> Result<()> {

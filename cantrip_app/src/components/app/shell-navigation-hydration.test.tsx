@@ -3,6 +3,7 @@ import {
   type AppMode,
   type SettingsBundle,
   type ProjectSummary,
+  type StandaloneChatSummary,
 } from "@cantrip/protocol";
 import {
   QueryClient,
@@ -49,7 +50,11 @@ function session(ownerId = "owner-a", serverId = "server-a") {
     },
   });
 }
-function bundle(mode: AppMode | null = "chat", revision = 1): SettingsBundle {
+function bundle(
+  mode: AppMode | null = "chat",
+  revision = 1,
+  savedChatId: string | null = null,
+): SettingsBundle {
   return settingsBundleSchema.parse({
     providers: [],
     models: [],
@@ -64,6 +69,7 @@ function bundle(mode: AppMode | null = "chat", revision = 1): SettingsBundle {
       defaultModelId: null,
       lastAppMode: mode,
       lastIdeProjectId: "project-a",
+      lastStandaloneChatId: savedChatId,
       destinationRevision: revision,
     },
   });
@@ -88,8 +94,16 @@ beforeEach(() => {
     removeItem: (key: string) => items.delete(key),
   };
   vi.stubGlobal("localStorage", localStorage);
+  const location = { href: "https://cantrip.example.test/" };
   vi.stubGlobal("window", {
     localStorage,
+    location,
+    history: {
+      state: { index: 2 },
+      replaceState: vi.fn((_state: unknown, _title: string, url: URL) => {
+        location.href = url.href;
+      }),
+    },
     dispatchEvent: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -109,13 +123,17 @@ afterEach(async () => {
 async function mount({
   persist = false,
   projects = [project],
+  projectsLoading = false,
   initial,
   fetchSettings = () => Promise.resolve(bundle()),
+  fetchStandaloneChats = () => Promise.resolve([]),
 }: {
   persist?: boolean;
   projects?: ProjectSummary[];
+  projectsLoading?: boolean;
   initial?: SettingsBundle;
   fetchSettings?: () => Promise<SettingsBundle>;
+  fetchStandaloneChats?: () => Promise<StandaloneChatSummary[]>;
 } = {}) {
   const client = new QueryClient({
     defaultOptions: {
@@ -131,6 +149,7 @@ async function mount({
     settingsReady: boolean;
   };
   function Harness() {
+    const availableProjects = projectsLoading ? undefined : projects;
     const navigation = useShellNavigationState({
       isPopout: false,
       gitHistoryTarget: null,
@@ -141,6 +160,10 @@ async function mount({
       queryKey: ["settings"],
       queryFn: fetchSettings,
     });
+    const standaloneChats = useQuery({
+      queryKey: ["standalone-chats"],
+      queryFn: fetchStandaloneChats,
+    });
     const save = useAppDestinationPersistence({
       destinationWriteRef: navigation.destinationWriteRef,
       queryClient: client,
@@ -150,9 +173,9 @@ async function mount({
       isPopout: false,
       navigation,
       popoutProjectId: null,
-      projects: { data: projects, isSuccess: true },
+      projects: { data: availableProjects, isSuccess: !projectsLoading },
       projectWorkspaces: { data: [], isSuccess: true },
-      standaloneChats: { data: [], isSuccess: true, isError: false },
+      standaloneChats,
       settings,
       selectedProjectId: navigation.selectedProjectId,
       setActiveProjectWorkspaceId: vi.fn(),
@@ -166,7 +189,7 @@ async function mount({
       isPopout: false,
       navigation,
       persistAppDestination: persist ? save : async () => {},
-      projects,
+      projects: availableProjects,
       projectWorkspaces: [],
       setActiveProjectWorkspaceId: vi.fn(),
       setCommandBarOpen: vi.fn(),
@@ -175,7 +198,7 @@ async function mount({
       setPendingSurfaceSelection: vi.fn(),
       setWorkspaceSelection: vi.fn(),
       settings: settings.data,
-      visibleProjects: projects,
+      visibleProjects: availableProjects ?? [],
     });
     current = { navigation, commands, save, settingsReady: settings.isSuccess };
     return <span>{navigation.appMode ?? "loading"}</span>;
@@ -204,7 +227,98 @@ async function hydrated(h: Awaited<ReturnType<typeof mount>>) {
   });
 }
 
+it.each(["chat", "council"] as const)(
+  "clears the History deep link when switching from IDE to %s",
+  async (mode) => {
+    const h = await mount({ initial: bundle("ide") });
+    await hydrated(h);
+    window.location.href =
+      "https://cantrip.example.test/?gitProject=project-a&gitWorktree=primary&gitFirstParent=1&other=kept#anchor";
+
+    await act(async () => {
+      if (mode === "chat") h.current.commands.switchToChat();
+      else h.current.navigation.setAppMode("council");
+    });
+
+    expect(h.current.navigation.appMode).toBe(mode);
+    expect(window.location.href).toBe(
+      "https://cantrip.example.test/?other=kept#anchor",
+    );
+    expect(window.history.replaceState).toHaveBeenCalledWith(
+      window.history.state,
+      "",
+      new URL(window.location.href),
+    );
+  },
+);
+
 describe("startup navigation and explicit mode choices", () => {
+  it("opens the saved project while the saved Chat is still loading", async () => {
+    const pending = deferred<StandaloneChatSummary[]>();
+    const savedChat = { id: "saved-chat" } as StandaloneChatSummary;
+    const h = await mount({
+      initial: bundle("ide", 1, savedChat.id),
+      fetchStandaloneChats: () => pending.promise,
+    });
+    expect(h.current.navigation.appMode).toBe("ide");
+    expect(h.current.navigation.selectedProjectId).toBe(project.id);
+    expect(h.current.navigation.selectedStandaloneChatId).toBeNull();
+
+    await act(async () => h.current.commands.switchToChat());
+    await act(async () => pending.resolve([savedChat]));
+    await vi.waitFor(() =>
+      expect(h.current.navigation.selectedStandaloneChatId).toBe(savedChat.id),
+    );
+    expect(h.current.navigation.appMode).toBe("chat");
+  });
+
+  it("keeps an explicit Chat selection when the deferred saved Chat arrives", async () => {
+    const pending = deferred<StandaloneChatSummary[]>();
+    const savedChat = { id: "saved-chat" } as StandaloneChatSummary;
+    const chosenChat = { id: "chosen-chat" } as StandaloneChatSummary;
+    const h = await mount({
+      initial: bundle("ide", 1, savedChat.id),
+      fetchStandaloneChats: () => pending.promise,
+    });
+    await act(async () => h.current.commands.selectStandaloneChat(chosenChat));
+    await act(async () => pending.resolve([savedChat, chosenChat]));
+    await vi.waitFor(() =>
+      expect(h.client.getQueryState(["standalone-chats"])?.status).toBe(
+        "success",
+      ),
+    );
+    expect(h.current.navigation.selectedStandaloneChatId).toBe(chosenChat.id);
+  });
+
+  it("waits to validate the saved Chat when it is the startup surface", async () => {
+    const pending = deferred<StandaloneChatSummary[]>();
+    const h = await mount({
+      initial: bundle("chat", 1, "removed-chat"),
+      fetchStandaloneChats: () => pending.promise,
+    });
+    expect(h.current.navigation.appMode).toBeNull();
+    await act(async () => pending.resolve([]));
+    await vi.waitFor(() => expect(h.current.navigation.appMode).toBe("chat"));
+    expect(h.current.navigation.selectedStandaloneChatId).toBeNull();
+  });
+
+  it("keeps GitHub import closed when entering IDE before projects have loaded", async () => {
+    const h = await mount({ projectsLoading: true });
+    await act(async () => h.current.commands.switchToChat());
+    await act(async () => h.current.commands.switchToIde());
+
+    expect(h.current.navigation.appMode).toBe("ide");
+    expect(h.current.navigation.showImporter).toBe(false);
+  });
+
+  it("opens GitHub import when the project inventory has loaded empty", async () => {
+    const h = await mount({ projects: [] });
+    await act(async () => h.current.commands.switchToIde());
+
+    expect(h.current.navigation.appMode).toBe("ide");
+    expect(h.current.navigation.showImporter).toBe(true);
+  });
+
   it.each(["ide", "chat"] as const)(
     "keeps an explicit %s selection when older settings arrive",
     async (mode) => {

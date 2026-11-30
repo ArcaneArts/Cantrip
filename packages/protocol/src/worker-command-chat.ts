@@ -24,6 +24,14 @@ import {
   nativeGoalClaimRecoverySchema,
 } from "./native-goal-recovery.js";
 import { z } from "zod";
+import { councilAgentTurnContextSchema } from "./council.js";
+import { councilHistorySearchCommandSchema } from "./council-history.js";
+import { councilProviderRecoverySourceSchema } from "./council-input.js";
+import { modelConfigurationSchema } from "./model-configuration.js";
+import {
+  councilProjectRequestPrepareCommandSchema,
+  councilProjectResultPrepareCommandSchema,
+} from "./council-project.js";
 import { initialLabelCommandSchema } from "./labeling.js";
 import {
   managedSessionContextSchema,
@@ -110,7 +118,41 @@ const nativeSuspensionControlSchema = z
   })
   .strict();
 
+const councilRecoverySnapshotMessage = chatMessageOpaqueContentSchema
+  .pick({
+    classification: true,
+    protectedContent: true,
+  })
+  .extend({ id: z.string().min(1).max(200) });
+
 export const workerChatCommandSchemas = [
+  z.strictObject({
+    type: z.literal("chat.council-provider-retire"),
+    chatId: z.string().min(1).max(200),
+    threadId: z.string().min(1).max(500),
+    nativeActivationGeneration: z.string().min(1).max(200),
+    nativeRuntimeGeneration: z.string().min(1).max(200),
+    modelRouteId: z.string().min(1).max(200),
+    providerAccountId: z.string().min(1).max(200).nullable(),
+    checkpoint: nativeSuspensionEvidenceSchema,
+  }),
+  councilHistorySearchCommandSchema,
+  councilProjectResultPrepareCommandSchema,
+  councilProjectRequestPrepareCommandSchema,
+  z
+    .object({
+      type: z.literal("council.provider-continuation.prepare"),
+      chatId: z.uuid(),
+      messageId: z.uuid(),
+      promptId: z.uuid(),
+      idempotencyKey: z.string().min(1).max(200),
+      configuration: modelConfigurationSchema,
+      source: councilProviderRecoverySourceSchema,
+      original: councilRecoverySnapshotMessage.nullable(),
+      progress: z.array(councilRecoverySnapshotMessage).max(16),
+      pendingDecisions: z.array(z.string().min(1).max(255)).max(16),
+    })
+    .strict(),
   z
     .object({
       type: z.literal("chat.runtime.handoff"),
@@ -197,6 +239,7 @@ export const workerChatCommandSchemas = [
   z
     .object({
       type: z.literal("chat.turn"),
+      councilAgent: councilAgentTurnContextSchema.optional(),
       initialLabel: initialLabelCommandSchema.optional(),
       osExecution: cantripOsExecutionSchema.optional(),
       nativeCommandReceipt: nativeCommandReceiptSchema.optional(),
@@ -395,8 +438,9 @@ export const workerChatCommandSchemas = [
         command.policyProjectId === null &&
         command.planMode === "default" &&
         command.automationPaused === false &&
-        command.subagentDefaults == null &&
-        command.subagentProtocolVersion === undefined &&
+        (command.councilAgent !== undefined ||
+          (command.subagentDefaults == null &&
+            command.subagentProtocolVersion === undefined)) &&
         command.taskDispatchLease === undefined;
       if (!projectShape && !standaloneShape) {
         context.addIssue({
@@ -513,6 +557,7 @@ export const workerChatCommandSchemas = [
           .object({
             kind: z.literal("steer"),
             protectedPrompt: chatMessageOpaqueContentSchema,
+            recoverQueueSteer: z.boolean().optional(),
             attachments: z
               .array(workerChatAttachmentSchema)
               .max(20)
@@ -788,6 +833,13 @@ export const workerChatCommandSchemas = [
   z.object({
     type: z.literal("chat.thread.ensure"),
     recoveryTurnId: z.string().min(1).optional(),
+    recoverySteerInputs: z
+      .object({
+        priorRuntimeGeneration: z.string().min(1),
+        clientUserMessageIds: z.array(z.string().min(1)).min(1).max(64),
+      })
+      .strict()
+      .optional(),
     session: managedSessionContextSchema.optional(),
     subagentDefaults: managedSessionSubagentDefaultsSchema
       .nullable()

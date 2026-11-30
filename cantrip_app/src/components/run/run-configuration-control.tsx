@@ -240,6 +240,7 @@ export function RunConfigurationControl({
   worktrees,
   onEditorConfigurationChange,
   onFocusTerminal,
+  onPickerOpenChange,
 }: {
   compact?: boolean;
   additionalCatalogs?: readonly RunConfigurationCatalog[];
@@ -254,6 +255,7 @@ export function RunConfigurationControl({
   worktrees: readonly RunConfigurationWorktree[];
   onEditorConfigurationChange(configurationId: string | "new" | null): void;
   onFocusTerminal(terminalId: string): void;
+  onPickerOpenChange?(open: boolean): void;
 }) {
   const queryClient = useQueryClient();
   const selectionScopeId = projectId;
@@ -278,7 +280,11 @@ export function RunConfigurationControl({
     [catalogs, workers],
   );
   const inventoryReady = catalogs.some((catalog) => catalog.inventory != null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpenState] = useState(false);
+  const setMenuOpen = (open: boolean) => {
+    setMenuOpenState(open);
+    onPickerOpenChange?.(open);
+  };
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     const preferred = readRunConfigurationSelection(
@@ -475,14 +481,19 @@ export function RunConfigurationControl({
       ) : (
         <ListVideo className="size-4" />
       )}
-      <span className="truncate">
+      <span className={cn("truncate", compact && "max-[28rem]:sr-only")}>
         {selected?.name ??
           (selectedId?.startsWith("linux:")
             ? "Run configuration unavailable"
             : "Run Configurations")}
       </span>
       {selected?.catalog.binding ? (
-        <span className="truncate text-xs text-muted-foreground">
+        <span
+          className={cn(
+            "truncate text-xs text-muted-foreground",
+            compact && "max-[28rem]:sr-only",
+          )}
+        >
           CantripOS
         </span>
       ) : null}

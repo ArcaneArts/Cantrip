@@ -17,7 +17,7 @@ impl Repository {
         let context = Chats::new(self.database.clone())
             .execution_context(owner, &text(&state["chatId"])?)
             .await?;
-        let Some(context) = context.filter(|c| {
+        let Some(mut context) = context.filter(|c| {
             c.get("contextKind") == state["source"].get("contextKind")
                 && c["experience"]
                     == (if truthy(state["queuedSource"].get("taskGoal")) {
@@ -61,7 +61,23 @@ impl Repository {
             return reject("handoff-route-unavailable");
         };
         let mut runtime = Value::from_serialize(&runtime);
-        if matches!(
+        if runtime["provider"]["kind"] == "claude-code" {
+            let Some(account_id) = account.as_str() else {
+                return reject("handoff-target-account-required");
+            };
+            let assigned = settings
+                .claude_account_worker(
+                    owner,
+                    &text(&runtime["provider"]["id"])?,
+                    account_id,
+                    side != "source",
+                )
+                .await?;
+            if assigned.as_deref() != state["workerId"].as_str() {
+                return reject("handoff-target-account-mismatch");
+            }
+            runtime["provider"]["accountId"] = account.clone();
+        } else if matches!(
             runtime["provider"]["kind"].as_str(),
             Some("chatgpt" | "grok")
         ) {
@@ -85,6 +101,14 @@ impl Repository {
             }
         } else if !account.is_null() {
             return reject("handoff-target-account-mismatch");
+        }
+        let automatic = one(
+            Executor::Database(&self.database),
+            "SELECT automatic_model_configuration::text FROM native_runtime_handoffs WHERE owner_id=$1 AND chat_id=$2 AND operation_id=$3 AND automatic_model_configuration IS NOT NULL",
+            &[&owner, &text(&state["chatId"])?, &text(&state["operationId"])?],
+        ).await?;
+        if let Some(configuration) = automatic {
+            apply_automatic_configuration(&mut context, side, configuration);
         }
         let launch = console.configuration(owner, &context, &runtime).await?;
         if launch["model"].get("routeId") != Some(route)
@@ -124,5 +148,42 @@ impl Repository {
             "nativeRuntimeHandoffConfigurationSchema",
             &json!({"state":state,"side":side,"configuration":configuration}),
         )
+    }
+}
+
+fn apply_automatic_configuration(context: &mut Value, side: &str, configuration: Value) {
+    if side == "source" {
+        // The worker opens the retained source session using Intent::Preserve.
+        // Its bootstrap defaults must be valid for the source provider even if
+        // the user has already saved a destination-only effort or child model.
+        context["reasoningEffort"] = Value::Null;
+        context["modelConfiguration"] = json!({
+            "modelId":Value::Null,"reasoningEffort":Value::Null,
+            "customSubagentModel":false,"subagentModelId":Value::Null,"subagentReasoningEffort":Value::Null,
+        });
+    } else {
+        context["reasoningEffort"] = configuration["reasoningEffort"].clone();
+        context["modelConfiguration"] = configuration;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_handoff_keeps_destination_options_out_of_source_preparation() {
+        let selected = json!({
+            "modelId":"opus","reasoningEffort":"max","customSubagentModel":true,
+            "subagentModelId":"claude-child","subagentReasoningEffort":"high",
+        });
+        let mut context = json!({"reasoningEffort":"max","modelConfiguration":selected});
+        apply_automatic_configuration(&mut context, "source", selected.clone());
+        assert!(context["reasoningEffort"].is_null());
+        assert_eq!(context["modelConfiguration"]["customSubagentModel"], false);
+        assert!(context["modelConfiguration"]["subagentModelId"].is_null());
+        apply_automatic_configuration(&mut context, "destination", selected.clone());
+        assert_eq!(context["reasoningEffort"], "max");
+        assert_eq!(context["modelConfiguration"], selected);
     }
 }

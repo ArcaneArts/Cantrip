@@ -12,6 +12,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -49,8 +50,10 @@ import {
 import {
   authenticationRequiredAction,
   clearClientSession,
+  getClientSessionIdentitySnapshot,
   notifyAuthenticationRequired,
   onAuthenticationRequired,
+  onClientSessionIdentityChanged,
   setClientSession,
 } from "@/lib/client-session";
 import { errorMessage } from "@/lib/error-message";
@@ -809,6 +812,22 @@ export function ApplicationSession({
   const [state, setState] = useState<ApplicationSessionState>({
     kind: "loading",
   });
+  const accountSession =
+    state.kind === "authenticated" && state.bootstrap.auth.mode !== "none"
+      ? state
+      : null;
+  const cacheGeneration = useSyncExternalStore(
+    onClientSessionIdentityChanged,
+    () => {
+      if (!accountSession) return null;
+      const identity = getClientSessionIdentitySnapshot();
+      return identity?.serverId === accountSession.bootstrap.server.id &&
+        identity.userId === accountSession.user.id
+        ? identity.generation
+        : null;
+    },
+    () => null,
+  );
 
   const refresh = useCallback(() => {
     const startedAt = performance.now();
@@ -862,6 +881,24 @@ export function ApplicationSession({
   }, []);
 
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    if (!accountSession || cacheGeneration !== null) return;
+    if (getClientSessionIdentitySnapshot()) {
+      refresh();
+      return;
+    }
+    // The sign-out broadcast can retire the account before HTTP or live
+    // requests notice. Retire the rendered cache with that same lifetime.
+    setState((current) =>
+      current === accountSession
+        ? {
+            kind: "signed-out",
+            bootstrap: accountSession.bootstrap,
+            notice: null,
+          }
+        : current,
+    );
+  }, [accountSession, cacheGeneration, refresh]);
   useEffect(() => {
     if (state.kind !== "connection-error") return;
     window.addEventListener("online", refresh);
@@ -1028,8 +1065,11 @@ export function ApplicationSession({
       />
     );
   }
+  if (accountSession && cacheGeneration === null)
+    return <ApplicationLoadingSplash />;
   return (
     <AuthenticatedApplication
+      key={cacheGeneration ?? undefined}
       authenticatedContent={authenticatedContent}
       bootstrap={state.bootstrap}
       user={state.user}

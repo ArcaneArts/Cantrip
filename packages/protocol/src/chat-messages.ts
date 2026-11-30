@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { chatCommunicationSchema } from "./chat-communication.js";
+import { chatAutomationSourceSchema } from "./automations.js";
+import {
+  councilPeerMessageSourceSchema,
+  councilProjectRequestSourceSchema,
+  councilProjectResultSourceSchema,
+  councilProviderRecoverySourceSchema,
+} from "./council-input.js";
 import { chatAttachmentSummarySchema } from "./attachment-content.js";
 import { reasoningEffortSchema } from "./providers.js";
 import { chatContextKindSchema } from "./chats.js";
@@ -18,6 +25,11 @@ export const chatMessageContentSchema = z.array(
       type: z.literal("text"),
       text: z.string().min(1),
       chatCommunication: chatCommunicationSchema.optional(),
+      automation: chatAutomationSourceSchema.optional(),
+      councilPeerMessage: councilPeerMessageSourceSchema.optional(),
+      councilProjectResult: councilProjectResultSourceSchema.optional(),
+      councilProjectRequest: councilProjectRequestSourceSchema.optional(),
+      councilProviderRecovery: councilProviderRecoverySourceSchema.optional(),
       phase: agentMessagePhaseSchema.nullable().optional(),
       streaming: z.boolean().optional(),
       correlation: codexEventCorrelationSchema.nullable().optional(),

@@ -6,6 +6,9 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { workspacePaneViews } from "@cantrip/protocol";
+import type { AppLiveClientStatus, AppLiveEvent } from "@/lib/app-live-client";
+import { useAppLiveEvent, useAppLiveStatus } from "@/lib/app-live-react";
 import { bootstrapWorkspace } from "@/lib/workspace-bootstrap";
 import {
   getClientSessionIdentitySnapshot,
@@ -36,8 +39,15 @@ export const WORKSPACE_REFRESH_INTERVAL_MS = 5_000;
 export function useWorkspaceConnection(
   projectId: string | null,
   selection: WorkspaceSelection,
-  nativeWindowId?: string,
-  connect = bootstrapWorkspace,
+  {
+    nativeWindowId,
+    connect = bootstrapWorkspace,
+    supportsLiveUpdates = false,
+  }: {
+    nativeWindowId?: string;
+    connect?: typeof bootstrapWorkspace;
+    supportsLiveUpdates?: boolean;
+  } = {},
 ) {
   const identity = useSyncExternalStore(
     subscribeSession,
@@ -92,28 +102,86 @@ export function useWorkspaceConnection(
     connection?.controller.getSnapshot ?? noController,
     connection?.controller.getSnapshot ?? noController,
   );
+  const refresh = useCallback(() => {
+    if (activeKey.current !== key || sessionKey() !== identity) return;
+    void connection?.controller.refresh().catch(() => {
+      // Read errors leave the last authoritative layout available.
+    });
+  }, [connection, identity, key]);
+  const receiveLiveStatus = useCallback(
+    (status: AppLiveClientStatus) => {
+      // This also runs after a replay or snapshot recovery, even if React batches
+      // the intermediate status with the transition back to live.
+      if (supportsLiveUpdates && status === "live") refresh();
+    },
+    [refresh, supportsLiveUpdates],
+  );
+  const liveStatus = useAppLiveStatus(receiveLiveStatus);
+  const poll =
+    !supportsLiveUpdates ||
+    liveStatus !== "live" ||
+    Boolean(controllerState?.refreshError);
+  const receiveLiveUpdate = useCallback(
+    (event: AppLiveEvent) => {
+      if (
+        !supportsLiveUpdates ||
+        !connection ||
+        activeKey.current !== key ||
+        sessionKey() !== identity ||
+        event.resource !== "project-tab-layout"
+      )
+        return;
+      const layout = connection.controller.getSnapshot().authoritative;
+      if (
+        event.scope.kind === "project" &&
+        event.scope.projectId === projectId
+      ) {
+        if (event.payload?.kind !== "workspace-ownership") {
+          refresh();
+        } else if (event.entityId === layout.id && event.revision !== null) {
+          void connection.controller
+            .refreshToRevision(event.revision)
+            .catch(() => {
+              // A failed read returns the connection to the fallback interval.
+            });
+        }
+      } else if (
+        event.scope.kind === "current-user" &&
+        event.entityId !== null &&
+        layout.windows.some((window) =>
+          window.panes.some((pane) =>
+            workspacePaneViews(pane).some(
+              ({ resource }) =>
+                resource.kind === "entity" &&
+                resource.resourceId === event.entityId,
+            ),
+          ),
+        )
+      ) {
+        // Removing an open resource can revise ownership without a layout command.
+        refresh();
+      }
+    },
+    [connection, identity, key, projectId, refresh, supportsLiveUpdates],
+  );
+  useAppLiveEvent(receiveLiveUpdate);
   useEffect(() => {
     if (!connection || controllerState?.disposed) return;
-    const refresh = () => {
-      if (activeKey.current !== key || sessionKey() !== identity) return;
-      void connection.controller.refresh().catch(() => {
-        // The controller retains a separate read error without losing layout
-        // or retrying commands with uncertain outcomes.
-      });
-    };
-    const timer = setInterval(refresh, WORKSPACE_REFRESH_INTERVAL_MS);
+    const timer = poll
+      ? setInterval(refresh, WORKSPACE_REFRESH_INTERVAL_MS)
+      : null;
     if (typeof window !== "undefined") {
       window.addEventListener("focus", refresh);
       window.addEventListener("online", refresh);
     }
     return () => {
-      clearInterval(timer);
+      if (timer !== null) clearInterval(timer);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", refresh);
         window.removeEventListener("online", refresh);
       }
     };
-  }, [connection, controllerState?.disposed, identity, key]);
+  }, [connection, controllerState?.disposed, poll, refresh]);
   const workspaceSelection = useMemo(
     () =>
       presentation.presentation?.selection ??
@@ -146,10 +214,6 @@ export function useWorkspaceConnection(
       connection.presentation.retryLabels();
       void connection.controller.refresh().catch(() => {});
     } else setAttempt((value) => value + 1);
-  }, [connection, identity, key]);
-  const refresh = useCallback(() => {
-    if (activeKey.current !== key || sessionKey() !== identity) return;
-    void connection?.controller.refresh().catch(() => {});
   }, [connection, identity, key]);
   const retryCommand = useCallback(() => {
     if (activeKey.current !== key || sessionKey() !== identity) return;

@@ -61,6 +61,7 @@ export const nativeCommandIntentSchema = z
     resumeAutonomy: z.boolean().optional(),
     paused: z.boolean().optional(),
     durableSuspension: z.literal(true).optional(),
+    councilProviderPause: z.literal(true).optional(),
     expectedSuspensionControlId: z.uuid().optional(),
     /** Stamped only by the dedicated suspension observer admission. */
     restoredSuspension: z
@@ -285,6 +286,7 @@ export const nativeCommandSettlementSchema = z
         terminalStatus: z
           .enum(["completed", "failed", "interrupted"])
           .optional(),
+        terminalCause: z.literal("provider-quota").optional(),
       })
       .strict()
       .optional(),
@@ -414,6 +416,17 @@ export const nativeTurnRecoveryObservationSchema = z
     status: z
       .enum(["inProgress", "completed", "failed", "interrupted"])
       .nullable(),
+    observedInputs: z
+      .array(
+        z
+          .object({
+            clientUserMessageId: id,
+            itemId: id,
+          })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
   })
   .strict();
 export type NativeTurnRecoveryObservation = z.infer<

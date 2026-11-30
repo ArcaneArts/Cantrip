@@ -3,8 +3,9 @@
 mod carrier;
 mod channels;
 mod direct_broker;
+mod external_mcp;
 mod observation;
-mod peer;
+pub(crate) mod peer;
 mod terminal;
 mod tunnel;
 pub(crate) use tunnel::guest::PREPARE as PREPARE_GUEST_TUNNEL;
@@ -52,6 +53,7 @@ pub(crate) struct Coordinator {
     wake: Arc<Notify>,
     surfaces: OnceLock<Arc<browser_surface::Manager>>,
     terminals: OnceLock<Arc<terminal::Adapter>>,
+    external_mcp: OnceLock<external_mcp::Client>,
     tunnel_streams: Arc<Semaphore>,
     guest_streams: Mutex<Option<tokio::task::JoinSet<()>>>,
 }
@@ -138,6 +140,7 @@ impl Coordinator {
             wake: Arc::new(Notify::new()),
             surfaces: OnceLock::new(),
             terminals: OnceLock::new(),
+            external_mcp: OnceLock::new(),
             tunnel_streams: Arc::new(Semaphore::new(tunnel::MAX_STREAMS)),
             guest_streams: Mutex::new(Some(tokio::task::JoinSet::new())),
         }
@@ -328,6 +331,26 @@ impl Coordinator {
         assert!(self.surfaces.set(surfaces).is_ok());
     }
 
+    pub(crate) fn configure_external_mcp(
+        &self,
+        config: Arc<Mutex<crate::config::Config>>,
+        routing: Arc<crate::routing::Registry>,
+        codegraph: Arc<crate::codegraph::Supervisor>,
+        worktrees: Arc<crate::git::worktrees::Manager>,
+        commands: Arc<crate::run_runtime::external::Manager>,
+        scope: crate::filesystem::Scope,
+    ) -> Result<()> {
+        ensure!(
+            self.external_mcp
+                .set(external_mcp::Client::new(
+                    config, routing, codegraph, worktrees, commands, scope
+                )?)
+                .is_ok(),
+            "External MCP is already configured."
+        );
+        Ok(())
+    }
+
     pub(crate) fn configure_terminals(
         &self,
         shells: Arc<crate::terminal_services::interactive::Shells>,
@@ -396,7 +419,7 @@ impl Coordinator {
                         .as_array()
                         .is_some_and(|operations| operations.contains(&json!("stream:write")))
                 });
-            state.channels.receive(carrier, frame, allow_write)
+            state.channels.receive(carrier, frame, allow_write, self)
         };
         state.channels.flush(&self.outgoing);
         accepted

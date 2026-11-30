@@ -83,7 +83,7 @@ export function providerOperationSupport(
   provider: Provider,
 ): Record<ModelOperation, "supported" | "unsupported" | "unknown"> {
   const family = operationProviderFamily(provider);
-  if (family === "chatgpt" || family === "grok")
+  if (family === "claude-code" || family === "chatgpt" || family === "grok")
     return {
       language: "supported",
       embedding: "unsupported",

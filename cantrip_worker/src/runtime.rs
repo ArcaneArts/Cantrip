@@ -198,6 +198,7 @@ async fn cycle(
     http::enroll(&client, &mut config, &heartbeat, logs).await?;
     let catalog_version = codex_compatibility["version"]["raw"].clone();
     let data_directory = config.data_directory.clone();
+    let claude_code = Arc::new(crate::claude_code::Manager::new(&data_directory));
     let codex_binary = config.codex_installation.binary.clone();
     let configuration = Arc::new(Mutex::new(config));
     let cli = crate::cli::Broker::start(
@@ -280,11 +281,6 @@ async fn cycle(
         Arc::downgrade(&worker_link),
         stop_rx.clone(),
     ));
-    let worker_link_task = {
-        let gateway = worker_link.clone();
-        let stop = stop_rx.clone();
-        tokio::spawn(async move { gateway.run(stop).await })
-    };
     let (command_shutdown, command_signal) = crate::metadata::Abort::new();
     let task_inputs = crate::codex::task_inputs::Client::new(
         configuration.clone(),
@@ -394,6 +390,23 @@ async fn cycle(
         logs.clone(),
         publish_observation.clone(),
     );
+    let external_commands = Arc::new(crate::run_runtime::external::Manager::new(
+        &data_directory,
+        crate::filesystem::Scope::with_stop(stop_rx.clone()),
+    ));
+    worker_link.configure_external_mcp(
+        configuration.clone(),
+        routing.clone(),
+        codegraph.clone(),
+        worktrees.clone(),
+        external_commands.clone(),
+        crate::filesystem::Scope::with_stop(stop_rx.clone()),
+    )?;
+    let worker_link_task = {
+        let gateway = worker_link.clone();
+        let stop = stop_rx.clone();
+        tokio::spawn(async move { gateway.run(stop).await })
+    };
     let thread_preparation = crate::codex::preparation::command::Ensurer::new(
         codex.clone(),
         provider_access.clone(),
@@ -486,6 +499,12 @@ async fn cycle(
         let manager = managed_web.clone();
         let logs = logs.clone();
         tokio::spawn(async move { manager.run(&logs).await })
+    };
+    let claude_code_task = {
+        let claude_code = claude_code.clone();
+        let logs = logs.clone();
+        let mut stop = stop_rx.clone();
+        tokio::spawn(async move { claude_code.run(&mut stop, &logs).await })
     };
     let mut heartbeat_task = tokio::spawn(publish(
         configuration.clone(),
@@ -587,7 +606,7 @@ async fn cycle(
                     finish(&request,&worker,logs,&outgoing,began,&result);
                     continue;
                 }
-                if matches!(kind, crate::chat_content::MESSAGE | crate::chat_content::MESSAGES | crate::chat_content::REPROTECT | crate::chat_content::TURN | crate::chat_content::QUEUE_PREPARE) {
+                if matches!(kind, crate::chat_content::MESSAGE | crate::chat_content::MESSAGES | crate::chat_content::REPROTECT | crate::chat_content::TURN | crate::chat_content::QUEUE_PREPARE | crate::chat_content::COUNCIL_PROJECT_RESULT | crate::chat_content::COUNCIL_PROJECT_REQUEST | crate::chat_content::COUNCIL_PROVIDER_CONTINUATION) {
                     let encryption = encryption.clone();
                     let logs = logs.clone();
                     let outgoing = outgoing.clone();
@@ -868,7 +887,7 @@ async fn cycle(
                     });
                     continue;
                 }
-                if matches!(kind, crate::codex::turn::RUN | crate::codex::turn::INTERRUPT | crate::codex::turn::CONTROL | crate::codex::turn::STEER | crate::codex::turn::STOP_SUSPENSION | crate::codex::turn::PAUSE_SET) {
+                if matches!(kind, crate::codex::turn::RUN | crate::codex::turn::INTERRUPT | crate::codex::turn::CONTROL | crate::codex::turn::STEER | crate::codex::turn::STOP_SUSPENSION | crate::codex::turn::PAUSE_SET | crate::codex::turn::COUNCIL_PROVIDER_RETIRE) {
                     if kind == crate::codex::turn::INTERRUPT {
                         desktop_inventory.previews().cancel_chat(&command["chatId"]);
                     }
@@ -885,6 +904,7 @@ async fn cycle(
                             Some(crate::codex::turn::CONTROL) => (turns.control(command, signal).await, None),
                             Some(crate::codex::turn::STEER) => (turns.steer(command, signal).await, None),
                             Some(crate::codex::turn::STOP_SUSPENSION) => (turns.stop_suspension(command).await, None),
+                            Some(crate::codex::turn::COUNCIL_PROVIDER_RETIRE) => (turns.retire_council_provider(command).await, None),
                             Some(crate::codex::turn::PAUSE_SET) => (turns.set_pause(command).await, None),
                             _ => {
                                 let request_id = request["requestId"].clone();
@@ -992,6 +1012,17 @@ async fn cycle(
                     let worker = worker.clone();
                     commands.spawn(async move {
                         let result = preparation.list_permission_profiles(&request["command"]).await;
+                        finish(&request, &worker, &logs, &outgoing, began, &result);
+                    });
+                    continue;
+                }
+                if kind == "council.history.search" {
+                    let preparation = thread_preparation.clone();
+                    let logs = logs.clone();
+                    let outgoing = outgoing.clone();
+                    let worker = worker.clone();
+                    commands.spawn(async move {
+                        let result = preparation.search_council_history(&request["command"]).await;
                         finish(&request, &worker, &logs, &outgoing, began, &result);
                     });
                     continue;
@@ -1427,12 +1458,25 @@ async fn cycle(
                     let shells=shells.clone();let encryption=encryption.clone();let routing=routing.clone();let logs=logs.clone();let outgoing=outgoing.clone();let worker=worker.clone();let scope=crate::filesystem::Scope::with_stop(stop_rx.clone());
                     let turns = turns.clone();
                     let binary = codex_binary.clone();
+                    let claude_code = claude_code.clone();
                     commands.spawn(async move {
                         let result=shells.execute(&request["command"], crate::terminal_services::interactive::Ports {
-                            encryption:&encryption,routes:&routing,scope:&scope,codex_binary:&binary,turns:&turns,outbound:&outgoing,
+                            encryption:&encryption,routes:&routing,scope:&scope,codex_binary:&binary,turns:&turns,outbound:&outgoing,claude_code:&claude_code,
                             request_id:&request["requestId"],socket_epoch:request["socketEpoch"].as_u64().unwrap_or_default(),
                         }).await;
                         finish(&request,&worker,&logs,&outgoing,began,&result);
+                    });
+                    continue;
+                }
+                if matches!(kind,"claude-code.auth.status"|"claude-code.auth.remove"|"claude-code.account.inspect") {
+                    let claude_code = claude_code.clone();
+                    let encryption = encryption.clone();
+                    let outgoing = outgoing.clone();
+                    let logs = logs.clone();
+                    let worker = worker.clone();
+                    commands.spawn(async move {
+                        let result = claude_code.auth_command(&request["command"], &encryption).await;
+                        finish(&request, &worker, &logs, &outgoing, began, &result);
                     });
                     continue;
                 }
@@ -1576,6 +1620,7 @@ async fn cycle(
     let worker_link_closed = worker_link_task.await;
     let direct_closed = direct_task.await;
     let managed_web_closed = managed_web_task.await;
+    let claude_code_closed = claude_code_task.await;
     let goal_delivery_closed = goal_delivery.await;
     let settings_delivery_closed = settings_delivery.await;
     let deferred_delivery_closed = deferred_delivery.await;
@@ -1590,6 +1635,7 @@ async fn cycle(
     chat_relocation.close().await;
     shares.shutdown().await;
     run_definitions.close().await;
+    external_commands.shutdown().await;
     let runs_closed = runs.close().await;
     let cli_closed = cli.close().await;
     if let Err(error) = project_goals.flush().await {
@@ -1630,6 +1676,7 @@ async fn cycle(
     worker_link_closed?;
     direct_closed?;
     managed_web_closed??;
+    claude_code_closed?;
     goal_delivery_closed?;
     settings_delivery_closed?;
     deferred_delivery_closed?;
@@ -1675,8 +1722,16 @@ fn finish(
             json!({"kind":"response","requestId":request["requestId"],"ok":true,"result":result})
         }
         Err(error) => {
-            let error = if let Some(error) = error.downcast_ref::<crate::routing::ProtectedError>()
+            let error = if error.is::<crate::codex::turn::CouncilProviderQuota>() {
+                json!({"message":error.to_string(),"code":crate::codex::turn::COUNCIL_PROVIDER_QUOTA})
+            } else if error.is::<crate::codex::turn::CouncilCheckpointIncompatible>() {
+                json!({"message":error.to_string(),"code":crate::codex::turn::COUNCIL_CHECKPOINT_INCOMPATIBLE})
+            } else if let Some(error) = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<crate::claude_code::inference::Failure>())
             {
+                json!({"message":error.to_string(),"code":error.code()})
+            } else if let Some(error) = error.downcast_ref::<crate::routing::ProtectedError>() {
                 match error.code {
                     Some(code) => json!({"message":error.to_string(),"code":code}),
                     None => json!({"message":error.to_string()}),

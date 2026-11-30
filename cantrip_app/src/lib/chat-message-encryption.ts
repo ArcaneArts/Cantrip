@@ -241,10 +241,22 @@ export async function openChatMessageOpaqueSummary(
         attachmentIds: message.attachmentIds,
       },
     });
-    return chatMessageSchema.parse({
-      ...message,
-      content: chatMessageContentSchema.parse(opened.content),
-    });
+    const content = chatMessageContentSchema
+      .parse(opened.content)
+      .map((item) =>
+        item.type !== "text"
+          ? item
+          : item.councilProjectRequest
+            ? { ...item, text: "Project request" }
+            : item.councilProjectResult
+              ? { ...item, text: "Project result" }
+              : item.councilProviderRecovery
+                ? { ...item, text: "Provider continuation" }
+                : item.automation?.targetKind === "council"
+                  ? { ...item, text: "Scheduled prompt" }
+                  : item,
+      );
+    return chatMessageSchema.parse({ ...message, content });
   } finally {
     clearSensitiveBytes(componentKey);
   }
@@ -273,7 +285,8 @@ export async function openQueuedPromptOpaqueSummary(
     return {
       id: prompt.id,
       chatId: prompt.chatId,
-      text: opened.text,
+      text: opened.internal ? "Internal Council input" : opened.text,
+      internal: opened.internal,
       attachments: await openAttachmentOpaqueList(prompt.attachments, options),
       mode: prompt.classification.mode,
       modelId: prompt.modelId,

@@ -1,6 +1,7 @@
 import {
   BlockTypeSelect,
   BoldItalicUnderlineToggles,
+  ButtonWithTooltip,
   ChangeCodeMirrorLanguage,
   CodeToggle,
   ConditionalContents,
@@ -13,6 +14,7 @@ import {
   MDXEditor,
   type MDXEditorMethods,
   type RealmPlugin,
+  type Translation,
   Separator,
   StrikeThroughSupSubToggles,
   UndoRedo,
@@ -26,8 +28,19 @@ import {
   tablePlugin,
   thematicBreakPlugin,
   toolbarPlugin,
+  translation$,
 } from "@mdxeditor/editor";
-import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { Content as PopoverContent } from "@radix-ui/react-popover";
+import { Ellipsis } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+} from "react";
+
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 
 import "./task-markdown-editor.css";
 
@@ -72,14 +85,32 @@ function TaskMarkdownToolbar() {
               <Separator />
               <BlockTypeSelect />
               <BoldItalicUnderlineToggles options={["Bold", "Italic"]} />
-              <StrikeThroughSupSubToggles options={["Strikethrough"]} />
-              <CodeToggle />
-              <CreateLink />
-              <Separator />
-              <ListsToggle />
-              <InsertCodeBlock />
-              <InsertTable />
-              <InsertThematicBreak />
+              <Popover>
+                <PopoverTrigger asChild>
+                  <ButtonWithTooltip title="More formatting">
+                    <Ellipsis className="size-4" />
+                  </ButtonWithTooltip>
+                </PopoverTrigger>
+                <PopoverContent
+                  aria-label="More formatting"
+                  className="z-10 grid gap-1 rounded-md border bg-popover p-2 shadow-md"
+                  collisionPadding={8}
+                  sideOffset={6}
+                  onOpenAutoFocus={(event) => event.preventDefault()}
+                >
+                  <div className="flex items-center gap-1">
+                    <StrikeThroughSupSubToggles options={["Strikethrough"]} />
+                    <CodeToggle />
+                    <CreateLink />
+                    <ListsToggle />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <InsertCodeBlock />
+                    <InsertTable />
+                    <InsertThematicBreak />
+                  </div>
+                </PopoverContent>
+              </Popover>
             </>
           ),
         },
@@ -138,15 +169,30 @@ export function TaskMarkdownEditor({
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MDXEditorMethods>(null);
   const latestEditorMarkdownRef = useRef(value);
-  const plugins = useMemo(createTaskMarkdownPlugins, []);
+  const translation = useCallback<Translation>(
+    (key, defaultValue, interpolations = {}) => {
+      if (key === "contentArea.editableMarkdown") return ariaLabel;
+      for (const [name, value] of Object.entries(interpolations)) {
+        defaultValue = defaultValue.replaceAll(`{{${name}}}`, String(value));
+      }
+      return defaultValue;
+    },
+    [ariaLabel],
+  );
+  const plugins = useMemo<RealmPlugin[]>(
+    () => [
+      ...createTaskMarkdownPlugins(),
+      { update: (realm) => realm.pub(translation$, translation) },
+    ],
+    [translation],
+  );
 
   useEffect(() => {
     const contentEditable = containerRef.current?.querySelector<HTMLElement>(
       ".mdxeditor-root-contenteditable [contenteditable]",
     );
-    contentEditable?.setAttribute("aria-label", ariaLabel);
     contentEditable?.setAttribute("aria-multiline", "true");
-  }, [ariaLabel, readOnly]);
+  }, [readOnly]);
 
   useEffect(() => {
     if (!shouldSyncTaskMarkdown(value, latestEditorMarkdownRef.current)) return;
@@ -168,7 +214,7 @@ export function TaskMarkdownEditor({
   return (
     <div
       ref={containerRef}
-      className="h-full min-h-0"
+      className="h-full min-h-0 min-w-0"
       onKeyDownCapture={handleKeyDown}
     >
       <MDXEditor
@@ -182,6 +228,7 @@ export function TaskMarkdownEditor({
         spellCheck
         suppressHtmlProcessing
         toMarkdownOptions={{ bullet: "-", emphasis: "_" }}
+        translation={translation}
         trim={false}
         onChange={(markdown, initialMarkdownNormalize) => {
           latestEditorMarkdownRef.current = markdown;

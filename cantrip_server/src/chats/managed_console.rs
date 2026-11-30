@@ -51,9 +51,14 @@ pub fn turn_session_context(context: &Value) -> Option<Value> {
         return None;
     }
     if context["contextKind"] == "standalone" {
-        return Some(
-            json!({"chatId":context["chatId"],"computerUseEnabled":context["computerUseEnabled"]==true,"contextKind":"standalone","projectId":Value::Null,"worktreeId":Value::Null,"rootKind":Value::Null,"scratchRootId":context["scratchRootId"]}),
-        );
+        let mut session = json!({"chatId":context["chatId"],"computerUseEnabled":context["computerUseEnabled"]==true,"contextKind":"standalone","projectId":Value::Null,"worktreeId":Value::Null,"rootKind":Value::Null,"scratchRootId":context["scratchRootId"]});
+        if let Some(agent) = context.get("councilAgent") {
+            session["council"] = json!(true);
+            if let Some(epoch) = agent.get("historyEpoch") {
+                session["councilHistoryEpoch"] = epoch.clone();
+            }
+        }
+        return Some(session);
     }
     let mut session = json!({"chatId":context["chatId"],"computerUseEnabled":context["computerUseEnabled"]==true,"contextKind":"project","projectId":context["projectId"],"worktreeId":context["worktreeId"],"rootKind":context["rootKind"],"scratchRootId":Value::Null});
     if let Some(os) = context.get("osExecution") {
@@ -141,7 +146,9 @@ impl ManagedConsole {
             .context("No provider route is currently available.")?;
         let root = &pair["root"]["runtime"];
         let child = &pair["subagent"]["runtime"];
-        let subagent = if context["contextKind"] != "standalone" && truthy(Some(child)) {
+        let supports_subagents =
+            context["contextKind"] == "project" || context.get("councilAgent").is_some();
+        let subagent = if supports_subagents && truthy(Some(child)) {
             json!({"model":child["model"],"provider":child["provider"]})
         } else {
             Value::Null
@@ -174,6 +181,15 @@ impl ManagedConsole {
                 )
             {
                 session["heldSuspension"] = suspension["checkpoint"].clone();
+                if session["council"] == true
+                    && let Some(source) = crate::native_commands::Repository::new(
+                        self.repository.database.clone(),
+                    )
+                    .council_live_checkpoint_source(owner, &text(context, "chatId")?)
+                    .await?
+                {
+                    session["councilProviderCheckpointSource"] = source;
+                }
             }
             fields["session"] = session;
         }
@@ -251,20 +267,25 @@ impl ManagedConsole {
             // Keep the two source transactions distinct. A canonical binding
             // failure must prevent terminal.open after model selection commits.
             self.repository
-                .update_runtime(RuntimeUpdate {
-                    chat,
-                    worker: worker.clone(),
-                    worktree: context["worktreeId"].as_str().map(str::to_owned),
-                    thread: thread
-                        .as_js_string()
-                        .map(|value| value.lossy().into_owned()),
-                    route: text(&model, "routeId")?,
-                    status: "ready".into(),
-                    provider_account: provider
-                        .get("accountId")
-                        .map(|v| v.as_str().map(str::to_owned)),
-                    scratch_root: context["scratchRootId"].as_str().map(str::to_owned),
-                })
+                .update_runtime_at_council_epoch(
+                    RuntimeUpdate {
+                        chat,
+                        worker: worker.clone(),
+                        worktree: context["worktreeId"].as_str().map(str::to_owned),
+                        thread: thread
+                            .as_js_string()
+                            .map(|value| value.lossy().into_owned()),
+                        route: text(&model, "routeId")?,
+                        status: "ready".into(),
+                        provider_account: provider
+                            .get("accountId")
+                            .map(|v| v.as_str().map(str::to_owned)),
+                        scratch_root: context["scratchRootId"].as_str().map(str::to_owned),
+                    },
+                    context
+                        .get("councilAgent")
+                        .map(|agent| agent["historyEpoch"].clone()),
+                )
                 .await?;
         }
         fields["type"] = json!("codex");

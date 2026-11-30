@@ -3,6 +3,8 @@ mod browser;
 mod chats;
 mod client;
 mod computer_use;
+mod council;
+mod council_history;
 mod explorer;
 mod policy;
 mod run;
@@ -357,8 +359,27 @@ impl Inner {
             "task.list" | "task.status" | "task.wait" | "task.create" => {
                 self.task(authorization, &call, operation).await
             }
-            "chat.list" | "chat.read" | "chat.wait" | "chat.send" => {
+            "chat.list" | "chat.read" | "chat.wait" | "chat.send" | "council.project.send" => {
                 self.chat(authorization, &call, operation).await
+            }
+            "council.list"
+            | "council.create"
+            | "council.memory.read"
+            | "council.memory.write"
+            | "council.inventory"
+            | "council.peer.send"
+            | "council.project.chat.create"
+            | "council.project.task.create"
+            | "council.project.task.start"
+            | "council.project.interrupt"
+            | "council.automation.list"
+            | "council.automation.read"
+            | "council.automation.create"
+            | "council.automation.update"
+            | "council.mcp.setup"
+            | "council.message.post" => self.council(authorization, &call, operation).await,
+            "council.history.search" | "council.history.read" => {
+                self.council_history(authorization, &call, operation).await
             }
             _ => Err(anyhow!("Unsupported Cantrip MCP operation.")),
         }

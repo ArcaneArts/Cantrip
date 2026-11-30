@@ -1,10 +1,12 @@
 use super::*;
 use crate::{
     chats::{
+        claude_routing::NoClaudeAccount,
         live_mutations::MessageOptions,
         managed_console::{permission_profile, turn_session_context as session_context},
         message_queries::MessageKind,
     },
+    operations::shared_failure::downcast_ref,
     workers::command_bus::{CommandFailure, RequestTimeout},
 };
 impl Service {
@@ -42,8 +44,32 @@ impl Service {
                 let id = text(&claim["id"])?;
                 if retryable {
                     self.queue.defer_unadmitted(owner, chat, &id).await?;
-                } else {
-                    self.queue.release_unadmitted(owner, chat, &id).await?;
+                } else if self.queue.release_unadmitted(owner, chat, &id).await?
+                    && let Some(unavailable) = downcast_ref::<NoClaudeAccount>(&error)
+                {
+                    let key = format!(
+                        "claude-routing:{}:{}",
+                        text(&claim["promptId"])?,
+                        claim["promptRevision"].stringify()
+                    );
+                    if let Err(cause) = self
+                        .system_message(
+                            owner,
+                            chat,
+                            json!(unavailable.to_string()),
+                            json!(key),
+                            None,
+                        )
+                        .await
+                    {
+                        self.log(
+                            "warn",
+                            "Could not publish the Claude account notice",
+                            json!({
+                                "chatId":chat,"err":logging::error_details(&cause),
+                            }),
+                        );
+                    }
                 }
             }
             if retryable {
@@ -59,25 +85,73 @@ impl Service {
         Ok(())
     }
     async fn execute_next(&self, owner: &str, chat: &str, claim: &mut Option<Value>) -> Result<()> {
-        let Some(mut context) = self
-            .chats
-            .execution_context(owner, chat)
-            .await?
-            .filter(|c| !truthy(c.get("automationPaused")) && !executing(c))
-        else {
+        let Some(mut context) = self.chats.execution_context(owner, chat).await? else {
             return Ok(());
         };
-        let managed = session_context(&context).is_some();
-        if managed
-            && self
-                .prompts
-                .list_encrypted(owner, chat)
-                .await?
-                .iter()
-                .any(|p| !truthy(p.get("frozen")))
+        if context.get("councilAgent").is_some()
+            && (context["scratchRootStatus"] != "ready"
+                || !self
+                    .dependencies
+                    .commands
+                    .is_connected(&text(&context["workerId"])?))
         {
-            context = (self.dependencies.prepare_account)(owner.to_owned(), context).await?;
+            // No input has been claimed. Recovery can dispatch once the
+            // worker or its scratch root becomes available.
+            return Ok(());
         }
+        if context.get("councilAgent").is_some()
+            && self.recover_live_council_provider(owner, &context).await?
+        {
+            return Ok(());
+        }
+        if truthy(context.get("automationPaused")) {
+            return Ok(());
+        }
+        if executing(&context) {
+            if context.get("councilAgent").is_some()
+                || (context["contextKind"] == "project" && context["experience"] == "agent")
+            {
+                self.steer_active(owner, chat).await?;
+            }
+            return Ok(());
+        }
+        if context.get("councilAgent").is_some()
+            && self.recover_council_provider(owner, &context).await?
+        {
+            return Ok(());
+        }
+        let managed = session_context(&context).is_some();
+        let prepared_prompt = if managed && context.get("councilAgent").is_none() {
+            let Some(prompt) = self.prompts.next_routing_prompt(owner, chat).await? else {
+                return Ok(());
+            };
+            match (self.dependencies.prepare_account)(owner.to_owned(), context, prompt.clone())
+                .await
+            {
+                Ok(prepared) => context = prepared,
+                Err(error) => {
+                    if downcast_ref::<crate::settings::reasoning::ConfigurationFailure>(&error)
+                        .is_some()
+                        && let Some(rejected) = self.queue.claim_next(owner, chat).await?
+                    {
+                        if rejected["promptId"] == prompt["id"]
+                            && rejected["promptRevision"] == prompt["revision"]
+                        {
+                            *claim = Some(rejected);
+                        } else {
+                            self.queue
+                                .defer_unadmitted(owner, chat, &text(&rejected["id"])?)
+                                .await?;
+                            drop(self.dispatch(owner, chat));
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+            Some(prompt)
+        } else {
+            None
+        };
         *claim = if managed {
             self.queue.claim_next(owner, chat).await?
         } else {
@@ -98,6 +172,18 @@ impl Service {
                 .find(|p| !truthy(p.get("frozen")))
         };
         let Some(prompt) = prompt else { return Ok(()) };
+        if let Some(prepared) = &prepared_prompt
+            && ["id", "revision"]
+                .iter()
+                .any(|key| prepared[*key] != prompt[*key])
+            && let Some(stale) = claim.take()
+        {
+            self.queue
+                .defer_unadmitted(owner, chat, &text(&stale["id"])?)
+                .await?;
+            drop(self.dispatch(owner, chat));
+            return Ok(());
+        }
         self.log("info","Queued prompt is being dispatched",json!({"event":"chat.queue.dispatching","subsystem":"chat-queue","operation":"dispatch-prompt","status":"dispatching","chatId":chat,"requestId":prompt["id"]}));
         if context["contextKind"] == "project"
             && truthy(prompt.get("worktreeId"))
@@ -116,17 +202,10 @@ impl Service {
             };
             context = next;
         }
-        let method = prompt
-            .get("executionMethod")
-            .filter(|v| !v.is_null())
-            .cloned()
-            .unwrap_or_else(|| {
-                json!(if prompt["classification"]["mode"] == "goal" {
-                    "thread/goal/set"
-                } else {
-                    "turn/start"
-                })
-            });
+        let method = json!(crate::native_commands::queued_prompt::execution_method(
+            &prompt,
+            &prompt["classification"]["mode"],
+        ));
         if let Some(claim) = claim.as_ref().filter(|_| method != "turn/start") {
             return self
                 .execute_native_action(owner, chat, &prompt, claim, &method)

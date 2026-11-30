@@ -84,6 +84,16 @@ export const userSettingsSchema = z.object({
   defaultChatPermissionProfileId: configurablePermissionProfileIdSchema.default(
     DEFAULT_PERMISSION_PROFILE_ID,
   ),
+  // Optional for clients connected to older servers.
+  defaultCouncilModelId: z.string().min(1).nullable().optional(),
+  defaultCouncilReasoningEffort: reasoningEffortSchema.nullable().optional(),
+  defaultCouncilCustomSubagentModel: z.boolean().nullable().optional(),
+  defaultCouncilSubagentModelId: z.string().min(1).nullable().optional(),
+  defaultCouncilSubagentReasoningEffort: reasoningEffortSchema
+    .nullable()
+    .optional(),
+  defaultCouncilPermissionProfileId:
+    configurablePermissionProfileIdSchema.optional(),
   defaultWorkerId: z.string().min(1).nullable().default(null),
   lastAppMode: z.enum(["ide", "chat"]).nullable().default(null),
   lastIdeProjectId: z.string().min(1).nullable().default(null),

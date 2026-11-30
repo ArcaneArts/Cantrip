@@ -302,8 +302,13 @@ impl SettingsRepository {
                             if !ops.is_empty() && !ops.contains(&"language") {
                                 operation=ops[0].to_owned();
                                 tx.query("UPDATE model_profiles SET operation=$2,default_reasoning_effort=NULL,updated_at=$3 WHERE id=$1", &[&profile,&operation,&at]).await?;
-                                for column in ["default_model_id","default_chat_model_id","default_subagent_model_id","labeling_model_id"] {
-                                    let reset=if column=="default_subagent_model_id" {",default_custom_subagent_model=false"} else {""};
+                                for column in ["default_model_id","default_chat_model_id","default_council_model_id","default_council_subagent_model_id","default_subagent_model_id","labeling_model_id"] {
+                                    let reset = match column {
+                                        "default_subagent_model_id" => ",default_custom_subagent_model=false",
+                                        "default_council_subagent_model_id" => ",default_council_custom_subagent_model=NULL,default_council_subagent_reasoning_effort=NULL",
+                                        "default_council_model_id" => ",default_council_reasoning_effort=NULL,default_council_custom_subagent_model=NULL,default_council_subagent_model_id=NULL,default_council_subagent_reasoning_effort=NULL",
+                                        _ => "",
+                                    };
                                     tx.query(&format!("UPDATE user_settings SET {column}=NULL,updated_at=$3{reset} WHERE user_id=$1 AND {column}=$2"), &[&owner,&profile,&at]).await?;
                                 }
                             }
@@ -311,7 +316,7 @@ impl SettingsRepository {
                     profile_operations.insert(profile,operation.clone());
                     routed.insert((name,operation));
                 }
-                let by_name=input.models.iter().map(|model|Ok((model["nativeModelId"].as_js_string().context("native model ID")?,&model["canonicalModelId"]))).collect::<Result<HashMap<_,_>>>()?;
+                let by_name=input.models.iter().map(|model|Ok((model["nativeModelId"].as_js_string().context("native model ID")?,model))).collect::<Result<HashMap<_,_>>>()?;
                 let selected=input.auto_create_native_ids.as_ref().unwrap_or(&input.available);
                 let mut discovered = Vec::new();
                 for (id,name) in &models {
@@ -329,10 +334,12 @@ impl SettingsRepository {
                 };
                 for batch in discovered.chunks(BATCH) {
                     let values=WireValue::Array(batch.iter().map(|(id,name,operation)|{
-                        let canonical=by_name.get(&JsString::from(name.as_str())).copied().cloned().unwrap_or(WireValue::Null);
+                        let observed=by_name.get(&JsString::from(name.as_str())).copied();
+                        let canonical=observed.map(|model|model["canonicalModelId"].clone()).unwrap_or(WireValue::Null);
                         let canonical=canonical.as_js_string().map(|value|WireValue::String(value.lossy().into_owned().into())).unwrap_or(canonical);
+                        let profile_name=observed.filter(|model|model["metadataSource"]=="claude-code").and_then(|model|model["displayName"].as_js_string()).cloned().unwrap_or_else(||name.as_str().into());
                         let suffix=suffix_for(id,operation);
-                        WireValue::object([("id",WireValue::String(format!("discovered:model:{id}{suffix}").into())),("name",WireValue::String(name.as_str().into())),("canonical",canonical),("operation",WireValue::String((*operation).into()))])
+                        WireValue::object([("id",WireValue::String(format!("discovered:model:{id}{suffix}").into())),("name",WireValue::String(profile_name)),("canonical",canonical),("operation",WireValue::String((*operation).into()))])
                     }).collect());
                     tx.query("INSERT INTO model_profiles(id,owner_id,name,canonical_model_id,operation,discovery_managed) SELECT m.id,$2,m.name,m.canonical,m.operation,true FROM jsonb_to_recordset($1::text::jsonb) AS m(id text,name text,canonical text,operation text) ON CONFLICT(id) DO NOTHING", &[&values.stringify(),&owner]).await?;
                 }

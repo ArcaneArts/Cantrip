@@ -229,6 +229,15 @@ export class WorkspaceCommandClient {
       });
     return this.refreshRequest;
   }
+
+  async refreshToRevision(revision: number): Promise<void> {
+    if (this.disposed || this.base.revision >= revision) return;
+    const alreadyRefreshing = this.refreshRequest !== null;
+    await this.refresh();
+    if (alreadyRefreshing && !this.disposed && this.base.revision < revision)
+      await this.refresh();
+  }
+
   dispatch(action: WorkspaceAction): Promise<WorkspaceReceipt> {
     if (this.disposed)
       return Promise.reject(new Error("Workspace controller is disposed."));

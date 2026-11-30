@@ -1,3 +1,4 @@
+import { isLanguageModelProfile } from "@cantrip/protocol";
 import {
   InferenceQueueNotice,
   useChatInferenceQueue,
@@ -40,7 +41,8 @@ import { ChatTurnPromptOverlay } from "@/components/chat/chat-turn-prompt-overla
 import { ChatRunStatus } from "@/components/chat/chat-run-status";
 import { NativeSettingsStatus } from "@/components/chat/native-settings-status";
 import { NativeModelSettingsPicker } from "./native-model-settings-picker";
-import { ChatModelReasoningPicker } from "./chat-model-reasoning-picker";
+import { ModelReasoningPicker } from "./model-reasoning-picker";
+import { OllamaModelPickerRefresh } from "./ollama-model-picker-refresh";
 import { PermissionProfileControl } from "@/components/chat/permission-profile-control";
 import { ChatRelocationStatus } from "@/components/chat/chat-relocation-dialog";
 import { PlanPanel } from "@/components/chat/plan-panel";
@@ -55,8 +57,10 @@ import { PendingQueueImports } from "@/components/chat/pending-queue-imports";
 import { errorMessage as errorText } from "@/lib/error-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipButton } from "@/components/ui/tooltip";
 import {
   EmptyState,
+  EmptyStateActions,
   EmptyStateContent,
   EmptyStateDescription,
   EmptyStateIcon,
@@ -231,6 +235,23 @@ export function ChatTranscriptView({
     viewTurnTrajectory,
     viewingAttachment,
   } = controller;
+  const councilNeedsModel =
+    capabilities.council &&
+    Boolean(settings) &&
+    (!selectedModel || !isLanguageModelProfile(selectedModel));
+  const councilModelSetup =
+    councilNeedsModel && !settings?.models.some(isLanguageModelProfile)
+      ? onConfigureModels
+      : undefined;
+  const boundUsageRouteId =
+    nativeModelSettings.binding?.modelRouteId ??
+    runtimeSelection.data?.modelRouteId;
+  const boundUsageModel = settings?.models.find((model) =>
+    model.routes.some((route) => route.id === boundUsageRouteId),
+  );
+  const usageModel = selectedModel ?? boundUsageModel;
+  const usageRouteId =
+    usageModel?.id === boundUsageModel?.id ? boundUsageRouteId : null;
   const suspensionView = nativeSuspensionView(
     chat.nativeSuspension,
     setAutomationPaused.isPending ? setAutomationPaused.variables : undefined,
@@ -345,7 +366,10 @@ export function ChatTranscriptView({
         >
           {messages.hasOlder ? (
             <div className="flex justify-center">
-              <Button
+              <TooltipButton
+                tooltip={
+                  capabilities.council ? "Load earlier messages" : undefined
+                }
                 disabled={messages.isFetchingOlder}
                 onClick={() => void loadOlderMessages()}
                 size="sm"
@@ -356,7 +380,7 @@ export function ChatTranscriptView({
                   <Loader2 className="animate-spin" />
                 ) : null}
                 Load earlier messages
-              </Button>
+              </TooltipButton>
             </div>
           ) : null}
           {messages.data?.length === 0 ? (
@@ -366,20 +390,39 @@ export function ChatTranscriptView({
                   <WandSparkles className="size-5" />
                 </EmptyStateIcon>
                 <EmptyStateTitle>
-                  {capabilities.context === "standalone"
-                    ? "Start a conversation"
-                    : "Start working"}
+                  {councilNeedsModel
+                    ? councilModelSetup
+                      ? "No models configured"
+                      : "Choose a model to start"
+                    : capabilities.context === "standalone"
+                      ? "Start a conversation"
+                      : "Start working"}
                 </EmptyStateTitle>
-                <EmptyStateDescription>
-                  {capabilities.context === "standalone"
-                    ? "Ask Cantrip anything, or attach material to work with in this chat."
-                    : "Ask Cantrip to inspect, explain, or change this repository."}
-                </EmptyStateDescription>
+                {capabilities.context === "standalone" &&
+                !capabilities.council ? (
+                  <EmptyStateDescription>
+                    Attach files to give the conversation context.
+                  </EmptyStateDescription>
+                ) : null}
+                {councilNeedsModel ? (
+                  <EmptyStateActions>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={
+                        councilModelSetup ?? (() => setSettingsPicker("model"))
+                      }
+                    >
+                      {councilModelSetup ? "Configure models" : "Select model"}
+                    </Button>
+                  </EmptyStateActions>
+                ) : null}
               </EmptyStateContent>
             </EmptyState>
           ) : null}
 
           <ChatTranscriptEntries
+            buttonTooltips={capabilities.council}
             chatId={chat.id}
             copiedMessageId={copiedMessageId}
             editedMessageRef={editedMessageRef}
@@ -394,7 +437,7 @@ export function ChatTranscriptView({
             onChangeEditingMessage={changeEditingSentMessage}
             onCopyResponse={copyResponse}
             onEditMessage={editSentMessage}
-            onForkMessage={forkFromMessage}
+            onForkMessage={capabilities.council ? undefined : forkFromMessage}
             onOpenFile={onOpenFile}
             onSubmitEditedMessage={submitEditedMessage}
             onViewSubagent={capabilities.subagents ? viewSubagent : undefined}
@@ -449,7 +492,10 @@ export function ChatTranscriptView({
         >
           {composerNotice ? <ChatComposerNotice {...composerNotice} /> : null}
           {showScrollToBottom ? (
-            <Button
+            <TooltipButton
+              tooltip={
+                capabilities.council ? "Scroll to latest message" : undefined
+              }
               type="button"
               size="icon"
               variant="outline"
@@ -459,7 +505,7 @@ export function ChatTranscriptView({
               onClick={scrollTranscriptToBottom}
             >
               <ArrowDown className="size-4" />
-            </Button>
+            </TooltipButton>
           ) : null}
           {githubMenuOpen ? (
             <div
@@ -616,7 +662,7 @@ export function ChatTranscriptView({
           {chat.automationPaused && !suspensionView ? (
             <div
               role="status"
-              className="mb-2 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+              className="mb-2 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-50/90 px-3 py-2 text-xs text-amber-800 backdrop-blur-md dark:bg-amber-950/90 dark:text-amber-200"
             >
               <Pause className="size-3.5 shrink-0" />
               <span>
@@ -713,6 +759,7 @@ export function ChatTranscriptView({
             </p>
           ) : null}
           <AgentInteractionPanel
+            buttonTooltips={capabilities.council}
             requests={interactionRequests.data ?? []}
             pendingRequestId={respondingRequestId}
             planQuestionId={planState.data?.question?.id}
@@ -749,6 +796,7 @@ export function ChatTranscriptView({
           ) : null}
           <PendingQueueImports imports={pendingQueueImports} />
           <PromptQueue
+            buttonTooltips={capabilities.council}
             prompts={queuedPrompts.data ?? []}
             claims={queueClaims}
             editingPromptId={editingPrompt?.id ?? null}
@@ -807,6 +855,7 @@ export function ChatTranscriptView({
                 <div className="flex max-h-44 flex-wrap gap-2 overflow-y-auto px-1 pb-2">
                   {draftAttachments.map((item) => (
                     <AttachmentPreview
+                      buttonTooltips={capabilities.council}
                       key={item.attachment.id}
                       attachment={item.attachment}
                       contentUrl={item.contentUrl}
@@ -1046,9 +1095,11 @@ export function ChatTranscriptView({
                               ? "Queue a prompt while paused…"
                               : chat.status === "running"
                                 ? "Queue a follow-up…"
-                                : capabilities.context === "standalone"
-                                  ? "Message Cantrip…"
-                                  : "Ask Cantrip to work on this repository…"
+                                : capabilities.council
+                                  ? `Message ${chat.title}…`
+                                  : capabilities.context === "standalone"
+                                    ? "Message Cantrip…"
+                                    : "Ask Cantrip to work on this repository…"
                   }
                   className={cn(
                     "relative max-h-48 min-h-10 w-full field-sizing-content resize-none overflow-y-auto bg-transparent px-2 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground [scrollbar-gutter:stable]",
@@ -1070,7 +1121,8 @@ export function ChatTranscriptView({
                     event.target.value = "";
                   }}
                 />
-                <Button
+                <TooltipButton
+                  tooltip={capabilities.council ? "Attach files" : undefined}
                   type="button"
                   size="icon"
                   variant="ghost"
@@ -1081,10 +1133,26 @@ export function ChatTranscriptView({
                 >
                   <Plus className="size-4" />
                   <span className="sr-only">Attach files</span>
-                </Button>
+                </TooltipButton>
+                {settingsPicker === "model" ? (
+                  <OllamaModelPickerRefresh
+                    providers={settings?.providers}
+                    workerId={
+                      nativeModelSettings.binding?.workerId ??
+                      chat.activeWorkerId
+                    }
+                    chatId={chat.id}
+                  />
+                ) : null}
                 {nativeModelSettings.pickerMode === "native" ? (
                   <NativeModelSettingsPicker
                     controller={nativeModelSettings}
+                    configuredModels={settings?.models}
+                    configuration={currentModelConfiguration}
+                    loadReasoningState={loadModelReasoningState}
+                    saveConfiguration={(configuration) =>
+                      selectModelConfiguration.mutateAsync(configuration)
+                    }
                     open={settingsPicker === "model"}
                     onOpenChange={(open) =>
                       setSettingsPicker((current) =>
@@ -1094,11 +1162,8 @@ export function ChatTranscriptView({
                     disabled={relocationActive}
                   />
                 ) : (
-                  <ChatModelReasoningPicker
-                    chatId={chat.id}
-                    workerId={chat.activeWorkerId}
-                    scratchRootId={chat.activeScratchRootId ?? null}
-                    contextKind={capabilities.context}
+                  <ModelReasoningPicker
+                    buttonTooltips={capabilities.council}
                     open={settingsPicker === "model"}
                     onOpenChange={(open) =>
                       setSettingsPicker((current) =>
@@ -1111,8 +1176,9 @@ export function ChatTranscriptView({
                     models={settings?.models ?? []}
                     pending={selectModelConfiguration.isPending}
                     readOnly={
-                      chat.status === "running" ||
-                      chat.status === "waiting-for-approval"
+                      chat.experience !== "agent" &&
+                      (chat.status === "running" ||
+                        chat.status === "waiting-for-approval")
                     }
                     reasoningState={reasoningState.data}
                     selectionStatus={
@@ -1121,37 +1187,39 @@ export function ChatTranscriptView({
                       ) : undefined
                     }
                     subagentCapability={
-                      capabilities.subagents
+                      capabilities.subagents || capabilities.council
                         ? activeChatWorker?.codexRuntime.nativeSubagents
                         : undefined
                     }
-                    subagents={capabilities.subagents}
+                    subagents={capabilities.subagents || capabilities.council}
                     onSave={(configuration) =>
                       selectModelConfiguration.mutateAsync(configuration)
                     }
                   />
                 )}
-                <PermissionProfileControl
-                  open={settingsPicker === "permissions"}
-                  onOpenChange={(open) =>
-                    setSettingsPicker((current) =>
-                      open
-                        ? "permissions"
-                        : current === "permissions"
-                          ? null
-                          : current,
-                    )
-                  }
-                  pending={
-                    selectPermissionProfile.isPending ||
-                    (nativePermissions !== undefined
-                      ? nativeModelSettings.session.isPending
-                      : permissionProfiles.isLoading)
-                  }
-                  state={permissionProfiles.data}
-                  native={nativePermissions}
-                  onChange={(id) => selectPermissionProfile.mutate(id)}
-                />
+                {!capabilities.council ? (
+                  <PermissionProfileControl
+                    open={settingsPicker === "permissions"}
+                    onOpenChange={(open) =>
+                      setSettingsPicker((current) =>
+                        open
+                          ? "permissions"
+                          : current === "permissions"
+                            ? null
+                            : current,
+                      )
+                    }
+                    pending={
+                      selectPermissionProfile.isPending ||
+                      (nativePermissions !== undefined
+                        ? nativeModelSettings.session.isPending
+                        : permissionProfiles.isLoading)
+                    }
+                    state={permissionProfiles.data}
+                    native={nativePermissions}
+                    onChange={(id) => selectPermissionProfile.mutate(id)}
+                  />
+                ) : null}
                 {capabilities.modes === "agent-modes" ? (
                   <ChatModeControl
                     mode={composerMode}
@@ -1162,14 +1230,23 @@ export function ChatTranscriptView({
                 <ContextUsageRing
                   availableResetCredits={chatGptAvailableResetCredits}
                   messages={messages.data ?? []}
-                  model={selectedModel}
-                  modelRouteId={runtimeSelection.data?.modelRouteId}
-                  providerAccountId={runtimeSelection.data?.providerAccountId}
+                  model={usageModel}
+                  modelRouteId={usageRouteId}
+                  providerAccountId={
+                    usageRouteId === null
+                      ? null
+                      : (nativeModelSettings.binding?.providerAccountId ??
+                        runtimeSelection.data?.providerAccountId)
+                  }
                   providers={settings?.providers ?? []}
+                  workerId={
+                    nativeModelSettings.binding?.workerId ?? chat.activeWorkerId
+                  }
                 />
               </div>
             </div>
             <ChatComposerPrimaryActions
+              buttonTooltips={capabilities.council}
               active={
                 chat.status === "running" ||
                 chat.status === "waiting-for-approval"
@@ -1211,6 +1288,7 @@ export function ChatTranscriptView({
             />
           </div>
           <AttachmentViewerDialog
+            buttonTooltips={capabilities.council}
             attachment={viewingAttachment}
             contentUrl={
               viewingAttachment
@@ -1234,6 +1312,7 @@ export function ChatTranscriptView({
       ) : null}
       {capabilities.inspect ? (
         <AgentInspectPanelShell
+          buttonTooltips={capabilities.council}
           ariaLabel={
             sidePanelView.type !== "inspect"
               ? "Subagent transcript"
@@ -1291,6 +1370,7 @@ export function ChatTranscriptView({
       ) : null}
       {standaloneFilesVisible && chat.contextKind === "standalone" ? (
         <AgentInspectPanelShell
+          buttonTooltips={capabilities.council}
           ariaLabel="Chat scratch files"
           className="absolute inset-y-0 right-0 z-30"
           headerIcon={<FolderOpen className="size-4 text-muted-foreground" />}
@@ -1301,6 +1381,7 @@ export function ChatTranscriptView({
           panelTitle="Files"
         >
           <StandaloneChatFilesPanel
+            buttonTooltips={capabilities.council}
             chat={chat}
             desktopRuntime={desktopRuntime}
             requestedPath={filesRequestedPath}

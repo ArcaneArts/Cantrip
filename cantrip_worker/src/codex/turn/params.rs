@@ -5,7 +5,8 @@ use cantrip_wire::{JsString, Value, value::json};
 use std::path::Path;
 
 pub(super) fn validate(command: &Value) -> Result<()> {
-    let task = super::task::is_round(command) || super::task::is_goal(command);
+    let task_round = super::task::is_round(command);
+    let task = task_round || super::task::is_goal(command);
     let queued = super::queued::is_queued(command);
     let guest = command["executionProfile"] == "cantrip-os";
     let supported_content = if task {
@@ -26,6 +27,7 @@ pub(super) fn validate(command: &Value) -> Result<()> {
                 || !command["taskResumption"].is_null()))
         || (!guest
             && !queued
+            && !task_round
             && command["attachments"]
                 .as_array()
                 .is_some_and(|items| !items.is_empty()))
@@ -61,6 +63,12 @@ pub(super) fn preparation(command: &Value) -> Value {
             "computerUseEnabled": computer_use_enabled(command),
         }),
     });
+    if let Some(agent) = command.get("councilAgent") {
+        target["session"]["council"] = json!(true);
+        if let Some(epoch) = agent.get("historyEpoch") {
+            target["session"]["councilHistoryEpoch"] = epoch.clone();
+        }
+    }
     if let Some(placement) = command.get("osExecution") {
         target["session"]["osExecution"] = placement.clone();
     }
@@ -124,7 +132,9 @@ pub(super) async fn native_input(
     let primary_read_only = command["rootKind"] == "git-worktree"
         && command["isPrimary"] == true
         && command["worktreePolicy"] == "required-for-writes";
-    let (context_key, instructions) = if standalone {
+    let (context_key, instructions) = if command.get("councilAgent").is_some() {
+        ("cantrip.council-agent", "You are an account-owned Cantrip Council agent. Your working files are in the assigned worker's private scratch workspace. Use Cantrip's authorized tools to coordinate work in projects.".into())
+    } else if standalone {
         ("cantrip.standalone-chat", "This is an isolated standalone Chat scratch workspace, not a Cantrip project. Work only with this conversation, the current scratch folder, and the managed Cantrip web tools (`tool_help`, `web_search`, and `web_read`). Project, worktree, Task, Code, CodeGraph, interactive browser, and subagent workflows are unavailable.".into())
     } else if structured {
         ("cantrip.worktree-policy", planning_policy(command).into())
@@ -176,7 +186,12 @@ pub(super) async fn native_input(
     let mut context = json!({});
     context[context_key] = json!({"kind": "application", "value": instructions});
     if let Some(policy) = policy {
-        context["cantrip.policies"] = json!({"kind": "application", "value": policy});
+        let key = if command.get("councilAgent").is_some() {
+            "cantrip.council-instructions"
+        } else {
+            "cantrip.policies"
+        };
+        context[key] = json!({"kind": "application", "value": policy});
     }
     if let Some(environment) = environment {
         context["cantrip.os-placement"] = json!({
@@ -202,11 +217,19 @@ pub(super) async fn native_input(
     if !command["model"]["reasoningEffort"].is_null() {
         params["effort"] = command["model"]["reasoningEffort"].clone();
     }
+    if command.get("councilAgent").is_some() {
+        // When present, Codex gives collaboration settings precedence over the
+        // top-level model and effort for a turn.
+        params["collaborationMode"]["settings"]["model"] = command["model"]["name"].clone();
+        params["collaborationMode"]["settings"]["reasoning_effort"] =
+            command["model"]["reasoningEffort"].clone();
+    }
     if structured {
         params["approvalPolicy"] = json!("never");
     }
     if structured || !permission_profiles {
-        params["sandboxPolicy"] = if structured || primary_read_only {
+        let council_read_only = command.get("councilAgent").is_some() && permission == ":read-only";
+        params["sandboxPolicy"] = if structured || primary_read_only || council_read_only {
             json!({"type": "readOnly", "networkAccess": false})
         } else {
             json!({
@@ -250,4 +273,28 @@ fn worktree_policy(command: &Value, primary_read_only: bool) -> String {
         "This chat is Agent managed and may use the managed Cantrip MCP `worktree_create` and `worktree_switch` tools when isolation is appropriate; use `cantrip worktree` only as a fallback."
     };
     format!("{placement} {mode}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use cantrip_wire::value::json;
+
+    #[test]
+    fn scheduled_task_rounds_accept_resolved_attachments() {
+        let mut command = json!({
+            "contextKind": "project",
+            "resultMode": json!({"kind": "task-encrypted"}),
+            "taskDispatchLease": json!({}),
+            "taskInferenceInput": json!({}),
+            "attachments": vec![json!({"id": "draft-attachment"})],
+        });
+        validate(&command).unwrap();
+
+        command["resultMode"] = json!({"kind": "visible"});
+        command["taskDispatchLease"] = json!(null);
+        command["taskInferenceInput"] = json!(null);
+        command["prompt"] = json!("plain turn");
+        assert!(validate(&command).is_err());
+    }
 }

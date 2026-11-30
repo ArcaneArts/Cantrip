@@ -11,6 +11,22 @@ impl Repository<'_, '_> {
         // HTTP parses/coerces the query. Repository collaborators receive the
         // same already-parsed limit, without introducing a second validation.
         let limit = query["limit"].as_f64().context("Interaction query limit")? as i64;
+        if let Some(council) = query["councilAgentId"].as_str() {
+            return self
+                .rows(
+                    r#"SELECT (to_jsonb(r) || jsonb_build_object('target_kind',linked.target_kind))::text
+                    FROM agent_interaction_requests r
+                    JOIN council_project_interactions linked
+                      ON linked.council_chat_id=$5 AND linked.request_id=r.id
+                   WHERE r.owner_id=$1 AND ($2::text IS NULL OR r.chat_id=$2)
+                     AND ($3::text IS NULL OR r.status=$3) ORDER BY r.created_at DESC LIMIT $4"#,
+                    &[&owner, &chat, &status, &limit, &council],
+                )
+                .await?
+                .iter()
+                .map(map)
+                .collect();
+        }
         self.rows("SELECT to_jsonb(r)::text FROM agent_interaction_requests r WHERE owner_id=$1 AND ($2::text IS NULL OR chat_id=$2) AND ($3::text IS NULL OR status=$3) ORDER BY created_at DESC LIMIT $4", &[&owner,&chat,&status,&limit]).await?.iter().map(map).collect()
     }
     pub async fn get(&self, owner: &str, id: &str) -> Result<Option<Value>> {

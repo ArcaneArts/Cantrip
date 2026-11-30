@@ -32,6 +32,10 @@ import {
   type WorktreeBindingTarget,
 } from "@/components/app/application-shell-model";
 import { ApplicationShellRender } from "@/components/app/application-shell-render";
+import { useCouncilWorkspace } from "@/components/council/use-council-workspace";
+import { useCouncilHistoryLink } from "@/components/council/use-council-history-link";
+import { useCouncilProjectSourceLink } from "@/components/council/use-council-project-source-link";
+import type { ShellAppMode } from "@/lib/app-mode";
 import {
   createDesktopPaneSelectionCommands,
   useDesktopPopoutEffects,
@@ -191,6 +195,7 @@ import {
 import { useGitHistoryNavigation } from "@/lib/use-git-history-navigation";
 import { workspaceWorkerObservationDemands } from "@/lib/workspace-worker-observation";
 import { ChatTranscript } from "@/components/chat/chat-transcript";
+import { useCouncilNotifications } from "@/components/council/use-council-notifications";
 export { ChatTranscript };
 export function App() {
   useDesktopDirectTransportTelemetry();
@@ -219,6 +224,11 @@ export function App() {
     projectRevealLabel,
     showContentTitlebar,
   } = useShellEnvironment();
+  const applicationInventory = useApplicationInventory({
+    isPopout,
+    projectResourcesLive,
+  });
+  const { bootstrap, settings, workers } = applicationInventory;
   const {
     appMode,
     destinationWriteRef,
@@ -274,6 +284,7 @@ export function App() {
     // ownership. Absence before that import does not mean a retired window.
     explorerFileTarget ? null : selectedProjectId,
     seedWorkspaceSelection,
+    { supportsLiveUpdates: bootstrap.data?.capabilities.workspaceOwnershipLive },
   );
   const workspaceSelection = workspaceConnection.workspaceSelection;
   const projectAlertCounts = useProjectAlertCounts();
@@ -281,14 +292,9 @@ export function App() {
     projectId: string;
     id: string;
   } | null>(null);
-  const { page: projectSidebarPage, setPage: setProjectSidebarPage } =
-    useProjectSidebarPage(
-      selectedProjectId,
-      workspaceConnection.controllerState?.projected.projectId ===
-        selectedProjectId
-        ? workspaceConnection.controllerState.projected.id
-        : null,
-    );
+  const { page: preferredSidebarPage, setPage: setProjectSidebarPage } =
+    useProjectSidebarPage();
+  const projectSidebarPage = selectedProjectId ? preferredSidebarPage : "files";
   const [workspaceConnectionError, setWorkspaceConnectionError] =
     useState<unknown>(null);
   const setWorkspaceSelection = useCallback<typeof setSeedWorkspaceSelection>(
@@ -670,11 +676,32 @@ export function App() {
     openCreatedTab,
     queryClient,
   });
-  const applicationInventory = useApplicationInventory({
-    isPopout,
-    projectResourcesLive,
+  const councilAvailable = bootstrap.data?.capabilities.council === true;
+  const councilWorkspace = useCouncilWorkspace(
+    councilAvailable && appMode === "council",
+    workers.data,
+  );
+  useCouncilHistoryLink(
+    councilAvailable && !isPopout,
+    councilWorkspace.openHistory,
+    councilWorkspace.openPeer,
+    councilWorkspace.closePeer,
+    councilWorkspace.select,
+    setAppMode,
+  );
+  useCouncilProjectSourceLink({
+    enabled: councilAvailable && !isPopout,
+    workspaceProjectId:
+      ownedWorkspace?.controller.getSnapshot().authoritative.projectId ?? null,
+    selectProject: setSelectedProjectId,
+    openCreatedTab,
+    openProjectTask,
   });
-  const { bootstrap, settings, workers } = applicationInventory;
+  useEffect(() => {
+    if (appMode === "council" && bootstrap.isSuccess && !councilAvailable) {
+      setAppMode("chat");
+    }
+  }, [appMode, bootstrap.isSuccess, councilAvailable, setAppMode]);
   const persistAppDestination = useAppDestinationPersistence({
     destinationWriteRef,
     queryClient,
@@ -1970,6 +1997,23 @@ export function App() {
     settings: settings.data,
     visibleProjects,
   });
+  const switchToCouncil =
+    councilAvailable && !isPopout
+      ? () => {
+          revealWorkspace();
+          setShowArchivedStandaloneChats(false);
+          setCommandBarOpen(false);
+          setFolderProjectDialogOpen(false);
+          setAppMode("council");
+        }
+      : undefined;
+  const chooseAppMode = switchToCouncil
+    ? (mode: ShellAppMode) => {
+        if (mode === "council") switchToCouncil();
+        else if (mode === "ide") switchToIde();
+        else switchToChat();
+      }
+    : undefined;
   const returnToCompactProjectOverview = () => {
     if (!selectedProjectId) {
       returnToLegacyCompactProjectOverview();
@@ -1990,6 +2034,11 @@ export function App() {
     queryClient,
     selectProjectFromCommandBar,
     showAppToast,
+  });
+  useCouncilNotifications({
+    enabled: councilAvailable && !isPopout,
+    live: liveStatus === "live",
+    onToast: showAppToast,
   });
   const selectTopTab = (tabKey: string) => {
     const layout = tabLayout.data;
@@ -2227,9 +2276,9 @@ export function App() {
     activeWorktreeTarget, agentInspectOpenChats, appActionContext, appMode,
     appToast, archiveStandaloneChat, archivedStandaloneChats, beginSidebarResize, bindChatWorktree,
     bindWorktreeMutation, bootstrap, browsers, chatRelocationOpen, chatRelocations,
-    chatConsoleOpenChats, chats, closeCompactProject, closeProjectTask, codeAppearance,
+    chatConsoleOpenChats, chats, chooseAppMode, closeCompactProject, closeProjectTask, codeAppearance,
     codeHeader, codeTabs, stagedExplorerTransfers, stagedCodeTransfers, stagedTerminalTransfers, incomingTerminalViews, incomingExplorerViews, incomingFileDocumentViews, incomingCodeViews, incomingBrowserViews, incomingChatViews, incomingRemoteDesktopViews, commandBarOpen, compactManagedHeader, compactShell,
-    createProjectSurface, createSidebarExplorerMutation, createSidebarFolder, createSidebarFile, importSidebarFiles,
+    councilWorkspace, createProjectSurface, createSidebarExplorerMutation, createSidebarFolder, createSidebarFile, importSidebarFiles,
     createWorkspaceMutation, createWorktreeMutation, creatingSurfaceKinds, currentRelocation, deleteBrowserMutation, dockPresentationMutation,
     deleteChatMutation, deleteCodeTabMutation, deleteExplorerMutation, deleteProjectViewMutation, deleteSidebarFileEntry,
     closeSurfaceView, keepSurfaceOpen, deleteSurfaceResource, deleteTerminalMutation, desktopRuntime, desktopSidebarDrawer,
@@ -2279,7 +2328,7 @@ export function App() {
     sidebarFileWorkerId, sidebarFileWorkerOnline,
     sidebarRef, sidebarResizing, sidebarWidth,
     standaloneChatCreationAvailable, standaloneChatCreationUnavailableReason, standaloneChatWorkerAvailable, standaloneChats, standaloneFilePath,
-    standaloneFilesOpen, stopAndDeleteRunTerminalMutation, surfaceCreationFailure, switchToChat, switchToIde,
+    standaloneFilesOpen, stopAndDeleteRunTerminalMutation, surfaceCreationFailure, switchToChat, switchToCouncil, switchToIde,
     tabLayout, tabLayoutMutation, terminals, terminalCommandPaletteTerminalId, terminalServiceTerminalId, updateBrowserMutation, updateCodeTabMutation,
     placeConversation, conversationArchiveRequest, setConversationArchiveRequest, sidebarFileReveal, projectSidebarPage, setProjectSidebarPage,
     visibleProjects, workers, workspaceConnection, legacyDocumentMigration, workspaceDragError, workspaceSelection, worktreeActionError,

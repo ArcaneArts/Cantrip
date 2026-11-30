@@ -4,6 +4,7 @@ pub mod bindings;
 mod broker;
 mod cua;
 pub(crate) mod discovery;
+mod external;
 mod rpc;
 mod stdio;
 
@@ -23,6 +24,12 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<()> {
 pub fn run_cua(arguments: impl IntoIterator<Item = OsString>) -> Result<()> {
     run_stdio(arguments, true)
 }
+
+pub fn run_external(arguments: impl IntoIterator<Item = OsString>) -> Result<()> {
+    external::run(arguments)
+}
+
+pub const EXTERNAL_USAGE: &str = external::USAGE;
 
 fn run_stdio(arguments: impl IntoIterator<Item = OsString>, cua: bool) -> Result<()> {
     let command = if cua { "cua-mcp" } else { "mcp" };
@@ -51,7 +58,7 @@ fn run_stdio(arguments: impl IntoIterator<Item = OsString>, cua: bool) -> Result
             } else {
                 match profile.as_deref().and_then(OsStr::to_str) {
                     None if profile.is_none() => "ide",
-                    Some(profile @ ("ide" | "standalone-web")) => profile,
+                    Some(profile @ ("ide" | "standalone-web" | "council")) => profile,
                     _ => bail!("Cantrip MCP profile is invalid."),
                 }
             };

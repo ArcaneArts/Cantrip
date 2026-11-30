@@ -130,15 +130,28 @@ async fn handle(
                 };
                 match result {
                     Ok(Some(value)) if action == "seed" => readable(value, supported_version),
-                    Ok(Some(value)) => output(
-                        200,
-                        if action == "commands" {
-                            "workspaceReceiptSchema"
-                        } else {
-                            "workspaceLegacyFileImportReceiptSchema"
-                        },
-                        &value,
-                    ),
+                    Ok(Some(value)) => {
+                        if value["replayed"] == false {
+                            let _ = execution.live.publish_event(json!({
+                                "ownerId": owner,
+                                "scope": json!({"kind": "project", "projectId": project}),
+                                "resource": "project-tab-layout",
+                                "action": "invalidated",
+                                "entityId": workspace,
+                                "revision": value["layout"]["revision"],
+                                "payload": json!({"kind": "workspace-ownership"}),
+                            }));
+                        }
+                        output(
+                            200,
+                            if action == "commands" {
+                                "workspaceReceiptSchema"
+                            } else {
+                                "workspaceLegacyFileImportReceiptSchema"
+                            },
+                            &value,
+                        )
+                    }
                     Ok(None) => Ok(error(
                         404,
                         if action == "seed" {
@@ -153,8 +166,6 @@ async fn handle(
             .await
     }
     .await;
-    // Source mutationLiveResources returns [] for all workspace-layout routes.
-    // Successful retries acknowledge state without publishing extra events.
     result.unwrap_or_else(|cause| middleware::failure(&service, &ctx.id, &cause))
 }
 

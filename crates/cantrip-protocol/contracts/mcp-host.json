@@ -115,15 +115,53 @@
     "mcpStdioInput/chat_wait": 1516,
     "mcpStdioOutput/chat_wait": 16,
     "mcpStdioStandaloneToolHelpInput": 1521,
-    "cantripMcpBindingSchema": 1526,
-    "workerCantripMcpServerCapabilitiesSchema": 1548,
-    "cantripMcpToolHelpInputSchema": 1554,
+    "mcpStdioInput/council_mcp_setup": 1526,
+    "mcpStdioOutput/council_mcp_setup": 1551,
+    "mcpStdioInput/council_message_post": 1562,
+    "mcpStdioOutput/council_message_post": 1569,
+    "mcpStdioInput/council_automation_list": 1576,
+    "mcpStdioOutput/council_automation_list": 1584,
+    "mcpStdioInput/council_automation_read": 1618,
+    "mcpStdioOutput/council_automation_read": 1621,
+    "mcpStdioInput/council_automation_create": 1624,
+    "mcpStdioOutput/council_automation_create": 1631,
+    "mcpStdioInput/council_automation_update": 1635,
+    "mcpStdioOutput/council_automation_update": 1631,
+    "mcpStdioInput/council_list": 1649,
+    "mcpStdioOutput/council_list": 1651,
+    "mcpStdioInput/council_create": 1661,
+    "mcpStdioOutput/council_create": 1665,
+    "mcpStdioInput/council_memory_read": 1669,
+    "mcpStdioOutput/council_memory_read": 1671,
+    "mcpStdioInput/council_memory_write": 1676,
+    "mcpStdioOutput/council_memory_write": 1679,
+    "mcpStdioInput/council_history_search": 1681,
+    "mcpStdioOutput/council_history_search": 1688,
+    "mcpStdioInput/council_history_read": 1703,
+    "mcpStdioOutput/council_history_read": 1705,
+    "mcpStdioInput/council_inventory": 1716,
+    "mcpStdioOutput/council_inventory": 1731,
+    "mcpStdioInput/council_peer_send": 1772,
+    "mcpStdioOutput/council_peer_send": 1777,
+    "mcpStdioInput/council_project_send": 1787,
+    "mcpStdioOutput/council_project_send": 1791,
+    "mcpStdioInput/council_project_chat_create": 1799,
+    "mcpStdioOutput/council_project_chat_create": 1803,
+    "mcpStdioInput/council_project_task_create": 1810,
+    "mcpStdioOutput/council_project_task_create": 1813,
+    "mcpStdioInput/council_project_task_start": 1821,
+    "mcpStdioOutput/council_project_task_start": 1825,
+    "mcpStdioInput/council_project_interrupt": 1830,
+    "mcpStdioOutput/council_project_interrupt": 1835,
+    "cantripMcpBindingSchema": 1839,
+    "workerCantripMcpServerCapabilitiesSchema": 1861,
+    "cantripMcpToolHelpInputSchema": 1867,
     "cantripMcpContextGetInputSchema": 47,
-    "mcpHostSessionClaims": 1556,
-    "cuaMcpBrokerRequestSchema": 1559,
-    "cuaMcpResetArgumentsSchema": 1576,
-    "cuaMcpScriptArgumentsSchema": 1578,
-    "cuaMcpResultSchema": 1580
+    "mcpHostSessionClaims": 1869,
+    "cuaMcpBrokerRequestSchema": 1872,
+    "cuaMcpResetArgumentsSchema": 1889,
+    "cuaMcpScriptArgumentsSchema": 1891,
+    "cuaMcpResultSchema": 1893
   },
   "nodes": [
     {
@@ -292,7 +330,26 @@
         "client.notify",
         "client.focus-project",
         "client.focus-surface",
-        "client.show-interaction"
+        "client.show-interaction",
+        "council.list",
+        "council.create",
+        "council.memory.read",
+        "council.memory.write",
+        "council.history.search",
+        "council.history.read",
+        "council.inventory",
+        "council.mcp.setup",
+        "council.peer.send",
+        "council.project.send",
+        "council.project.chat.create",
+        "council.project.task.create",
+        "council.project.task.start",
+        "council.project.interrupt",
+        "council.automation.list",
+        "council.automation.read",
+        "council.automation.create",
+        "council.automation.update",
+        "council.message.post"
       ],
       "checks": []
     },
@@ -14857,11 +14914,3216 @@
       "checks": []
     },
     {
+      "type": "object",
+      "name": "councilMcpSetupInputSchema",
+      "shape": {
+        "operationId": 1527,
+        "configuration": 1528
+      },
+      "catchall": 1550,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "union",
+      "name": "mcpServerConfigurationSchema",
+      "options": [
+        1529,
+        1542
+      ],
+      "discriminator": "transport",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "mcpServerStdioConfigurationSchema",
+      "shape": {
+        "name": 1530,
+        "enabled": 1531,
+        "transport": 1533,
+        "command": 1534,
+        "args": 1535,
+        "environment": 1538
+      },
+      "checks": []
+    },
+    {
+      "type": "string",
+      "name": "mcpServerNameSchema",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        },
+        {
+          "message": "Use only letters, numbers, hyphens, and underscores.",
+          "check": "string_format",
+          "format": "regex",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "flags": "u",
+          "displayPattern": "/^[A-Za-z0-9_-]+$/u"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1532,
+      "defaultValue": true,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "stdio"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 8192,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1536,
+      "defaultValue": [],
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1537,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 8192,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1539,
+      "defaultValue": {},
+      "checks": []
+    },
+    {
+      "type": "record",
+      "keyType": 1540,
+      "valueType": 1541,
+      "checks": [
+        {
+          "check": "refinement",
+          "tag": "mcp-key-value-count",
+          "messageAfterPath": true,
+          "message": "MCP key/value collections cannot contain more than 100 entries."
+        },
+        {
+          "check": "refinement",
+          "tag": "mcp-key-value-size",
+          "messageAfterPath": true,
+          "message": "MCP key/value collections cannot exceed 512 KiB."
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 256,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 65536,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "name": "mcpServerHttpConfigurationSchema",
+      "shape": {
+        "name": 1530,
+        "enabled": 1531,
+        "transport": 1543,
+        "url": 1544,
+        "bearerTokenEnvironmentVariable": 1545,
+        "headers": 1548,
+        "environmentHeaders": 1549
+      },
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "http"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "url",
+          "abort": false
+        },
+        {
+          "check": "max_length",
+          "maximum": 8192,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1546,
+      "defaultValue": null,
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1547,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 256,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1539,
+      "defaultValue": {},
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1539,
+      "defaultValue": {},
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMcpSetupToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1554,
+        "data": 1555
+      },
+      "catchall": 1561,
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1553,
+      "defaultValue": null,
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 20,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1556,
+        "workerId": 1557,
+        "name": 1530,
+        "transport": 1558,
+        "enabled": 1559
+      },
+      "catchall": 1560,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 255,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "values": [
+        "stdio",
+        "http"
+      ],
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMessagePostInputSchema",
+      "shape": {
+        "operationId": 1563,
+        "text": 1564,
+        "kind": 1565,
+        "notify": 1567
+      },
+      "catchall": 1568,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1566,
+      "defaultValue": "message",
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "progress",
+        "message"
+      ],
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMessagePostOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1570,
+        "data": 1571
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "operationId": 1572,
+        "messageId": 1573,
+        "notify": 1574
+      },
+      "catchall": 1575,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationListInputSchema",
+      "shape": {
+        "agentId": 1577,
+        "offset": 1579,
+        "limit": 1581
+      },
+      "catchall": 1583,
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1578,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1580,
+      "defaultValue": 0,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 2147483647,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1582,
+      "defaultValue": 20,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 1,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 40,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationListOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1585
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "routines": 1586,
+        "nextOffset": 1615
+      },
+      "catchall": 1617,
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1587,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 40,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1588,
+        "chatId": 1588,
+        "workerId": 1588,
+        "schedule": 1589,
+        "enabled": 1606,
+        "revision": 1607,
+        "nextRunAt": 1608,
+        "lastRunAt": 1609,
+        "lastStatus": 1610,
+        "lastError": 1611,
+        "createdAt": 1594,
+        "updatedAt": 1594,
+        "name": 1613
+      },
+      "catchall": 1614,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "union",
+      "options": [
+        1590,
+        1595,
+        1602
+      ],
+      "discriminator": "kind",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "kind": 1591,
+        "every": 1592,
+        "unit": 1593,
+        "startsAt": 1594
+      },
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "interval"
+      ],
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 1,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 1000000,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "values": [
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "year"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+          "flags": "",
+          "displayPattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$/"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "kind": 1596,
+        "weekdays": 1597,
+        "hour": 1599,
+        "minute": 1600,
+        "timeZone": 1601
+      },
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "weekly"
+      ],
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1598,
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 7,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 6,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 23,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 59,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        },
+        {
+          "check": "refinement",
+          "tag": "automation-timezone",
+          "messageAfterPath": true,
+          "message": "Choose a valid IANA time zone."
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "kind": 1603,
+        "expression": 1604,
+        "timeZone": 1605
+      },
+      "checks": [
+        {
+          "check": "refinement",
+          "tag": "automation-cron",
+          "messageAfterPath": false
+        }
+      ]
+    },
+    {
+      "type": "literal",
+      "values": [
+        "cron"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": false
+        }
+      ]
+    },
+    {
+      "type": "nullable",
+      "innerType": 1594,
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1594,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "idle",
+        "dispatching",
+        "started",
+        "queued",
+        "skipped",
+        "failed"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1612,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 5000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1616,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationReadInputSchema",
+      "shape": {
+        "automationId": 1619
+      },
+      "catchall": 1620,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationReadOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1622
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1588,
+        "chatId": 1588,
+        "workerId": 1588,
+        "schedule": 1589,
+        "enabled": 1606,
+        "revision": 1607,
+        "nextRunAt": 1608,
+        "lastRunAt": 1609,
+        "lastStatus": 1610,
+        "lastError": 1611,
+        "createdAt": 1594,
+        "updatedAt": 1594,
+        "name": 1613,
+        "prompt": 1623
+      },
+      "catchall": 1614,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationCreateInputSchema",
+      "shape": {
+        "name": 1613,
+        "prompt": 1623,
+        "schedule": 1589,
+        "enabled": 1625,
+        "operationId": 1627,
+        "agentId": 1628
+      },
+      "catchall": 1630,
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1626,
+      "defaultValue": true,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1629,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationMutationOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1632,
+        "data": 1633
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationMutationReceiptSchema",
+      "shape": {
+        "id": 1588,
+        "chatId": 1588,
+        "enabled": 1606,
+        "revision": 1607,
+        "nextRunAt": 1608,
+        "operationId": 1634
+      },
+      "catchall": 1614,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "name": "councilAutomationUpdateInputSchema",
+      "shape": {
+        "operationId": 1636,
+        "automationId": 1637,
+        "expectedRevision": 1638,
+        "changes": 1639
+      },
+      "catchall": 1648,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": false
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "name": 1640,
+        "prompt": 1642,
+        "schedule": 1644,
+        "enabled": 1645
+      },
+      "catchall": 1647,
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1641,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1643,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 100000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1589,
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1646,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilListToolInputSchema",
+      "shape": {},
+      "catchall": 1650,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilListToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1652
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "agents": 1653
+      },
+      "catchall": 1660,
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1654,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1655,
+        "title": 1656,
+        "primary": 1657,
+        "scratchStatus": 1658
+      },
+      "catchall": 1659,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "name": "standaloneChatIdentitySchema",
+      "checks": [
+        {
+          "message": "Standalone Chat identities must be canonical lowercase UUIDs.",
+          "check": "string_format",
+          "format": "regex",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "flags": "u",
+          "displayPattern": "/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 120,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "name": "standaloneChatRootStatusSchema",
+      "values": [
+        "provisioning",
+        "ready",
+        "offline",
+        "failed",
+        "deleting"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilCreateToolInputSchema",
+      "shape": {
+        "title": 1662,
+        "role": 1663
+      },
+      "catchall": 1664,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 120,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 32768,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilCreateToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1666,
+        "data": 1667
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "agent": 1654
+      },
+      "catchall": 1668,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMemoryReadToolInputSchema",
+      "shape": {},
+      "catchall": 1670,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMemoryReadToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1672
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "revision": 1673,
+        "text": 1674
+      },
+      "catchall": 1675,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": false
+        },
+        {
+          "check": "less_than",
+          "value": 2147483647,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 8192,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMemoryWriteToolInputSchema",
+      "shape": {
+        "expectedRevision": 1673,
+        "text": 1677
+      },
+      "catchall": 1678,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 8192,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilMemoryWriteToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1680,
+        "data": 1672
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistorySearchInputSchema",
+      "shape": {
+        "query": 1682,
+        "mode": 1683,
+        "limit": 1685
+      },
+      "catchall": 1687,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 400,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1684,
+      "defaultValue": "terms",
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "terms",
+        "literal"
+      ],
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1686,
+      "defaultValue": 10,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 1,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 20,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistorySearchToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1689
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistorySearchResultSchema",
+      "shape": {
+        "coverage": 1690,
+        "indexedMessages": 1691,
+        "unavailableMessages": 1691,
+        "matches": 1692
+      },
+      "catchall": 1702,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "complete",
+        "partial"
+      ],
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        }
+      ]
+    },
+    {
+      "type": "array",
+      "element": 1693,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 20,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "agentId": 1655,
+        "messageId": 1694,
+        "sequence": 1695,
+        "role": 1696,
+        "source": 1697,
+        "createdAt": 1698,
+        "link": 1699,
+        "snippet": 1700
+      },
+      "catchall": 1701,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": false
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "name": "chatMessageRoleSchema",
+      "values": [
+        "user",
+        "assistant",
+        "system"
+      ],
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "message",
+        "activity",
+        "attachment"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+          "flags": "",
+          "displayPattern": "/^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 800,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 600,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistoryReadInputSchema",
+      "shape": {
+        "messageId": 1694
+      },
+      "catchall": 1704,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistoryReadToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1706
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilHistoryReadResultSchema",
+      "shape": {
+        "availability": 1707,
+        "messages": 1708
+      },
+      "catchall": 1715,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "available",
+        "unavailable"
+      ],
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1709,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 9,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "agentId": 1655,
+        "messageId": 1694,
+        "sequence": 1695,
+        "role": 1696,
+        "source": 1697,
+        "createdAt": 1698,
+        "link": 1699,
+        "text": 1710,
+        "attachments": 1711
+      },
+      "catchall": 1701,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 1200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "array",
+      "element": 1712,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 20,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1694,
+        "name": 1713
+      },
+      "catchall": 1714,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "union",
+      "name": "councilInventoryInputSchema",
+      "options": [
+        1717,
+        1724,
+        1728
+      ],
+      "discriminator": "section",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "cursor": 1718,
+        "limit": 1720,
+        "section": 1722
+      },
+      "catchall": 1723,
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1719,
+      "defaultValue": 0,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 100000,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1721,
+      "defaultValue": 25,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 1,
+          "inclusive": true
+        },
+        {
+          "check": "less_than",
+          "value": 100,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "values": [
+        "projects",
+        "agents",
+        "settings",
+        "models",
+        "policies",
+        "tools"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "cursor": 1718,
+        "limit": 1720,
+        "section": 1725,
+        "projectId": 1726
+      },
+      "catchall": 1727,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "chats"
+      ],
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 255,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "cursor": 1718,
+        "limit": 1720,
+        "section": 1729,
+        "projectId": 1726
+      },
+      "catchall": 1730,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "tasks"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilInventoryToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 58,
+        "data": 1732
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilInventoryResultSchema",
+      "shape": {
+        "section": 1733,
+        "nextCursor": 1734,
+        "entries": 1736,
+        "managedTools": 1769
+      },
+      "catchall": 1771,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "projects",
+        "agents",
+        "settings",
+        "models",
+        "policies",
+        "tools",
+        "chats",
+        "tasks"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1735,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": false
+        },
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        }
+      ]
+    },
+    {
+      "type": "array",
+      "element": 1737,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "union",
+      "options": [
+        1738,
+        1747,
+        1752,
+        1756,
+        1760,
+        1764
+      ],
+      "discriminator": "kind",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1739,
+        "projectId": 1726,
+        "workerId": 1740,
+        "status": 1741,
+        "permissionProfileId": 1743,
+        "title": 1744
+      },
+      "catchall": 1746,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "project",
+        "chat",
+        "task"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1726,
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1742,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 64,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "nullable",
+      "innerType": 1726,
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1745,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 1000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1748,
+        "workerId": 1726,
+        "primary": 1749,
+        "status": 1750,
+        "title": 1744
+      },
+      "catchall": 1751,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "agent"
+      ],
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 64,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1753,
+        "title": 1744,
+        "value": 1754
+      },
+      "catchall": 1755,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "setting"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1726,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1757,
+        "title": 1744,
+        "enabledRoutes": 1758
+      },
+      "catchall": 1759,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "model"
+      ],
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        {
+          "check": "number_format",
+          "format": "safeint",
+          "abort": false
+        },
+        {
+          "check": "greater_than",
+          "value": 0,
+          "inclusive": true
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1761,
+        "title": 1744,
+        "key": 1762
+      },
+      "catchall": 1763,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "policy"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1726,
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "id": 1726,
+        "kind": 1765,
+        "title": 1744,
+        "transport": 1766
+      },
+      "catchall": 1768,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        "mcp-server"
+      ],
+      "checks": []
+    },
+    {
+      "type": "nullable",
+      "innerType": 1767,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "stdio",
+        "http"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 1770,
+      "checks": []
+    },
+    {
+      "type": "array",
+      "element": 1726,
+      "checks": [
+        {
+          "check": "max_length",
+          "maximum": 100,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilPeerSendInputSchema",
+      "shape": {
+        "recipientAgentId": 1773,
+        "operationId": 1774,
+        "message": 1775
+      },
+      "catchall": 1776,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 12000,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilPeerSendOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1778,
+        "data": 1779
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "senderAgentId": 1780,
+        "recipientAgentId": 1781,
+        "operationId": 1782,
+        "inputMessageId": 1783,
+        "messageId": 1784,
+        "delivery": 1785
+      },
+      "catchall": 1786,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "literal",
+      "values": [
+        "queued"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectSendInputSchema",
+      "shape": {
+        "chatId": 1504,
+        "operationId": 1513,
+        "message": 1514,
+        "projectId": 1788,
+        "steer": 1789
+      },
+      "catchall": 1515,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 255,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1790,
+      "defaultValue": false,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectSendToolOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1792,
+        "data": 1793
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "chatId": 1504,
+        "sourceChatId": 1504,
+        "operationId": 1794,
+        "messageId": 1795,
+        "inputMessageId": 1796,
+        "delivery": 1797
+      },
+      "catchall": 1798,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "literal",
+      "values": [
+        "queued"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectChatCreateInputSchema",
+      "shape": {
+        "operationId": 1800,
+        "projectId": 1788,
+        "title": 1801
+      },
+      "catchall": 1802,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "trim"
+        },
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        },
+        {
+          "check": "max_length",
+          "maximum": 200,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectChatCreateOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1804,
+        "data": 1805
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "projectId": 1788,
+        "operationId": 1806,
+        "chatId": 1807,
+        "workerId": 1808
+      },
+      "catchall": 1809,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectTaskCreateInputSchema",
+      "shape": {
+        "description": 1465,
+        "title": 1466,
+        "operationId": 1468,
+        "projectId": 1788,
+        "start": 1811
+      },
+      "catchall": 1469,
+      "checks": []
+    },
+    {
+      "type": "default",
+      "optionalIn": true,
+      "innerType": 1812,
+      "defaultValue": true,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectTaskCreateOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1814,
+        "data": 1815
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "projectId": 1788,
+        "operationId": 1816,
+        "taskId": 1817,
+        "workerId": 1818,
+        "started": 1819
+      },
+      "catchall": 1820,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "min_length",
+          "minimum": 1,
+          "when": "length"
+        }
+      ]
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectTaskStartInputSchema",
+      "shape": {
+        "operationId": 1822,
+        "projectId": 1788,
+        "taskId": 1823
+      },
+      "catchall": 1824,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectTaskStartOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1826,
+        "data": 1827
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "literal",
+      "values": [
+        true
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "operationId": 1822,
+        "projectId": 1788,
+        "taskId": 1823,
+        "dispatchId": 1828,
+        "kind": 1829
+      },
+      "catchall": 1824,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "values": [
+        "direct",
+        "initial-plan"
+      ],
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectInterruptInputSchema",
+      "shape": {
+        "operationId": 1831,
+        "projectId": 1788,
+        "chatId": 1832,
+        "targetKind": 1833
+      },
+      "catchall": 1834,
+      "checks": []
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "uuid",
+          "abort": false,
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "flags": "",
+          "displayPattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/"
+        }
+      ]
+    },
+    {
+      "type": "enum",
+      "values": [
+        "agent",
+        "task"
+      ],
+      "checks": []
+    },
+    {
+      "type": "never",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "name": "councilProjectInterruptOutputSchema",
+      "shape": {
+        "summary": 50,
+        "target": 1552,
+        "worktreeId": 53,
+        "continuationScheduled": 56,
+        "mutated": 1836,
+        "data": 1837
+      },
+      "catchall": 111,
+      "checks": []
+    },
+    {
+      "type": "boolean",
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": {
+        "operationId": 1831,
+        "projectId": 1788,
+        "chatId": 1832,
+        "targetKind": 1833,
+        "status": 1838
+      },
+      "catchall": 1834,
+      "checks": []
+    },
+    {
+      "type": "enum",
+      "values": [
+        "interrupted",
+        "not-active",
+        "pending"
+      ],
+      "checks": []
+    },
+    {
       "type": "union",
       "name": "cantripMcpBindingSchema",
       "options": [
-        1527,
-        1541
+        1840,
+        1854
       ],
       "discriminator": "contextKind",
       "checks": [
@@ -14875,22 +18137,22 @@
     {
       "type": "object",
       "shape": {
-        "bindingId": 1528,
-        "ownerId": 1529,
-        "chatId": 1530,
-        "executionLaneId": 1531,
-        "workerId": 1532,
+        "bindingId": 1841,
+        "ownerId": 1842,
+        "chatId": 1843,
+        "executionLaneId": 1844,
+        "workerId": 1845,
         "permissionProfileId": 72,
-        "allowedOperations": 1533,
-        "issuedAt": 1534,
-        "expiresAt": 1535,
-        "contextKind": 1536,
-        "projectId": 1537,
-        "worktreeId": 1538,
+        "allowedOperations": 1846,
+        "issuedAt": 1847,
+        "expiresAt": 1848,
+        "contextKind": 1849,
+        "projectId": 1850,
+        "worktreeId": 1851,
         "rootKind": 74,
-        "scratchRootId": 1539
+        "scratchRootId": 1852
       },
-      "catchall": 1540,
+      "catchall": 1853,
       "checks": []
     },
     {
@@ -14977,7 +18239,7 @@
         },
         {
           "check": "max_length",
-          "maximum": 56,
+          "maximum": 75,
           "when": "length"
         },
         {
@@ -15060,22 +18322,22 @@
     {
       "type": "object",
       "shape": {
-        "bindingId": 1528,
-        "ownerId": 1529,
-        "chatId": 1530,
-        "executionLaneId": 1531,
-        "workerId": 1532,
+        "bindingId": 1841,
+        "ownerId": 1842,
+        "chatId": 1843,
+        "executionLaneId": 1844,
+        "workerId": 1845,
         "permissionProfileId": 72,
-        "allowedOperations": 1533,
-        "issuedAt": 1534,
-        "expiresAt": 1535,
-        "contextKind": 1542,
-        "projectId": 1543,
-        "worktreeId": 1544,
-        "rootKind": 1545,
-        "scratchRootId": 1546
+        "allowedOperations": 1846,
+        "issuedAt": 1847,
+        "expiresAt": 1848,
+        "contextKind": 1855,
+        "projectId": 1856,
+        "worktreeId": 1857,
+        "rootKind": 1858,
+        "scratchRootId": 1859
       },
-      "catchall": 1547,
+      "catchall": 1860,
       "checks": []
     },
     {
@@ -15120,15 +18382,15 @@
       "type": "object",
       "name": "workerCantripMcpServerCapabilitiesSchema",
       "shape": {
-        "bindingProtocolVersions": 1549,
-        "operations": 1551
+        "bindingProtocolVersions": 1862,
+        "operations": 1864
       },
-      "catchall": 1553,
+      "catchall": 1866,
       "checks": []
     },
     {
       "type": "array",
-      "element": 1550,
+      "element": 1863,
       "checks": [
         {
           "check": "min_length",
@@ -15170,7 +18432,7 @@
     },
     {
       "type": "array",
-      "element": 1552,
+      "element": 1865,
       "checks": [
         {
           "check": "min_length",
@@ -15215,7 +18477,7 @@
       "shape": {
         "tool": 135
       },
-      "catchall": 1555,
+      "catchall": 1868,
       "checks": []
     },
     {
@@ -15225,8 +18487,8 @@
     {
       "type": "union",
       "options": [
-        1557,
-        1558
+        1870,
+        1871
       ],
       "discriminator": "contextKind",
       "checks": []
@@ -15234,44 +18496,44 @@
     {
       "type": "object",
       "shape": {
-        "ownerId": 1529,
-        "chatId": 1530,
-        "workerId": 1532,
+        "ownerId": 1842,
+        "chatId": 1843,
+        "workerId": 1845,
         "permissionProfileId": 72,
-        "allowedOperations": 1533,
-        "contextKind": 1536,
-        "projectId": 1537,
-        "worktreeId": 1538,
+        "allowedOperations": 1846,
+        "contextKind": 1849,
+        "projectId": 1850,
+        "worktreeId": 1851,
         "rootKind": 74,
-        "scratchRootId": 1539
+        "scratchRootId": 1852
       },
-      "catchall": 1540,
+      "catchall": 1853,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "ownerId": 1529,
-        "chatId": 1530,
-        "workerId": 1532,
+        "ownerId": 1842,
+        "chatId": 1843,
+        "workerId": 1845,
         "permissionProfileId": 72,
-        "allowedOperations": 1533,
-        "contextKind": 1542,
-        "projectId": 1543,
-        "worktreeId": 1544,
-        "rootKind": 1545,
-        "scratchRootId": 1546
+        "allowedOperations": 1846,
+        "contextKind": 1855,
+        "projectId": 1856,
+        "worktreeId": 1857,
+        "rootKind": 1858,
+        "scratchRootId": 1859
       },
-      "catchall": 1547,
+      "catchall": 1860,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "bindingId": 1560,
-        "request": 1561
+        "bindingId": 1873,
+        "request": 1874
       },
-      "catchall": 1575,
+      "catchall": 1888,
       "checks": []
     },
     {
@@ -15290,8 +18552,8 @@
     {
       "type": "union",
       "options": [
-        1562,
-        1572
+        1875,
+        1885
       ],
       "discriminator": "operation",
       "checks": []
@@ -15299,14 +18561,14 @@
     {
       "type": "object",
       "shape": {
-        "threadId": 1563,
-        "turnId": 1564,
-        "itemId": 1565,
-        "callId": 1567,
-        "operation": 1569,
-        "script": 1570
+        "threadId": 1876,
+        "turnId": 1877,
+        "itemId": 1878,
+        "callId": 1880,
+        "operation": 1882,
+        "script": 1883
       },
-      "catchall": 1571,
+      "catchall": 1884,
       "checks": []
     },
     {
@@ -15347,7 +18609,7 @@
     },
     {
       "type": "nullable",
-      "innerType": 1566,
+      "innerType": 1879,
       "checks": []
     },
     {
@@ -15370,7 +18632,7 @@
     },
     {
       "type": "nullable",
-      "innerType": 1568,
+      "innerType": 1881,
       "checks": []
     },
     {
@@ -15426,13 +18688,13 @@
     {
       "type": "object",
       "shape": {
-        "threadId": 1563,
-        "turnId": 1564,
-        "itemId": 1565,
-        "callId": 1567,
-        "operation": 1573
+        "threadId": 1876,
+        "turnId": 1877,
+        "itemId": 1878,
+        "callId": 1880,
+        "operation": 1886
       },
-      "catchall": 1574,
+      "catchall": 1887,
       "checks": []
     },
     {
@@ -15453,7 +18715,7 @@
     {
       "type": "object",
       "shape": {},
-      "catchall": 1577,
+      "catchall": 1890,
       "checks": []
     },
     {
@@ -15463,9 +18725,9 @@
     {
       "type": "object",
       "shape": {
-        "script": 1570
+        "script": 1883
       },
-      "catchall": 1579,
+      "catchall": 1892,
       "checks": []
     },
     {
@@ -15475,42 +18737,42 @@
     {
       "type": "object",
       "shape": {
-        "_meta": 1581,
-        "content": 1591,
-        "structuredContent": 1619,
-        "isError": 1623
+        "_meta": 1894,
+        "content": 1904,
+        "structuredContent": 1932,
+        "isError": 1936
       },
-      "catchall": 1625,
+      "catchall": 1938,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1582,
+      "innerType": 1895,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "progressToken": 1583,
-        "io.modelcontextprotocol/related-task": 1587
+        "progressToken": 1896,
+        "io.modelcontextprotocol/related-task": 1900
       },
-      "catchall": 1590,
+      "catchall": 1903,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1584,
+      "innerType": 1897,
       "checks": []
     },
     {
       "type": "union",
       "options": [
-        1585,
-        1586
+        1898,
+        1899
       ],
       "checks": []
     },
@@ -15532,13 +18794,13 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1588,
+      "innerType": 1901,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "taskId": 1589
+        "taskId": 1902
       },
       "checks": []
     },
@@ -15553,30 +18815,30 @@
     {
       "type": "default",
       "optionalIn": true,
-      "innerType": 1592,
+      "innerType": 1905,
       "defaultValue": [],
       "checks": []
     },
     {
       "type": "array",
-      "element": 1593,
+      "element": 1906,
       "checks": []
     },
     {
       "type": "union",
       "options": [
-        1594,
-        1610
+        1907,
+        1923
       ],
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "type": 1595,
-        "text": 1596,
-        "annotations": 1597,
-        "_meta": 1606
+        "type": 1908,
+        "text": 1909,
+        "annotations": 1910,
+        "_meta": 1919
       },
       "checks": []
     },
@@ -15595,15 +18857,15 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1598,
+      "innerType": 1911,
       "checks": []
     },
     {
       "type": "object",
       "shape": {
-        "audience": 1599,
-        "priority": 1602,
-        "lastModified": 1604
+        "audience": 1912,
+        "priority": 1915,
+        "lastModified": 1917
       },
       "checks": []
     },
@@ -15611,12 +18873,12 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1600,
+      "innerType": 1913,
       "checks": []
     },
     {
       "type": "array",
-      "element": 1601,
+      "element": 1914,
       "checks": []
     },
     {
@@ -15631,7 +18893,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1603,
+      "innerType": 1916,
       "checks": []
     },
     {
@@ -15653,7 +18915,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1605,
+      "innerType": 1918,
       "checks": []
     },
     {
@@ -15672,13 +18934,13 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1607,
+      "innerType": 1920,
       "checks": []
     },
     {
       "type": "record",
-      "keyType": 1608,
-      "valueType": 1609,
+      "keyType": 1921,
+      "valueType": 1922,
       "checks": []
     },
     {
@@ -15692,11 +18954,11 @@
     {
       "type": "object",
       "shape": {
-        "type": 1611,
-        "data": 1612,
-        "mimeType": 1613,
-        "annotations": 1614,
-        "_meta": 1615
+        "type": 1924,
+        "data": 1925,
+        "mimeType": 1926,
+        "annotations": 1927,
+        "_meta": 1928
       },
       "checks": []
     },
@@ -15719,20 +18981,20 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1598,
+      "innerType": 1911,
       "checks": []
     },
     {
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1616,
+      "innerType": 1929,
       "checks": []
     },
     {
       "type": "record",
-      "keyType": 1617,
-      "valueType": 1618,
+      "keyType": 1930,
+      "valueType": 1931,
       "checks": []
     },
     {
@@ -15747,13 +19009,13 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1620,
+      "innerType": 1933,
       "checks": []
     },
     {
       "type": "record",
-      "keyType": 1621,
-      "valueType": 1622,
+      "keyType": 1934,
+      "valueType": 1935,
       "checks": []
     },
     {
@@ -15768,7 +19030,7 @@
       "type": "optional",
       "optionalIn": true,
       "optionalOut": true,
-      "innerType": 1624,
+      "innerType": 1937,
       "checks": []
     },
     {

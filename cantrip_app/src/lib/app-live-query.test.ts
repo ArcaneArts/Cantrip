@@ -486,7 +486,7 @@ describe("application live query bridge", () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 
-  it("reserves app-wide recovery for unbounded continuity loss", async () => {
+  it("recovers unbounded worker continuity across projects without invalidating the app", async () => {
     const queryClient = new QueryClient();
     const invalidate = vi
       .spyOn(queryClient, "invalidateQueries")
@@ -499,8 +499,32 @@ describe("application live query bridge", () => {
 
     await bridge.recoverWorkerObservations("worker-one", "unbounded");
 
-    expect(invalidate).toHaveBeenCalledOnce();
-    expect(invalidate).toHaveBeenCalledWith();
+    for (const family of [
+      "explorer-directory",
+      "worktree-history",
+      "run-configuration-runtimes",
+      "messages",
+    ]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [family] });
+    }
+    expect(invalidate).not.toHaveBeenCalledWith();
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["settings"] });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["workers"] });
+    expect(invalidate).not.toHaveBeenCalledWith({
+      queryKey: ["server-bootstrap"],
+    });
+    expect(
+      invalidate.mock.calls.filter(
+        ([input]) => input?.queryKey?.[0] === "explorer-directory",
+      ),
+    ).toHaveLength(1);
+
+    invalidate.mockClear();
+    bridge.handleEvent(
+      event({ resource: "settings", scope: { kind: "current-user" } }),
+    );
+    await bridge.recoverWorkerObservations("worker-one", "unbounded");
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["settings"] });
   });
 
   it("removes provisional chat state with an exact scoped reconciliation", async () => {
@@ -691,6 +715,7 @@ describe("application live query bridge", () => {
       ),
     ).toEqual([
       ["standalone-chats"],
+      ["council", "chat", "chat-one"],
       ["messages", "chat-one"],
       ["chat-runtime-selection", "chat-one"],
       ["native-settings", "chat-one"],
@@ -704,7 +729,12 @@ describe("application live query bridge", () => {
           scope: { kind: "current-user" },
         }),
       ),
-    ).toEqual([["chats"], ["standalone-chats"], ["archived-standalone-chats"]]);
+    ).toEqual([
+      ["chats"],
+      ["standalone-chats"],
+      ["archived-standalone-chats"],
+      ["council"],
+    ]);
     expect(
       appLiveEventQueryKeys(
         event({
@@ -716,6 +746,17 @@ describe("application live query bridge", () => {
     ).toEqual([
       ["project-replica-jobs", "project-one"],
       ["project-replica-job", "replica-job-one"],
+    ]);
+    expect(
+      appLiveEventQueryKeys(
+        event({
+          resource: "worktree",
+          scope: { kind: "project", projectId: "project-one" },
+        }),
+      ),
+    ).toEqual([
+      ["worktrees", "project-one"],
+      ["run-configurations", "project-one"],
     ]);
     expect(
       appLiveEventQueryKeys(

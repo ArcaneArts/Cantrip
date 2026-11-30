@@ -1,5 +1,8 @@
 //! Runtime route selection shared by consoles and later execution consumers.
-use super::eligibility;
+use super::{
+    claude_routing::{ClaudeRouting, NoClaudeAccount},
+    eligibility,
+};
 use crate::workers::transport::WorkerTransport;
 use crate::{
     database::Database,
@@ -29,12 +32,24 @@ impl std::fmt::Display for ModelSelectionRequired {
 }
 impl std::error::Error for ModelSelectionRequired {}
 
+#[derive(Debug)]
+pub(crate) struct NoProviderRoutes(String);
+
+impl std::fmt::Display for NoProviderRoutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoProviderRoutes {}
+
 pub struct ModelRouting {
     database: Arc<Database>,
     connected: Connected,
     hydrate: Hydrate,
     clock: Clock,
     cooldowns: Mutex<HashMap<JsString, f64>>,
+    pub(super) claude: Option<ClaudeRouting>,
     logger: Logger,
 }
 fn wire(values: Vec<serde_json::Value>) -> Vec<Value> {
@@ -58,7 +73,8 @@ pub fn cooldown_key(runtime: &Value) -> JsString {
         .expect("Runtime route")
         .units()
         .to_vec();
-    if eligibility::account_provider(&runtime["provider"]["kind"])
+    if (eligibility::account_provider(&runtime["provider"]["kind"])
+        || runtime["provider"]["kind"] == "claude-code")
         && truthy(runtime["provider"].get("accountId"))
     {
         units.extend(":account:".encode_utf16());
@@ -76,9 +92,11 @@ impl ModelRouting {
         database: Arc<Database>,
         catalogs: Arc<CatalogRuntime>,
         bridge: Arc<dyn WorkerTransport>,
+        claude_commands: Arc<crate::workers::command_bus::LimitedCommandBus>,
+        server_id: String,
     ) -> Arc<Self> {
-        Self::with_dependencies(
-            database,
+        let mut routing = Self::with_dependencies(
+            database.clone(),
             Arc::new(move |worker| bridge.is_connected(worker)),
             Arc::new(move |owner, runtimes| {
                 let catalogs = catalogs.clone();
@@ -90,7 +108,11 @@ impl ModelRouting {
                 })
             }),
             Arc::new(|| crate::auth::now().timestamp_millis() as f64),
-        )
+        );
+        Arc::get_mut(&mut routing)
+            .expect("New model routing")
+            .claude = Some(ClaudeRouting::new(database, claude_commands, server_id));
+        routing
     }
     pub fn with_dependencies(
         database: Arc<Database>,
@@ -119,6 +141,7 @@ impl ModelRouting {
             hydrate,
             clock,
             cooldowns: Mutex::new(HashMap::new()),
+            claude: None,
             logger,
         })
     }
@@ -143,6 +166,19 @@ impl ModelRouting {
             .as_ref()
             .map(Value::from_serialize)
             .context("The bound provider route no longer exists.")?;
+        if runtime["provider"]["kind"] == "claude-code" {
+            let account = text(context, "providerAccountId")?;
+            let worker = text(context, "workerId")?;
+            let assigned = settings
+                .claude_account_worker(owner, &text(&runtime["provider"], "id")?, &account, false)
+                .await?;
+            anyhow::ensure!(
+                assigned.as_deref() == Some(worker.as_ref()),
+                "This Claude Code account belongs to a different worker or was removed."
+            );
+            runtime["provider"]["accountId"] = json!(account);
+            return Ok(runtime);
+        }
         if !eligibility::account_provider(&runtime["provider"]["kind"]) {
             if context.get("providerAccountId") != Some(&Value::Null) {
                 bail!("The bound provider account does not match its route.");
@@ -179,7 +215,8 @@ impl ModelRouting {
         let route = text(context, "modelRouteId")?;
         let profile = model.as_str().context("Selected model profile")?;
         let account = context["providerAccountId"].as_str();
-        let rows = self.database.query("SELECT r.id FROM model_routes r JOIN model_profiles m ON m.id=r.model_id JOIN model_providers p ON p.id=r.provider_id WHERE r.id=$1 AND r.model_id=$2 AND m.owner_id=$3 AND p.owner_id=$3 AND r.enabled=true AND (CASE WHEN p.kind IN ('chatgpt','grok') THEN EXISTS(SELECT 1 FROM model_provider_accounts a WHERE a.id=$4 AND a.provider_id=p.id AND a.enabled=true) ELSE $4::text IS NULL END)", &[&route,&profile,&owner,&account]).await?;
+        let worker = context["workerId"].as_str();
+        let rows = self.database.query("SELECT r.id FROM model_routes r JOIN model_profiles m ON m.id=r.model_id JOIN model_providers p ON p.id=r.provider_id WHERE r.id=$1 AND r.model_id=$2 AND m.owner_id=$3 AND p.owner_id=$3 AND r.enabled=true AND (CASE WHEN p.kind IN ('chatgpt','grok') THEN EXISTS(SELECT 1 FROM model_provider_accounts a WHERE a.id=$4 AND a.provider_id=p.id AND a.enabled=true) WHEN p.kind='claude-code' THEN EXISTS(SELECT 1 FROM model_provider_accounts a WHERE a.id=$4 AND a.provider_id=p.id AND a.enabled=true AND a.bound_worker_id=$5) ELSE $4::text IS NULL END)", &[&route,&profile,&owner,&account,&worker]).await?;
         anyhow::ensure!(
             !rows.is_empty(),
             "The selected destination is no longer enabled."
@@ -194,7 +231,7 @@ impl ModelRouting {
             cooldowns.remove(&key);
         }
     }
-    fn cooling(&self, runtime: &Value, now: f64) -> bool {
+    pub(super) fn cooling(&self, runtime: &Value, now: f64) -> bool {
         self.cooldowns
             .lock()
             .unwrap()
@@ -246,15 +283,38 @@ impl ModelRouting {
             );
         }
         if runtimes.is_empty() {
-            bail!("The selected model has no enabled provider routes.");
+            return Err(NoProviderRoutes(
+                "The selected model has no enabled provider routes.".into(),
+            )
+            .into());
         }
         let now = (self.clock)();
         let configured = runtimes.len();
+        let claude_only = runtimes
+            .iter()
+            .all(|runtime| runtime["provider"]["kind"] == "claude-code");
         let worker = text(context, "workerId")?;
         let (mut available, mut unavailable) = (Vec::new(), Vec::new());
-        for runtime in runtimes {
+        for mut runtime in runtimes {
             let provider = &runtime["provider"];
             let name = text(provider, "name")?;
+            if provider["kind"] == "claude-code" {
+                let accounts = repository
+                    .claude_worker_accounts(owner, &text(provider, "id")?, &worker)
+                    .await?;
+                let preferred = context["providerAccountId"].as_str();
+                let account = accounts
+                    .iter()
+                    .find(|account| Some(account.as_str()) == preferred)
+                    .or_else(|| accounts.first());
+                if let Some(account) = account {
+                    runtime["provider"]["accountId"] = json!(account);
+                    available.push(runtime);
+                } else {
+                    unavailable.push(format!("{name} has no enabled account on this worker"));
+                }
+                continue;
+            }
             if !eligibility::account_provider(&provider["kind"]) {
                 let catalog = if truthy(runtime["model"].get("providerModelId")) {
                     wire(
@@ -337,14 +397,18 @@ impl ModelRouting {
                 json!({"event":"provider.routing.unavailable","subsystem":"provider-routing","operation":"resolve-routes","reasonCode":"no-eligible-routes","status":"unavailable","workerId":context["workerId"],"counts":json!({"configuredRoutes":configured,"unavailableRoutes":unavailable.len()})}),
                 Some(json!({"summaryEvery":10,"windowMs":60_000})),
             ));
-            bail!(
+            if claude_only {
+                return Err(NoClaudeAccount.into());
+            }
+            return Err(NoProviderRoutes(format!(
                 "No provider route is currently available{}",
                 if unavailable.is_empty() {
                     ".".to_owned()
                 } else {
                     format!(": {}", unavailable.join("; "))
                 }
-            );
+            ))
+            .into());
         }
         (self.logger)(LogCall::sampled(
             logging::key("provider-routing-resolved:", &[&context["workerId"]]),
@@ -415,6 +479,9 @@ impl ModelRouting {
                 .available_runtimes(owner, context, &text(configuration, "modelId")?)
                 .await
                 .map_err(|cause| {
+                    if cause.is::<NoClaudeAccount>() {
+                        return NoClaudeAccount::configuration_failure();
+                    }
                     failure(
                         "root-model-unavailable",
                         crate::settings::operation_error_message(&cause)

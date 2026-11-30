@@ -1,6 +1,7 @@
 import { ProjectAlertTile } from "@/components/alerts/project-alert-discovery";
 import { ProjectSidebarPages } from "@/components/sidebar/project-sidebar-pages";
 import { ProjectConversationList } from "@/components/sidebar/project-conversation-list";
+import { CouncilRoster } from "@/components/council/council-roster";
 import { focusWorkspaceNativeWindow } from "@/lib/desktop-popout";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -10,6 +11,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   Settings,
+  UsersRound,
   WandSparkles,
 } from "lucide-react";
 import type { ProjectWorktreeSummary } from "@cantrip/protocol";
@@ -21,7 +23,7 @@ import { ProjectSwitcher } from "@/components/projects/project-switcher";
 import { ServerSwitcher } from "@/components/servers/server-switcher";
 import { errorMessage as errorText } from "@/lib/error-message";
 import { Button } from "@/components/ui/button";
-import { TooltipButton } from "@/components/ui/tooltip";
+import { TooltipButton, TooltipTarget } from "@/components/ui/tooltip";
 import {
   StyledDropdownMenuContent,
   StyledDropdownMenuItem,
@@ -29,36 +31,44 @@ import {
 import { revealProjectInNativeFileManager } from "@/lib/desktop-project-share";
 import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from "@/lib/sidebar-resize";
 import { cn } from "@/lib/utils";
+import type { ShellAppMode } from "@/lib/app-mode";
 type ShellSidebarBindings = Readonly<Record<string, any>>;
 
 export function DesktopAppModeMenu({
   appMode,
   onSwitchChat,
+  onSwitchCouncil,
   onSwitchIde,
   overlayTitlebar,
 }: {
-  appMode: "chat" | "ide";
+  appMode: ShellAppMode;
   onSwitchChat(): void;
+  onSwitchCouncil?(): void;
   onSwitchIde(): void;
   overlayTitlebar: boolean;
 }) {
-  const label = appMode === "ide" ? "IDE" : "Chat";
+  const label =
+    appMode === "ide" ? "IDE" : appMode === "council" ? "Council" : "Chat";
 
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          aria-label={`${label}. Switch Cantrip mode`}
-          className={cn(
-            "-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 font-semibold tracking-tight outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-            overlayTitlebar && "text-xs leading-none",
-          )}
-          type="button"
-        >
-          <span className="truncate">{label}</span>
-          <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
-        </button>
-      </DropdownMenu.Trigger>
+      <TooltipTarget
+        tooltip={appMode === "council" ? "Switch Cantrip mode" : undefined}
+      >
+        <DropdownMenu.Trigger asChild>
+          <button
+            aria-label={`${label}. Switch Cantrip mode`}
+            className={cn(
+              "-ml-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 font-semibold tracking-tight outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+              overlayTitlebar && "text-xs leading-none",
+            )}
+            type="button"
+          >
+            <span className="truncate">{label}</span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+          </button>
+        </DropdownMenu.Trigger>
+      </TooltipTarget>
       <DropdownMenu.Portal>
         <StyledDropdownMenuContent align="start" className="min-w-44">
           <StyledDropdownMenuItem
@@ -83,6 +93,19 @@ export function DesktopAppModeMenu({
             </span>
             {appMode === "chat" ? <Check className="size-3.5" /> : null}
           </StyledDropdownMenuItem>
+          {onSwitchCouncil ? (
+            <StyledDropdownMenuItem
+              aria-current={appMode === "council" ? "page" : undefined}
+              className="justify-between"
+              onSelect={onSwitchCouncil}
+            >
+              <span className="flex items-center gap-2">
+                <UsersRound className="size-4" />
+                Cantrip Council
+              </span>
+              {appMode === "council" ? <Check className="size-3.5" /> : null}
+            </StyledDropdownMenuItem>
+          ) : null}
         </StyledDropdownMenuContent>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -101,6 +124,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
     archivedStandaloneChats,
     beginSidebarResize,
     bootstrap,
+    councilWorkspace,
     createSidebarExplorerMutation,
     createSidebarFolder,
     createSidebarFile,
@@ -173,6 +197,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
     standaloneChatCreationUnavailableReason,
     standaloneChats,
     switchToChat,
+    switchToCouncil,
     switchToIde,
     workers,
     worktrees,
@@ -264,7 +289,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                 className="min-w-0 flex-1"
                 data-tauri-drag-region={overlayTitlebar ? "" : undefined}
               >
-                {desktopSidebarDrawer ? (
+                {desktopSidebarDrawer && !switchToCouncil ? (
                   <p
                     className={cn(
                       "font-semibold tracking-tight",
@@ -278,6 +303,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                   <DesktopAppModeMenu
                     appMode={appMode}
                     onSwitchChat={switchToChat}
+                    onSwitchCouncil={switchToCouncil}
                     onSwitchIde={switchToIde}
                     overlayTitlebar={overlayTitlebar}
                   />
@@ -286,7 +312,14 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
               {!overlayTitlebar ? (
                 <StatusDot online={Boolean(onlineWorker)} />
               ) : null}
-              <Button
+              <TooltipButton
+                tooltip={
+                  appMode === "council"
+                    ? desktopSidebarDrawer
+                      ? "Close sidebar"
+                      : "Collapse sidebar"
+                    : undefined
+                }
                 size="icon"
                 variant="ghost"
                 className={overlayTitlebar ? "size-6" : "size-8"}
@@ -305,10 +338,12 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                 <span className="sr-only">
                   {desktopSidebarDrawer ? "Close sidebar" : "Collapse sidebar"}
                 </span>
-              </Button>
+              </TooltipButton>
             </div>
 
-            {appMode === "chat" ? (
+            {appMode === "council" && switchToCouncil ? (
+              <CouncilRoster controller={councilWorkspace} />
+            ) : appMode === "chat" ? (
               <StandaloneChatSidebar
                 archivedCount={archivedStandaloneChats.data?.length ?? 0}
                 archivedSelected={showArchivedStandaloneChats}
@@ -409,7 +444,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                 >
                   {selectedProjectId ? (
                     <ProjectAlertTile
-                      key={selectedProjectId}
+                      key={`alerts:${selectedProjectId}`}
                       count={bindings.projectAlertCounts?.get(
                         selectedProjectId,
                       )}
@@ -527,7 +562,9 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                         fileTreeLoading={
                           explorers.isLoading ||
                           (!sidebarExplorer &&
-                            createSidebarExplorerMutation.isPending)
+                            (createSidebarExplorerMutation.isPending ||
+                              selectedProject?.setupStatus === "cloning" ||
+                              selectedProject?.setupStatus === "preparing"))
                         }
                         fileTreePinningPath={
                           pinSidebarFileMutation.isPending
@@ -577,9 +614,10 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
               </>
             )}
 
-            <div className="p-3">
+            <div className="shrink-0 p-3">
               <div className="flex items-center gap-1">
                 <ServerSwitcher
+                  buttonTooltips={appMode === "council"}
                   currentUserName={
                     bootstrap.data?.auth.currentUser?.displayName ??
                     "Cantrip User"

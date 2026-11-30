@@ -30,6 +30,8 @@ import {
 import { installRunConfigurationFocusRecovery } from "@/lib/run-configuration-focus-recovery";
 import type { ProjectOverviewSection } from "@/lib/project-overview-section";
 
+const DISPLAY_INVENTORY_REFRESH_MS = 10_000;
+
 export function useProjectWorkspaceLayout(
   selectedProjectId: string | null,
   projectResourcesLive: boolean,
@@ -66,6 +68,14 @@ export function useProjectWorkspaceResources({
   workers: WorkerSummary[] | undefined;
 }) {
   const projectResourcesLoggedRef = useRef<string | null>(null);
+  // Let a recent display snapshot render until the project scope's live
+  // recovery read. An automatic read on return would race that refresh.
+  const displayInventory = {
+    staleTime: projectResourcesLive ? DISPLAY_INVENTORY_REFRESH_MS : 0,
+    refetchInterval: projectResourcesLive
+      ? false
+      : DISPLAY_INVENTORY_REFRESH_MS,
+  } as const;
   const worktrees = useQuery({
     enabled: Boolean(selectedProjectId),
     queryFn: () =>
@@ -113,13 +123,13 @@ export function useProjectWorkspaceResources({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getChats(selectedProjectId!),
     queryKey: ["chats", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   const terminals = useQuery({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getTerminals(selectedProjectId!),
     queryKey: ["terminals", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   const runConfigurations = useQuery({
     enabled: Boolean(selectedProjectId),
@@ -162,25 +172,25 @@ export function useProjectWorkspaceResources({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getFileDocuments(selectedProjectId!),
     queryKey: ["file-documents", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   const browsers = useQuery({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getBrowsers(selectedProjectId!),
     queryKey: ["browsers", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   const codeTabs = useQuery({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getCodeTabs(selectedProjectId!),
     queryKey: ["code-tabs", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   const projectViews = useQuery({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getProjectViews(selectedProjectId!),
     queryKey: ["project-views", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    ...displayInventory,
   });
   useEffect(() => {
     if (!selectedProjectId) {

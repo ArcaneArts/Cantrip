@@ -57,6 +57,25 @@ pub const OPERATIONS: &[&str] = &[
     "client.focus-project",
     "client.focus-surface",
     "client.show-interaction",
+    "council.list",
+    "council.create",
+    "council.memory.read",
+    "council.memory.write",
+    "council.history.search",
+    "council.history.read",
+    "council.inventory",
+    "council.mcp.setup",
+    "council.peer.send",
+    "council.project.send",
+    "council.project.chat.create",
+    "council.project.task.create",
+    "council.project.task.start",
+    "council.project.interrupt",
+    "council.automation.list",
+    "council.automation.read",
+    "council.automation.create",
+    "council.automation.update",
+    "council.message.post",
 ];
 pub fn is_mutation(operation: &str) -> bool {
     matches!(
@@ -90,6 +109,18 @@ pub fn is_mutation(operation: &str) -> bool {
             | "client.focus-project"
             | "client.focus-surface"
             | "client.show-interaction"
+            | "council.create"
+            | "council.peer.send"
+            | "council.project.send"
+            | "council.project.chat.create"
+            | "council.project.task.create"
+            | "council.project.task.start"
+            | "council.project.interrupt"
+            | "council.automation.create"
+            | "council.automation.update"
+            | "council.mcp.setup"
+            | "council.message.post"
+            | "council.memory.write"
     )
 }
 fn permitted(permission: &Value, operation: &str) -> bool {
@@ -108,6 +139,17 @@ fn permitted(permission: &Value, operation: &str) -> bool {
                 | "chat.list"
                 | "chat.read"
                 | "chat.wait"
+                | "council.list"
+                | "council.memory.read"
+                // Memory is the agent's own standing context, independent of
+                // permission to change its workspace or account resources.
+                | "council.memory.write"
+                | "council.history.search"
+                | "council.history.read"
+                | "council.inventory"
+                | "council.automation.list"
+                | "council.automation.read"
+                | "council.message.post"
                 | "policy.list"
                 | "policy.read"
                 | "target.list"

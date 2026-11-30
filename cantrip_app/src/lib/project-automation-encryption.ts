@@ -4,6 +4,8 @@ import {
   encryptProjectAutomationContent,
 } from "@cantrip/crypto";
 import {
+  automationRunWireSchema,
+  councilAutomationWireSchema,
   encryptedProjectAutomationCreateSchema,
   encryptedProjectAutomationUpdateSchema,
   projectAutomationProtectedConditionSchema,
@@ -16,7 +18,9 @@ import {
   type ProjectAutomation,
   type ProjectAutomationCreate,
   type ProjectAutomationUpdate,
+  type ProjectAutomationWire,
 } from "@cantrip/protocol/automations";
+import type { ProjectAutomationContentOpaque } from "@cantrip/protocol/project-automation-content";
 
 import type { ClientSessionContext } from "./client-session";
 import { getClientSession } from "./client-session";
@@ -52,7 +56,44 @@ function encryptionContext(options: TrustedOptions) {
     }),
     keyRevision: snapshot.masterKeyRevision,
     ownerId: session.user.id,
+    service,
+    identity: snapshot.identity,
   };
+}
+
+async function openField<T>(input: {
+  automationId: string;
+  encrypted: ProjectAutomationContentOpaque;
+  field: "name" | "prompt" | "condition";
+  schema: { parse(value: unknown): T };
+  context: ReturnType<typeof encryptionContext>;
+}) {
+  const { context, encrypted } = input;
+  const componentKey =
+    encrypted.keyRevision === context.keyRevision
+      ? context.componentKey
+      : context.service.componentKey({
+          component: "workflow-content",
+          identity: context.identity,
+          keyRevision: encrypted.keyRevision,
+        });
+  try {
+    return await decryptProjectAutomationContent({
+      ownerId: context.ownerId,
+      context: {
+        recordKind: "project-automation",
+        recordId: input.automationId,
+        field: input.field,
+      },
+      keyRevision: encrypted.keyRevision,
+      componentKey,
+      encrypted,
+      schema: input.schema,
+    });
+  } finally {
+    if (componentKey !== context.componentKey)
+      clearSensitiveBytes(componentKey);
+  }
 }
 
 async function protectField<T>(input: {
@@ -169,59 +210,96 @@ export async function openProjectAutomationWire(
   raw: unknown,
   options: TrustedOptions = {},
 ): Promise<ProjectAutomation> {
-  const automation = projectAutomationWireSchema.parse(raw);
+  return projectAutomationSchema.parse(
+    await openAutomationDefinition(
+      projectAutomationWireSchema.parse(raw),
+      options,
+    ),
+  );
+}
+
+export async function openCouncilAutomationWire(
+  raw: unknown,
+  options: TrustedOptions = {},
+) {
+  return openAutomationDefinition(
+    councilAutomationWireSchema.parse(raw),
+    options,
+  );
+}
+
+async function openAutomationDefinition<
+  T extends Omit<ProjectAutomationWire, "projectId"> & {
+    projectId: string | null;
+  },
+>(automation: T, options: TrustedOptions) {
+  const { content, ...metadata } = automation;
   const context = encryptionContext(options);
   try {
     const [name, prompt, condition] = await Promise.all([
-      decryptProjectAutomationContent({
-        ownerId: context.ownerId,
-        context: {
-          recordKind: "project-automation",
-          recordId: automation.id,
-          field: "name",
-        },
-        keyRevision: automation.content.protectedName.keyRevision,
-        componentKey: context.componentKey,
-        encrypted: automation.content.protectedName,
+      openField({
+        automationId: automation.id,
+        field: "name",
+        encrypted: content.protectedName,
         schema: projectAutomationProtectedNameSchema,
+        context,
       }),
-      decryptProjectAutomationContent({
-        ownerId: context.ownerId,
-        context: {
-          recordKind: "project-automation",
-          recordId: automation.id,
-          field: "prompt",
-        },
-        keyRevision: automation.content.protectedPrompt.keyRevision,
-        componentKey: context.componentKey,
-        encrypted: automation.content.protectedPrompt,
+      openField({
+        automationId: automation.id,
+        field: "prompt",
+        encrypted: content.protectedPrompt,
         schema: projectAutomationProtectedPromptSchema,
+        context,
       }),
-      decryptProjectAutomationContent({
-        ownerId: context.ownerId,
-        context: {
-          recordKind: "project-automation",
-          recordId: automation.id,
-          field: "condition",
-        },
-        keyRevision: automation.content.protectedCondition.keyRevision,
-        componentKey: context.componentKey,
-        encrypted: automation.content.protectedCondition,
+      openField({
+        automationId: automation.id,
+        field: "condition",
+        encrypted: content.protectedCondition,
         schema: projectAutomationProtectedConditionSchema,
+        context,
       }),
     ]);
-    return projectAutomationSchema.parse({
-      ...automation,
-      content: undefined,
+    return {
+      ...metadata,
       name: name.name,
       prompt: prompt.prompt,
       condition: condition.condition,
-    });
+    };
   } catch {
     throw new ClientEncryptionError(
       "decryption-failed",
       "Protected automation content could not be authenticated.",
     );
+  } finally {
+    clearSensitiveBytes(context.componentKey);
+  }
+}
+
+export async function openAutomationRunWire(
+  raw: unknown,
+  options: TrustedOptions = {},
+) {
+  const { protectedName, protectedPrompt, ...run } =
+    automationRunWireSchema.parse(raw);
+  const context = encryptionContext(options);
+  try {
+    const [name, prompt] = await Promise.all([
+      openField({
+        automationId: run.automationId,
+        field: "name",
+        encrypted: protectedName,
+        schema: projectAutomationProtectedNameSchema,
+        context,
+      }),
+      openField({
+        automationId: run.automationId,
+        field: "prompt",
+        encrypted: protectedPrompt,
+        schema: projectAutomationProtectedPromptSchema,
+        context,
+      }),
+    ]);
+    return { ...run, name: name.name, prompt: prompt.prompt };
   } finally {
     clearSensitiveBytes(context.componentKey);
   }

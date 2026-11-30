@@ -268,6 +268,7 @@ export const serverBootstrapSchema = z.object({
   }),
   capabilities: z.object({
     accounts: z.boolean(),
+    council: z.boolean().optional(),
     passwordProtection: z.boolean(),
     linkCodes: z.boolean(),
     multipleWorkers: z.boolean(),
@@ -279,6 +280,7 @@ export const serverBootstrapSchema = z.object({
     workerSwitching: z.boolean(),
     gitSync: z.boolean(),
     worktrees: z.boolean(),
+    workspaceOwnershipLive: z.boolean().optional(),
     standaloneChat: z
       .object({
         available: z.boolean(),

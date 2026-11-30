@@ -1,4 +1,5 @@
 import { ComputerUseEffectsSettings } from "./computer-use-effects-settings";
+import { CouncilNotificationSetting } from "@/components/council/council-notification-setting";
 import { ModelOperationFields } from "./model-operation-fields";
 import {
   operationCapabilityText,
@@ -72,7 +73,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -86,11 +86,6 @@ import {
   BUILTIN_PERMISSION_PROFILES,
   permissionProfileLabel,
 } from "@/components/chat/permission-profile-control";
-import {
-  formatAgentTime,
-  formatConcurrency,
-  formatTokenCount,
-} from "@/components/projects/token-usage-analytics";
 import {
   Dialog,
   DialogClose,
@@ -164,11 +159,12 @@ import {
   providerAccountCredits,
   providerRateLimitResetImpact,
   providerCreditsText,
-  providerTotalCreditsText,
   providerWeeklyAvailability,
   providerWeeklyUsageFromQuotaSnapshot,
   providerWeeklyRemainingPercent,
 } from "./provider-usage-display";
+import { ProviderUsageBar } from "./provider-usage-bar";
+import { SubscriptionAccountCards } from "./provider-account-cards";
 import { ProviderAccountPriorityChips } from "./provider-account-priority";
 import { ProviderAvailabilitySummary } from "./provider-availability-summary";
 import { cacheProviderModelCatalog } from "./provider-catalog-cache";
@@ -186,6 +182,7 @@ import {
   modelsSettingsSearchTab,
   providerModelsTab,
 } from "./models-settings-state";
+import { ClaudeCodeAccounts } from "./claude-code-accounts";
 import {
   providerSetupDefaults,
   providerInstanceName,
@@ -662,7 +659,7 @@ function ConfigurablePreferenceControl({
 
   return (
     <label
-      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/50 has-disabled:cursor-not-allowed has-disabled:opacity-50"
+      className="flex min-h-10 cursor-pointer flex-row-reverse items-center justify-between gap-4 py-2 text-sm hover:bg-muted/50 has-disabled:cursor-not-allowed has-disabled:opacity-50"
       title={title}
       onAuxClickCapture={preventPreferenceContextToggle}
       onClickCapture={(event) => {
@@ -807,17 +804,7 @@ function newEditableRoute(providerId: string, modelName = ""): EditableRoute {
   };
 }
 
-function editSettingsRowFromKeyboard(
-  event: KeyboardEvent<HTMLDivElement>,
-  onEdit: () => void,
-) {
-  if (event.target !== event.currentTarget) return;
-  if (event.key !== "Enter" && event.key !== " ") return;
-  event.preventDefault();
-  onEdit();
-}
-
-function ProviderRow({
+function ProviderOverview({
   availableResetCredits,
   provider,
   workerId,
@@ -830,7 +817,7 @@ function ProviderRow({
   provider: ModelProviderSummary;
   workerId: string | null;
   removing: boolean;
-  onEdit(): void;
+  onEdit(accountId?: string): void;
   onAnalytics(): void;
   onRemove(): void;
 }) {
@@ -887,14 +874,13 @@ function ProviderRow({
     catalog.error ??
     catalog.data?.syncStates.find(({ error }) => error)?.error ??
     null;
-  const enabledAccounts = provider.accounts.filter(({ enabled }) => enabled);
-  const signedInAccounts = enabledAccounts.filter(
-    (account) => account.credentialState === "signed-in",
-  );
-  const weeklyAvailability = providerWeeklyAvailability(
-    provider.accounts,
-    provider.kind === "chatgpt" ? availableResetCredits : undefined,
-  );
+  const accountProvider = isAccountProviderKind(provider.kind);
+  const weeklyAvailability = accountProvider
+    ? providerWeeklyAvailability(
+        provider.accounts,
+        provider.kind === "chatgpt" ? availableResetCredits : undefined,
+      )
+    : null;
   const showingCachedCatalog = catalog.isPlaceholderData;
   const catalogSyncing = catalog.isFetching || refreshCatalog.isPending;
   const statusTone =
@@ -920,124 +906,97 @@ function ProviderRow({
             : displayStatus[0]!.toUpperCase() + displayStatus.slice(1);
 
   return (
-    <div
-      data-high-contrast-row
-      role="button"
-      tabIndex={0}
-      aria-label={`Edit ${provider.name}`}
-      title={`Edit ${provider.name}`}
-      className="grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-1.5 outline-none transition-colors hover:bg-muted/30 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(8rem,0.75fr)_minmax(7rem,0.65fr)_96px]"
-      onClick={onEdit}
-      onKeyDown={(event) => editSettingsRowFromKeyboard(event, onEdit)}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <Server className="size-4 shrink-0 text-muted-foreground" />
-        <p className="min-w-0 flex-1 basis-[calc(100%-2rem)] truncate text-sm font-medium">
-          {provider.name}
-        </p>
-        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-          {formatTokenCount(provider.tokenUsage.totalTokens)} tokens
-        </span>
-        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-          {formatAgentTime(provider.agentTime.agentTimeMs)} AI ·{" "}
-          {formatConcurrency(provider.agentTime)}
-        </span>
-        <Badge className="sm:hidden" variant="secondary">
-          {providerFamilyLabel(provider)}
-        </Badge>
-      </div>
-      <div className="col-span-2 min-w-0 pl-6 sm:col-span-1 sm:pl-0">
-        {isAccountProviderKind(provider.kind) ? (
-          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-            <span
-              className={
-                signedInAccounts.length ? "text-emerald-500" : undefined
-              }
-            >
-              {signedInAccounts.length}/{enabledAccounts.length} signed in
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">
+            {accountProvider ? "Accounts" : provider.name}
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            <span className={statusTone}>
+              {supportsCatalog
+                ? `Catalog ${statusLabel.toLocaleLowerCase()} · ${availableModelCount} available`
+                : statusLabel}
             </span>
-            {weeklyAvailability === null ? null : (
-              <span>
-                {Math.round(weeklyAvailability.availablePercent)}%{" "}
-                {provider.kind === "chatgpt" ? "maximum" : "total"} 7-day
-                available
-              </span>
-            )}
-            {provider.kind === "chatgpt" ? (
-              <span>{providerTotalCreditsText(provider.accounts)}</span>
-            ) : null}
+            {" · "}
+            {catalogScopeLabel(provider, catalog.data, workerId)}
+            {" · "}
+            {formatCatalogAge(latestCatalogSuccess(catalog.data, workerId))}
           </p>
-        ) : (
-          <p className="truncate font-mono text-xs text-muted-foreground">
-            {provider.baseUrl}
-          </p>
-        )}
-      </div>
-      <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 pl-6 sm:col-span-1 sm:block sm:pl-0">
-        <p className={`truncate text-xs font-medium ${statusTone}`}>
-          {statusLabel}
-          {supportsCatalog ? ` · ${availableModelCount} available` : ""}
-        </p>
-        <p
-          className="truncate text-[10px] text-muted-foreground"
-          title={catalogError ? errorText(catalogError) : undefined}
-        >
-          {catalogError
-            ? errorText(catalogError)
-            : formatCatalogAge(latestCatalogSuccess(catalog.data, workerId))}
-        </p>
-      </div>
-      <div className="hidden min-w-0 sm:block">
-        <p className="truncate text-xs text-muted-foreground">
-          {catalogScopeLabel(provider, catalog.data, workerId)}
-        </p>
-        <div className="mt-0.5 flex items-center gap-1">
-          <Badge variant="secondary">{providerFamilyLabel(provider)}</Badge>
-          {provider.hasApiKey ? (
-            <KeyRound className="size-3 text-muted-foreground" />
+          {weeklyAvailability && weeklyAvailability.signedInAccountCount > 1 ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {Math.round(weeklyAvailability.availablePercent)}% combined
+              reported 7-day quota
+            </p>
+          ) : null}
+          {!accountProvider ? (
+            <p className="mt-1 text-xs break-all text-muted-foreground">
+              {providerFamilyLabel(provider)} · {provider.baseUrl}
+            </p>
           ) : null}
         </div>
-      </div>
-      <div
-        className="col-start-2 row-start-1 flex items-center justify-end sm:col-auto sm:row-auto"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <Button
-          className="size-7"
-          size="icon"
-          variant="ghost"
-          title={`View ${provider.name} telemetry`}
-          onClick={onAnalytics}
-        >
-          <BarChart3 className="size-3.5" />
-          <span className="sr-only">View {provider.name} telemetry</span>
-        </Button>
-        {supportsCatalog ? (
+        <div className="flex flex-wrap items-center gap-1">
           <Button
-            className="size-7"
+            type="button"
+            className="size-8"
             size="icon"
             variant="ghost"
-            disabled={catalogSyncing}
-            title="Refresh model catalog"
-            onClick={() => refreshCatalog.mutate()}
+            title={`View ${provider.name} telemetry`}
+            aria-label={`View ${provider.name} telemetry`}
+            onClick={onAnalytics}
           >
-            <RefreshCw
-              className={`size-3.5 ${catalogSyncing ? "animate-spin" : ""}`}
-            />
-            <span className="sr-only">Refresh {provider.name} catalog</span>
+            <BarChart3 className="size-4" />
           </Button>
-        ) : null}
-        <Button
-          className="size-7"
-          size="icon"
-          variant="ghost"
-          disabled={removing}
-          onClick={onRemove}
-        >
-          <Trash2 className="size-3.5" />
-          <span className="sr-only">Delete {provider.name}</span>
-        </Button>
+          {supportsCatalog ? (
+            <Button
+              type="button"
+              className="size-8"
+              size="icon"
+              variant="ghost"
+              disabled={catalogSyncing}
+              title="Refresh model catalog"
+              aria-label={`Refresh ${provider.name} catalog`}
+              onClick={() => refreshCatalog.mutate()}
+            >
+              <RefreshCw
+                className={`size-4 ${catalogSyncing ? "animate-spin" : ""}`}
+              />
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            className="size-8"
+            size="icon"
+            variant="ghost"
+            disabled={removing}
+            title={`Delete ${provider.name}`}
+            aria-label={`Delete ${provider.name}`}
+            onClick={onRemove}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onEdit()}
+          >
+            {accountProvider ? "Manage accounts" : "Edit provider"}
+          </Button>
+        </div>
       </div>
+      {catalogError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {errorText(catalogError)}
+        </p>
+      ) : null}
+      {accountProvider ? (
+        <SubscriptionAccountCards
+          provider={provider}
+          availableResetCredits={availableResetCredits}
+          onManage={onEdit}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1231,6 +1190,7 @@ export function SettingsPage({
     workerId: worker?.workerId ?? null,
   });
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
+  const [providerSignInStep, setProviderSignInStep] = useState(false);
   const [analyticsProvider, setAnalyticsProvider] =
     useState<ModelProviderSummary | null>(null);
   const [editingProvider, setEditingProvider] =
@@ -1383,6 +1343,8 @@ export function SettingsPage({
       }
     },
   });
+  const councilPermissionDefault =
+    settings.data?.preferences.defaultCouncilPermissionProfileId;
   const savedProModeOpacity = settings.data?.preferences.proModeOpacity ?? 80;
   useEffect(() => {
     if (!proModeOpacityDialogOpen) return;
@@ -1411,8 +1373,11 @@ export function SettingsPage({
             ? "https://cli-chat-proxy.grok.com/v1"
             : "https://api.openai.com/v1"
           : baseUrl,
-        ...(isAccountProviderKind(providerKind)
-          ? { apiKey: null }
+        ...(isAccountProviderKind(providerKind) ||
+        providerKind === "claude-code"
+          ? providerKind === "claude-code"
+            ? {}
+            : { apiKey: null }
           : editingProvider
             ? removeApiKey
               ? { apiKey: null }
@@ -1454,6 +1419,7 @@ export function SettingsPage({
         setBaseUrl(provider.baseUrl);
         setSelectedAccountId(provider.accounts[0]?.id ?? null);
         setAccountLabelDraft(provider.accounts[0]?.label ?? "");
+        setProviderSignInStep(true);
         return;
       }
       setProviderDialogOpen(false);
@@ -1685,6 +1651,7 @@ export function SettingsPage({
   const openProviderDialog = (
     provider: ModelProviderSummary | null,
     setup: ProviderSetupKind = "ollama",
+    accountId?: string,
   ) => {
     const defaults = providerSetupDefaults(setup);
     saveProvider.reset();
@@ -1693,6 +1660,7 @@ export function SettingsPage({
     beginCodexLogin.reset();
     signOutCodex.reset();
     consumeRateLimitReset.reset();
+    setProviderSignInStep(false);
     setEditingProvider(provider);
     setProviderName(
       provider?.name ??
@@ -1708,8 +1676,11 @@ export function SettingsPage({
     setBaseUrl(provider?.baseUrl ?? defaults.baseUrl);
     setApiKey("");
     setRemoveApiKey(false);
-    setSelectedAccountId(provider?.accounts[0]?.id ?? null);
-    setAccountLabelDraft(provider?.accounts[0]?.label ?? "");
+    const account =
+      provider?.accounts.find(({ id }) => id === accountId) ??
+      provider?.accounts[0];
+    setSelectedAccountId(account?.id ?? null);
+    setAccountLabelDraft(account?.label ?? "");
     setDeviceLogin(null);
     setDeviceCodeCopied(false);
     setDeviceLinkCopied(false);
@@ -1822,10 +1793,12 @@ export function SettingsPage({
         {(section, searchResults) => {
           const matchesSetting = (...ids: string[]) =>
             !searchResults || searchResults.some(({ id }) => ids.includes(id));
+          const modelsViewport =
+            section === "models" && !searchResults && Boolean(settings.data);
           return (
             <div
               data-content-gutter={
-                searchResults
+                searchResults || modelsViewport
                   ? undefined
                   : section === "logs"
                     ? "expansive"
@@ -1833,7 +1806,7 @@ export function SettingsPage({
                       ? "wide"
                       : "standard"
               }
-              className={`min-h-0 min-w-0 max-w-full flex-1 overflow-x-hidden ${searchResults ? (section === "logs" ? "h-[32rem] overflow-hidden" : "overflow-visible") : section === "logs" || section === "elite" ? "overflow-hidden p-3 sm:p-4" : "overflow-y-auto p-4 sm:p-6"}`}
+              className={`min-h-0 min-w-0 max-w-full flex-1 overflow-x-hidden ${modelsViewport ? "flex flex-col overflow-hidden" : searchResults ? (section === "logs" ? "h-[32rem] overflow-hidden" : "overflow-visible") : section === "logs" || section === "elite" ? "overflow-hidden p-3 sm:p-4" : "overflow-y-auto p-4 sm:p-6"}`}
             >
               <div
                 className={`${section === "general" || section === "appearance" || section === "computer-use" || section === "remote-desktop" ? "grid" : "hidden"} w-full min-w-0 gap-4`}
@@ -1857,17 +1830,7 @@ export function SettingsPage({
                     "tab-display",
                     "file-change",
                   ) ? (
-                    <section className="grid gap-6 px-3 py-3">
-                      {matchesSetting("tab-display", "file-change") ? (
-                        <div className="grid gap-6">
-                          {matchesSetting("tab-display") ? (
-                            <TabDisplaySettings />
-                          ) : null}
-                          {matchesSetting("file-change") ? (
-                            <FileChangeSettings />
-                          ) : null}
-                        </div>
-                      ) : null}
+                    <section className="grid max-w-2xl gap-6 px-3 py-3">
                       <div
                         className={
                           matchesSetting(
@@ -1877,33 +1840,27 @@ export function SettingsPage({
                             "elite-mode",
                             "pro-mode",
                           )
-                            ? "flex flex-wrap items-center justify-between gap-2"
+                            ? "grid gap-2"
                             : "hidden"
                         }
                       >
                         {!searchResults ? (
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Palette className="size-4 shrink-0 text-muted-foreground" />
-                            <div>
-                              <h2 className="text-sm font-semibold">
-                                Appearance
-                              </h2>
-                              <p className="text-xs text-muted-foreground">
-                                System follows the operating system.
-                              </p>
-                            </div>
+                            <h2 className="text-sm font-semibold">
+                              Theme and layout
+                            </h2>
                           </div>
                         ) : null}
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <div className="divide-y border-y">
                           {matchesSetting("appearance") ? (
-                            <label className="flex items-center gap-2 text-xs">
-                              <span className="text-muted-foreground">
-                                Brightness
-                              </span>
+                            <label className="flex min-h-10 items-center justify-between gap-4 py-2 text-sm">
+                              <span>Brightness</span>
                               <NativeSelect
                                 aria-label="Brightness"
-                                className="h-7"
+                                className="w-24"
                                 size="sm"
+                                title="System follows the operating system."
                                 value={
                                   settings.data?.preferences.theme ?? "system"
                                 }
@@ -1922,7 +1879,7 @@ export function SettingsPage({
                             </label>
                           ) : null}
                           {matchesSetting("high-contrast") ? (
-                            <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/50">
+                            <label className="flex min-h-10 cursor-pointer flex-row-reverse items-center justify-between gap-4 py-2 text-sm hover:bg-muted/50">
                               <input
                                 type="checkbox"
                                 className="size-3.5 accent-primary"
@@ -1941,7 +1898,7 @@ export function SettingsPage({
                             </label>
                           ) : null}
                           {matchesSetting("content-gutters") ? (
-                            <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/50">
+                            <label className="flex min-h-10 cursor-pointer flex-row-reverse items-center justify-between gap-4 py-2 text-sm hover:bg-muted/50">
                               <input
                                 aria-label="Content gutters"
                                 type="checkbox"
@@ -1957,7 +1914,7 @@ export function SettingsPage({
                                   })
                                 }
                               />
-                              Gutters
+                              Content gutters
                             </label>
                           ) : null}
                           {matchesSetting("elite-mode") ? (
@@ -1993,6 +1950,16 @@ export function SettingsPage({
                           ) : null}
                         </div>
                       </div>
+                      {matchesSetting("tab-display", "file-change") ? (
+                        <div className="grid gap-6">
+                          {matchesSetting("tab-display") ? (
+                            <TabDisplaySettings />
+                          ) : null}
+                          {matchesSetting("file-change") ? (
+                            <FileChangeSettings />
+                          ) : null}
+                        </div>
+                      ) : null}
                     </section>
                   ) : null}
 
@@ -2165,6 +2132,50 @@ export function SettingsPage({
                   ) : null}
 
                   {section === "general" &&
+                  matchesSetting("agent-permissions") &&
+                  councilPermissionDefault !== undefined ? (
+                    <section className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Lock className="size-4 shrink-0 text-muted-foreground" />
+                        <h2 className="text-sm font-semibold">
+                          Council default permission level
+                        </h2>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1 rounded-md bg-muted/50 p-0.5">
+                        {BUILTIN_PERMISSION_PROFILES.map((profile) => {
+                          const selected =
+                            councilPermissionDefault === profile.id;
+                          return (
+                            <Button
+                              key={profile.id}
+                              type="button"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              variant={selected ? "default" : "ghost"}
+                              aria-pressed={selected}
+                              disabled={preferences.isPending}
+                              title={profile.description}
+                              onClick={() =>
+                                preferences.mutate({
+                                  defaultCouncilPermissionProfileId: profile.id,
+                                })
+                              }
+                            >
+                              {permissionProfileLabel(profile.id)}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {section === "general" &&
+                  matchesSetting("agent-permissions") &&
+                  councilPermissionDefault !== undefined ? (
+                    <CouncilNotificationSetting />
+                  ) : null}
+
+                  {section === "general" &&
                   matchesSetting("automatic-titles") ? (
                     <section>
                       <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
@@ -2291,7 +2302,11 @@ export function SettingsPage({
                 </div>
               </div>
               {section === "models" && settings.isError ? (
-                <p role="alert" className="text-sm text-destructive">
+                <p
+                  role="alert"
+                  data-content-gutter={modelsViewport ? "standard" : undefined}
+                  className={`text-sm text-destructive${modelsViewport ? " shrink-0 px-4 pt-4 sm:px-6 sm:pt-6" : ""}`}
+                >
                   {errorText(settings.error)}
                 </p>
               ) : null}
@@ -2303,6 +2318,7 @@ export function SettingsPage({
               {section === "models" && settings.data ? (
                 <ModelsSettings
                   activeTab={activeModelsTab}
+                  inSearchResults={Boolean(searchResults)}
                   workerId={worker?.workerId ?? null}
                   models={models}
                   providers={providers}
@@ -2330,18 +2346,30 @@ export function SettingsPage({
                   onEditModel={(model) => openModelDialog(model)}
                   onRemoveModel={(model) => removeModel.mutate(model.id)}
                   onPreferencesChange={preferences.mutateAsync}
-                  renderProviderOverview={(provider) => (
-                    <ProviderRow
-                      key={provider.id}
-                      availableResetCredits={chatGptAvailableResetCredits}
-                      provider={provider}
-                      workerId={worker?.workerId ?? null}
-                      removing={removeProvider.isPending}
-                      onEdit={() => openProviderDialog(provider)}
-                      onAnalytics={() => setAnalyticsProvider(provider)}
-                      onRemove={() => removeProvider.mutate(provider.id)}
-                    />
-                  )}
+                  renderProviderOverview={(provider) =>
+                    provider.kind === "claude-code" ? (
+                      <ClaudeCodeAccounts
+                        key={provider.id}
+                        provider={provider}
+                        workers={workers.data ?? []}
+                        onEdit={() => openProviderDialog(provider)}
+                        onRemove={() => removeProvider.mutate(provider.id)}
+                      />
+                    ) : (
+                      <ProviderOverview
+                        key={provider.id}
+                        availableResetCredits={chatGptAvailableResetCredits}
+                        provider={provider}
+                        workerId={worker?.workerId ?? null}
+                        removing={removeProvider.isPending}
+                        onEdit={(accountId) =>
+                          openProviderDialog(provider, undefined, accountId)
+                        }
+                        onAnalytics={() => setAnalyticsProvider(provider)}
+                        onRemove={() => removeProvider.mutate(provider.id)}
+                      />
+                    )
+                  }
                 />
               ) : null}
               {section === "workspaces" ? (
@@ -2393,7 +2421,20 @@ export function SettingsPage({
               {section === "tunnels" ? (
                 <TunnelSettings onOpenOwner={onOpenTunnelOwner} />
               ) : null}
-              {section === "skills" ? <SkillsSettings /> : null}
+              {section === "skills" ? (
+                <SkillsSettings
+                  onOpenModels={() => {
+                    setSettingsSearchQuery("");
+                    setSection("models");
+                    onMobileSectionOpenChange?.(true);
+                  }}
+                  onOpenWorkers={() => {
+                    setSettingsSearchQuery("");
+                    setSection("workers");
+                    onMobileSectionOpenChange?.(true);
+                  }}
+                />
+              ) : null}
               {section === "mcp" ? (
                 <div className="w-full min-w-0">
                   <McpServerSettings scope={{ kind: "global" }} />
@@ -2492,220 +2533,227 @@ export function SettingsPage({
       />
 
       <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
-        <DialogContent className="sm:max-w-3xl lg:max-w-4xl">
+        <DialogContent
+          aria-describedby={undefined}
+          className={
+            editingProvider && !providerSignInStep ? "sm:max-w-2xl" : "max-w-md"
+          }
+        >
           <form onSubmit={submitProvider} className="grid gap-5">
             <DialogHeader>
               <DialogTitle>
-                {editingProvider
-                  ? "Edit provider"
-                  : `Add ${providerSetupDefaults(providerSetup).name} provider`}
+                {providerSignInStep
+                  ? `Connect ${authProviderName}`
+                  : editingProvider
+                    ? "Edit provider"
+                    : `Add ${providerSetupDefaults(providerSetup).name} provider`}
               </DialogTitle>
-              <DialogDescription>
-                Configure an API endpoint or a subscription account used through
-                Codex.
-              </DialogDescription>
             </DialogHeader>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Provider name">
-                <input
-                  required
-                  autoFocus
-                  value={providerName}
-                  onChange={(event) => setProviderName(event.target.value)}
-                  className={inputClass}
-                  placeholder="My Ollama"
-                />
-              </Field>
-              <Field label="Provider type">
-                <NativeSelect
-                  value={providerSetup}
-                  onChange={(event) => {
-                    const setup = event.target.value as ProviderSetupKind;
-                    const preset = providerSetupDefaults(setup);
-                    if (
-                      providerSetupUnavailableReason(
-                        preset.kind,
-                        settings.data?.providers ?? [],
-                        editingProvider?.id,
-                      )
-                    )
-                      return;
-                    setProviderSetup(setup);
-                    setProviderKind(preset.kind);
-                    if (setup !== "openai-compatible" || !editingProvider) {
-                      setBaseUrl(preset.baseUrl);
-                    }
-                    if (
-                      !providerName.trim() ||
-                      (!editingProvider &&
-                        providerName ===
-                          providerInstanceName(
-                            providerSetupDefaults(providerSetup).name,
-                            settings.data?.providers ?? [],
-                          ))
-                    ) {
-                      setProviderName(
-                        providerInstanceName(
-                          preset.name,
-                          settings.data?.providers ?? [],
-                        ),
-                      );
-                    }
-                  }}
-                  className={inputClass}
-                >
-                  {providerSetupOptions.map((setup) => {
-                    const unavailableReason = providerSetupUnavailableReason(
-                      setup.kind,
-                      settings.data?.providers ?? [],
-                      editingProvider?.id,
-                    );
-                    return (
-                      <option
-                        key={setup.id}
-                        value={setup.id}
-                        disabled={Boolean(unavailableReason)}
-                      >
-                        {setup.label}
-                        {unavailableReason ? " (already added)" : ""}
-                      </option>
-                    );
-                  })}
-                </NativeSelect>
-              </Field>
-              <Field label="Maximum concurrent inference">
-                <div className="space-y-1.5">
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={2_147_483_647}
-                    step={1}
-                    value={providerInferenceLimit}
-                    onChange={(event) =>
-                      setProviderInferenceLimit(event.target.value)
-                    }
-                    className={inputClass}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Shared by all models, accounts, and projects on each worker.
-                    Additional turns queue automatically. Each worker has its
-                    own limit.
-                  </p>
-                </div>
-              </Field>
-              {!isAccountProviderKind(providerKind) &&
-              providerSetup !== "zai" ? (
-                <Field label="Base URL">
-                  <div className="space-y-1.5">
+            {!providerSignInStep ? (
+              <>
+                <div className="grid gap-4">
+                  <Field label="Provider name">
                     <input
                       required
-                      type="url"
-                      value={baseUrl}
-                      onChange={(event) => {
-                        setBaseUrl(event.target.value);
-                        if (
-                          providerKind === "openai-compatible" &&
-                          providerSetup !== "openai-compatible"
-                        ) {
-                          setProviderSetup("openai-compatible");
-                          setProviderKind("openai-compatible");
-                        }
-                      }}
+                      autoFocus
+                      value={providerName}
+                      onChange={(event) => setProviderName(event.target.value)}
                       className={inputClass}
-                      placeholder="https://openrouter.ai/api/v1"
+                      placeholder={providerSetupDefaults(providerSetup).name}
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Choose a preset above or edit its API root. Cantrip adds
-                      the Responses endpoint.
-                    </p>
-                  </div>
-                </Field>
-              ) : isAccountProviderKind(providerKind) ? (
-                <div className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
-                  Cantrip stores each {accountProviderName(providerKind)}
-                  sign-in securely on the server and makes it available to every
-                  compatible worker.
-                </div>
-              ) : (
-                <div className="grid gap-1.5 text-sm">
-                  <span className="font-medium">Responses endpoint</span>
-                  <div className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
-                    {ZAI_CODING_PLAN_BASE_URL}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Uses Z.ai Coding Plan quota through Codex. Obtain an{" "}
-                    <a
-                      className="underline underline-offset-2 hover:text-foreground"
-                      href="https://z.ai/manage-apikey/apikey-list"
-                      rel="noreferrer"
-                      target="_blank"
+                  </Field>
+                  {providerKind === "claude-code" ||
+                  isAccountProviderKind(providerKind) ? null : providerSetup !==
+                    "zai" ? (
+                    <Field label="Base URL">
+                      <div className="space-y-1.5">
+                        <input
+                          required
+                          type="url"
+                          value={baseUrl}
+                          onChange={(event) => setBaseUrl(event.target.value)}
+                          className={inputClass}
+                          placeholder={
+                            providerSetupDefaults(providerSetup).baseUrl
+                          }
+                        />
+                      </div>
+                    </Field>
+                  ) : (
+                    <div className="grid gap-1.5 text-sm">
+                      <span className="font-medium">Responses endpoint</span>
+                      <div className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
+                        {ZAI_CODING_PLAN_BASE_URL}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Uses Z.ai Coding Plan quota through Codex. Obtain an{" "}
+                        <a
+                          className="underline underline-offset-2 hover:text-foreground"
+                          href="https://z.ai/manage-apikey/apikey-list"
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          Individual Plan key
+                        </a>{" "}
+                        or a{" "}
+                        <a
+                          className="underline underline-offset-2 hover:text-foreground"
+                          href="https://z.ai/manage-apikey/coding-plan/team/my-plan"
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          Team Plan key
+                        </a>
+                        . Team Plan keys are separate from other Z.ai API keys.
+                      </p>
+                    </div>
+                  )}
+                  {providerKind !== "claude-code" &&
+                  !isAccountProviderKind(providerKind) ? (
+                    <Field
+                      label={
+                        providerSetup === "zai"
+                          ? "Coding Plan API key"
+                          : "API key (optional)"
+                      }
                     >
-                      Individual Plan key
-                    </a>{" "}
-                    or a{" "}
-                    <a
-                      className="underline underline-offset-2 hover:text-foreground"
-                      href="https://z.ai/manage-apikey/coding-plan/team/my-plan"
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      Team Plan key
-                    </a>
-                    . Team Plan keys are separate from other Z.ai API keys.
-                  </p>
+                      <input
+                        type="password"
+                        required={
+                          providerSetup === "zai" &&
+                          editingProvider?.hasApiKey !== true
+                        }
+                        value={apiKey}
+                        disabled={removeApiKey}
+                        onChange={(event) => setApiKey(event.target.value)}
+                        className={inputClass}
+                        autoComplete="off"
+                        placeholder={
+                          editingProvider?.hasApiKey
+                            ? "Leave blank to keep saved key"
+                            : "Leave blank for an unauthenticated endpoint"
+                        }
+                      />
+                    </Field>
+                  ) : null}
                 </div>
-              )}
-              {!isAccountProviderKind(providerKind) ? (
-                <Field
-                  label={
-                    providerSetup === "zai"
-                      ? "Coding Plan API key"
-                      : "API key (optional)"
-                  }
-                >
-                  <input
-                    type="password"
-                    required={
-                      providerSetup === "zai" &&
-                      editingProvider?.hasApiKey !== true
-                    }
-                    value={apiKey}
-                    disabled={removeApiKey}
-                    onChange={(event) => setApiKey(event.target.value)}
-                    className={inputClass}
-                    autoComplete="off"
-                    placeholder={
-                      editingProvider?.hasApiKey
-                        ? "Leave blank to keep saved key"
-                        : "Leave blank for an unauthenticated endpoint"
-                    }
-                  />
-                </Field>
-              ) : null}
-            </div>
-            {!isAccountProviderKind(providerKind) &&
-            editingProvider?.hasApiKey ? (
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={removeApiKey}
-                  onChange={(event) => setRemoveApiKey(event.target.checked)}
-                />
-                Remove the saved API key
-              </label>
+                {providerKind !== "claude-code" &&
+                !isAccountProviderKind(providerKind) &&
+                editingProvider?.hasApiKey ? (
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={removeApiKey}
+                      onChange={(event) =>
+                        setRemoveApiKey(event.target.checked)
+                      }
+                    />
+                    Remove the saved API key
+                  </label>
+                ) : null}
+                <details className="border-t pt-3">
+                  <summary className="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+                    Advanced
+                  </summary>
+                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                    {editingProvider ? (
+                      <Field label="Provider type">
+                        <NativeSelect
+                          value={providerSetup}
+                          onChange={(event) => {
+                            const setup = event.target
+                              .value as ProviderSetupKind;
+                            const preset = providerSetupDefaults(setup);
+                            if (
+                              providerSetupUnavailableReason(
+                                preset.kind,
+                                settings.data?.providers ?? [],
+                                editingProvider?.id,
+                              )
+                            )
+                              return;
+                            setProviderSetup(setup);
+                            setProviderKind(preset.kind);
+                            if (setup !== "openai-compatible") {
+                              setBaseUrl(preset.baseUrl);
+                            }
+                            if (!providerName.trim()) {
+                              setProviderName(
+                                providerInstanceName(
+                                  preset.name,
+                                  settings.data?.providers ?? [],
+                                ),
+                              );
+                            }
+                          }}
+                          className={inputClass}
+                        >
+                          {providerSetupOptions.map((setup) => {
+                            const unavailableReason =
+                              providerSetupUnavailableReason(
+                                setup.kind,
+                                settings.data?.providers ?? [],
+                                editingProvider?.id,
+                              );
+                            return (
+                              <option
+                                key={setup.id}
+                                value={setup.id}
+                                disabled={Boolean(unavailableReason)}
+                              >
+                                {setup.label}
+                                {unavailableReason ? " (already added)" : ""}
+                              </option>
+                            );
+                          })}
+                        </NativeSelect>
+                      </Field>
+                    ) : null}
+                    <Field label="Maximum concurrent inference">
+                      <div className="space-y-1.5">
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          max={2_147_483_647}
+                          step={1}
+                          value={providerInferenceLimit}
+                          onChange={(event) =>
+                            setProviderInferenceLimit(event.target.value)
+                          }
+                          className={inputClass}
+                          onInvalid={(event) =>
+                            event.currentTarget
+                              .closest("details")
+                              ?.setAttribute("open", "")
+                          }
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Concurrent requests allowed per worker.
+                        </p>
+                      </div>
+                    </Field>
+                  </div>
+                </details>
+              </>
             ) : null}
-            {!isAccountProviderKind(providerKind) ? (
+            {editingProvider &&
+            providerKind !== "claude-code" &&
+            !isAccountProviderKind(providerKind) ? (
               <div className="flex flex-col gap-3 border-y py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">Connection test</p>
-                  <p className="text-xs text-muted-foreground">
-                    Runs a tiny request through an online worker and bundled
-                    Codex using a saved model route.
-                    {providerSetup === "zai"
-                      ? " This uses a very small amount of Coding Plan quota."
-                      : null}
-                  </p>
+                  {!connectionChangesSaved ||
+                  !worker ||
+                  providerSetup === "zai" ? (
+                    <p className="text-xs text-muted-foreground">
+                      {!connectionChangesSaved
+                        ? "Save connection changes before testing."
+                        : !worker
+                          ? "Connect a worker to test."
+                          : "Uses a small amount of Coding Plan quota."}
+                    </p>
+                  ) : null}
                   {visibleConnectionTestResult ? (
                     <p
                       className={`mt-1 text-xs ${visibleConnectionTestResult.ok ? "text-emerald-500" : "text-destructive"}`}
@@ -2752,7 +2800,7 @@ export function SettingsPage({
                 </Button>
               </div>
             ) : null}
-            {accountProvider ? (
+            {accountProvider && !providerSignInStep ? (
               <div className="grid gap-3 border-y py-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -2835,13 +2883,10 @@ export function SettingsPage({
                 ) : null}
               </div>
             ) : null}
-            {isAccountProviderKind(providerKind) ? (
-              !accountProvider || !selectedAccount ? (
-                <p className="border-y py-3 text-sm text-muted-foreground">
-                  Add this provider to continue to{" "}
-                  {accountProviderName(providerKind)} device sign-in.
-                </p>
-              ) : codexAuth.isLoading ? (
+            {accountProvider &&
+            selectedAccount &&
+            isAccountProviderKind(providerKind) ? (
+              codexAuth.isLoading ? (
                 <div className="flex items-center gap-2 border-y py-3 text-sm text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" /> Checking{" "}
                   {authProviderName} authentication…
@@ -2870,29 +2915,16 @@ export function SettingsPage({
                     </Button>
                   </div>
                   {selectedWeeklyUsage && weeklyRemainingPercent !== null ? (
-                    <div className="grid gap-1.5 border-t pt-3">
-                      <div className="flex justify-between text-xs">
-                        <span>7-day remaining</span>
-                        <span className="font-medium">
-                          {Math.round(weeklyRemainingPercent)}%
-                        </span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary transition-[width]"
-                          style={{
-                            width: `${weeklyRemainingPercent}%`,
-                          }}
-                        />
-                      </div>
-                      {selectedWeeklyUsage.resetsAt ? (
-                        <p className="text-[11px] text-muted-foreground">
-                          Resets{" "}
-                          {new Date(
-                            selectedWeeklyUsage.resetsAt * 1_000,
-                          ).toLocaleString()}
-                        </p>
-                      ) : null}
+                    <div className="border-t pt-3">
+                      <ProviderUsageBar
+                        label="7-day quota"
+                        remainingPercent={weeklyRemainingPercent}
+                        resetText={
+                          selectedWeeklyUsage.resetsAt
+                            ? `Resets ${new Date(selectedWeeklyUsage.resetsAt * 1_000).toLocaleString()}`
+                            : null
+                        }
+                      />
                     </div>
                   ) : null}
                   {accountProvider.kind === "chatgpt" ? (
@@ -2998,11 +3030,7 @@ export function SettingsPage({
                 </div>
               ) : !worker ? (
                 <div className="grid gap-1 border-y py-3 text-sm text-muted-foreground">
-                  <p>
-                    Connect a worker to start {authProviderName} device
-                    authorization. Once connected, the account will be usable
-                    from every compatible worker.
-                  </p>
+                  <p>Connect a worker to get a sign-in code.</p>
                   {codexAuth.data?.loginError ? (
                     <p className="text-amber-500">
                       {codexAuth.data.loginError}
@@ -3012,11 +3040,10 @@ export function SettingsPage({
               ) : (
                 <div className="grid gap-3 border-y py-3">
                   <p className="text-xs text-muted-foreground">
-                    {worker.name} will run device authorization only. The
-                    completed account is stored on the server and shared with
-                    every compatible worker.
+                    Sign in with a device code from {worker.name}.
                   </p>
                   <Button
+                    autoFocus={providerSignInStep}
                     type="button"
                     className="w-fit"
                     disabled={
@@ -3135,20 +3162,26 @@ export function SettingsPage({
             <DialogFooter>
               <DialogClose asChild>
                 <Button type="button" variant="outline">
-                  Cancel
+                  {providerSignInStep ? "Done" : "Cancel"}
                 </Button>
               </DialogClose>
-              <Button
-                type="submit"
-                disabled={
-                  saveProvider.isPending || Boolean(providerUnavailableReason)
-                }
-              >
-                {saveProvider.isPending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : null}
-                {editingProvider ? "Save changes" : "Add provider"}
-              </Button>
+              {!providerSignInStep ? (
+                <Button
+                  type="submit"
+                  disabled={
+                    saveProvider.isPending || Boolean(providerUnavailableReason)
+                  }
+                >
+                  {saveProvider.isPending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : null}
+                  {editingProvider
+                    ? "Save changes"
+                    : isAccountProviderKind(providerKind)
+                      ? `Continue to ${accountProviderName(providerKind)} sign-in`
+                      : "Add provider"}
+                </Button>
+              ) : null}
             </DialogFooter>
           </form>
         </DialogContent>

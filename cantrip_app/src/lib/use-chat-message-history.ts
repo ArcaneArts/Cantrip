@@ -1,5 +1,6 @@
 import { nativeTurnSettingsForMessages } from "./native-turn-settings-evidence";
 import {
+  skipToken,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -33,6 +34,19 @@ interface UseChatMessageHistoryOptions {
     | ((messages: import("@cantrip/protocol").ChatMessage[]) => false | number);
 }
 
+export function useChatMessageLiveOverlay(chatId: string, enabled = true) {
+  const { data = EMPTY_CHAT_MESSAGE_LIVE_OVERLAY } = useQuery({
+    enabled: false,
+    subscribed: enabled,
+    gcTime: CHAT_MESSAGE_CACHE_GC_MS,
+    initialData: EMPTY_CHAT_MESSAGE_LIVE_OVERLAY,
+    queryFn: skipToken,
+    queryKey: chatMessageLiveQueryKey(chatId),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  return data;
+}
+
 export function useChatMessageHistory({
   autoLoadOlder = false,
   chatId,
@@ -49,22 +63,17 @@ export function useChatMessageHistory({
     enabled: false,
     subscribed: enabled,
     gcTime: CHAT_MESSAGE_CACHE_GC_MS,
+    queryFn: skipToken,
     queryKey: loadedHeadKey,
     staleTime: Number.POSITIVE_INFINITY,
   });
-  const live = useQuery({
-    enabled: false,
-    subscribed: enabled,
-    gcTime: CHAT_MESSAGE_CACHE_GC_MS,
-    initialData: EMPTY_CHAT_MESSAGE_LIVE_OVERLAY,
-    queryKey: chatMessageLiveQueryKey(chatId),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const live = useChatMessageLiveOverlay(chatId, enabled);
   const provisional = useQuery({
     enabled: false,
     subscribed: enabled,
     gcTime: CHAT_MESSAGE_CACHE_GC_MS,
     initialData: EMPTY_CHAT_MESSAGE_LIVE_OVERLAY,
+    queryFn: skipToken,
     queryKey: chatMessageProvisionalQueryKey(chatId),
     staleTime: Number.POSITIVE_INFINITY,
   });
@@ -137,13 +146,8 @@ export function useChatMessageHistory({
   );
   const data = useMemo(
     () =>
-      mergeChatMessageHistory(
-        pages,
-        live.data,
-        maxCachedMessages,
-        provisional.data,
-      ),
-    [live.data, maxCachedMessages, pages, provisional.data],
+      mergeChatMessageHistory(pages, live, maxCachedMessages, provisional.data),
+    [live, maxCachedMessages, pages, provisional.data],
   );
   const nativeTurnSettings = useMemo(
     () =>
@@ -192,6 +196,7 @@ export function useChatMessageHistory({
     nativeTurnSettings,
     fetchOlder,
     hasOlder,
+    isError: head.isError || older.isError,
     isFetching: head.isFetching || older.isFetching,
     isFetchingOlder: older.isFetching,
     isLoading: head.isLoading,

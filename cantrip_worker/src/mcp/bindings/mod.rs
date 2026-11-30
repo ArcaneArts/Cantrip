@@ -102,6 +102,27 @@ pub(crate) const CHAT_TOOLS: [(&str, &str); 4] = [
     ("chat.wait", "chat_wait"),
     ("chat.send", "chat_send"),
 ];
+pub(crate) const COUNCIL_TOOLS: [(&str, &str); 19] = [
+    ("council.list", "council_list"),
+    ("council.create", "council_create"),
+    ("council.memory.read", "council_memory_read"),
+    ("council.memory.write", "council_memory_write"),
+    ("council.history.search", "council_history_search"),
+    ("council.history.read", "council_history_read"),
+    ("council.inventory", "council_inventory"),
+    ("council.mcp.setup", "council_mcp_setup"),
+    ("council.peer.send", "council_peer_send"),
+    ("council.project.send", "council_project_send"),
+    ("council.project.chat.create", "council_project_chat_create"),
+    ("council.project.task.create", "council_project_task_create"),
+    ("council.project.task.start", "council_project_task_start"),
+    ("council.project.interrupt", "council_project_interrupt"),
+    ("council.automation.list", "council_automation_list"),
+    ("council.automation.read", "council_automation_read"),
+    ("council.automation.create", "council_automation_create"),
+    ("council.automation.update", "council_automation_update"),
+    ("council.message.post", "council_message_post"),
+];
 
 #[derive(Clone)]
 pub struct Attachment {
@@ -238,6 +259,7 @@ struct Inner {
     web: Arc<crate::web::Service>,
     entries: Mutex<Entries>,
     negotiated: AsyncMutex<Option<Negotiated>>,
+    council_history: crate::history::council::Cache,
 }
 
 pub struct Broker {
@@ -359,6 +381,7 @@ impl Broker {
             ),
             entries: Mutex::new(Entries::default()),
             negotiated: AsyncMutex::new(None),
+            council_history: Default::default(),
         });
         let (stop, stopped) = watch::channel(false);
         let task = tokio::spawn(http::serve(listener, inner.clone(), stopped));
@@ -396,10 +419,20 @@ impl Broker {
             bail!("The worker binding changed during MCP preparation.");
         }
         let standalone = claims["contextKind"] == "standalone";
-        let profile = if standalone { "standalone-web" } else { "ide" };
         let requested = claims["allowedOperations"]
             .as_array()
             .ok_or_else(|| anyhow!("Cantrip MCP binding requires a list of allowed operations."))?;
+        let council = standalone
+            && requested
+                .iter()
+                .any(|operation| operation == "council.list");
+        let profile = if council {
+            "council"
+        } else if standalone {
+            "standalone-web"
+        } else {
+            "ide"
+        };
         let sessions = self.inner.web.has_sessions()
             && !standalone
             && claims["permissionProfileId"] != ":read-only";
@@ -525,6 +558,25 @@ impl Broker {
                 && capabilities.supports(operation)
                 && (operation != "chat.send"
                     || (chat_read && claims["permissionProfileId"] != ":read-only"));
+            (operation, tool, supported)
+        }))
+        .chain(COUNCIL_TOOLS.into_iter().map(|(operation, tool)| {
+            let supported = council
+                && self.inner.encryption.is_some()
+                && capabilities.supports(operation)
+                && (!matches!(
+                    operation,
+                    "council.create"
+                        | "council.peer.send"
+                        | "council.project.send"
+                        | "council.project.chat.create"
+                        | "council.project.task.create"
+                        | "council.project.task.start"
+                        | "council.project.interrupt"
+                        | "council.automation.create"
+                        | "council.automation.update"
+                        | "council.mcp.setup"
+                ) || claims["permissionProfileId"] != ":read-only");
             (operation, tool, supported)
         }))
         .chain(
