@@ -1,6 +1,6 @@
 use super::repository::SettingsRepository;
 use anyhow::Result;
-use cantrip_inference_api::{Model, provider_family};
+use cantrip_inference_api::{CatalogModel, Model, Operation, provider_family};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
@@ -9,7 +9,7 @@ mod selection;
 
 #[derive(Clone)]
 pub(crate) struct Candidate {
-    pub model: Model,
+    pub catalog: CatalogModel,
     pub runtime: Value,
     pub connection_revision: i32,
     provider_id: String,
@@ -70,7 +70,7 @@ fn worker_scoped(kind: &str, url: &Url) -> bool {
 impl SettingsRepository {
     pub(crate) async fn inference_api_routes(&self, owner: &str) -> Result<Vec<Candidate>> {
         let rows = self.json_rows(
-            "SELECT jsonb_build_object('route',to_jsonb(r),'provider',to_jsonb(p),'profile',to_jsonb(m),
+            "SELECT jsonb_build_object('route',to_jsonb(r),'provider',to_jsonb(p),'profile',to_jsonb(m),'catalog',to_jsonb(c),
               'observedWorkers', ARRAY(
                  SELECT DISTINCT a.worker_id FROM provider_model_availability a
                  JOIN provider_models c ON c.id=a.provider_model_id AND c.provider_id=p.id
@@ -80,6 +80,8 @@ impl SettingsRepository {
              FROM model_profiles m
              JOIN model_routes r ON r.model_id=m.id
              JOIN model_providers p ON p.id=r.provider_id AND p.owner_id=$1
+             LEFT JOIN provider_models c ON c.provider_id=p.id
+               AND (c.id=r.provider_model_id OR (r.provider_model_id IS NULL AND c.native_model_id=r.model_name))
              WHERE m.owner_id=$1 AND m.operation='language' AND r.enabled
              ORDER BY r.position, r.id",
             &[&owner],
@@ -110,7 +112,7 @@ impl SettingsRepository {
                 }
             });
             Some(Candidate {
-                model,
+                catalog: catalog_model(model, native, &row["catalog"]),
                 runtime,
                 connection_revision,
                 provider_id,
@@ -119,4 +121,32 @@ impl SettingsRepository {
             })
         }).collect())
     }
+}
+
+/// A provider contract is evidence for the endpoint it exposes. Generic
+/// compatible servers and version-dependent endpoints require model evidence.
+fn catalog_model(model: Model, native: &str, metadata: &Value) -> CatalogModel {
+    let name = metadata["display_name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(native);
+    let protocols = match model.owned_by.as_str() {
+        "openai" | "xai" => vec![Operation::ChatCompletions, Operation::Responses],
+        "ollama" | "lm-studio" | "llama-cpp" | "vllm" | "openrouter" => {
+            vec![Operation::ChatCompletions]
+        }
+        _ => Vec::new(),
+    };
+    let mut entry = CatalogModel::new(model, name.to_owned());
+    entry.protocols = protocols;
+    entry.context_window = metadata["context_window"]
+        .as_u64()
+        .filter(|tokens| *tokens > 0);
+    entry.max_output_tokens = metadata["max_output_tokens"]
+        .as_u64()
+        .filter(|tokens| *tokens > 0);
+    entry.supports_tools = metadata["supports_tools"].as_bool();
+    entry.supports_vision = metadata["supports_vision"].as_bool();
+    entry.supports_reasoning = metadata["supports_reasoning"].as_bool();
+    entry
 }

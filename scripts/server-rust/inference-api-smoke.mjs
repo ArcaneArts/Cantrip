@@ -1,6 +1,6 @@
 // Exercise the three inference entry points against disposable local processes.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { fixtureEnvironment, startServer } from "./process.mjs";
 import {
   generateAccountMasterKey,
@@ -320,9 +320,35 @@ try {
   const proxy = new URL(portable.url).origin;
   const workers = [await launchWorker(1, proxy), await launchWorker(2, proxy)];
   assert.notEqual(workers[0], workers[1]);
-  for (const worker of workers) {
+  for (const [index, worker] of workers.entries()) {
     const list = await (await request(worker, "/v1/models")).json();
     assert.ok(list.data.some(({ id }) => id === "compatible:fixture"));
+    const discovery = await request(worker, "/v1/cantrip/models");
+    assert.equal(discovery.headers.get("cache-control"), "no-store");
+    const catalog = await discovery.json();
+    assert.equal(catalog.version, 1);
+    assert.deepEqual(
+      catalog.models.map(({ id }) => id),
+      list.data.map(({ id }) => id),
+    );
+    assert.ok(catalog.models.every(({ display_name }) => display_name));
+    assert.ok(!JSON.stringify(catalog).includes(alternate.url));
+
+    const cli = await promisify(execFile)(
+      executables.cli,
+      [
+        "inference",
+        "connect",
+        "--json",
+        "--worker-data-dir",
+        path.join(dir, "inference-routing-fixture-" + (index + 1)),
+      ],
+      { timeout: 20_000 },
+    );
+    const setup = JSON.parse(cli.stdout);
+    assert.equal(setup.baseUrl, worker + "/v1");
+    assert.equal(setup.credentialEnv, null);
+    assert.deepEqual(setup.catalog, catalog);
   }
   async function invoke(worker) {
     return (
@@ -410,6 +436,7 @@ try {
   );
   assert.equal((await endpointSettings()).enabled, false);
   await bearer("models", undefined, 401);
+  await bearer("cantrip/models", undefined, 401);
   await bearer("chat/completions", undefined, 401, { method: "POST" });
   await bearer("responses", undefined, 401, { method: "POST" });
   assert.equal(
@@ -424,6 +451,13 @@ try {
   const keyedModels = await bearer("models", firstKey, 200);
   assert.ok(
     (await keyedModels.json()).data.some(
+      ({ id }) => id === "compatible:fixture",
+    ),
+  );
+  const keyedCatalog = await bearer("cantrip/models", firstKey, 200);
+  assert.equal(keyedCatalog.headers.get("cache-control"), "no-store");
+  assert.ok(
+    (await keyedCatalog.json()).models.some(
       ({ id }) => id === "compatible:fixture",
     ),
   );
@@ -475,6 +509,8 @@ try {
   );
   await bearer("models", firstKey, 401);
   await bearer("models", newKey, 200);
+  await bearer("cantrip/models", firstKey, 401);
+  await bearer("cantrip/models", newKey, 200);
   const controller = new AbortController();
   const response = await fetch(workers[1] + "/v1/responses", {
     method: "POST",
@@ -540,6 +576,34 @@ try {
     new Set(usageRows.map((row) => row.sourceKey)).size,
     usageRows.length,
   );
+  const refreshModel = "compatible:refresh-fixture";
+  const refreshedModels = async () =>
+    (await (await request(workers[0], "/v1/cantrip/models")).json()).models;
+  assert.ok(!(await refreshedModels()).some(({ id }) => id === refreshModel));
+  const added = await (
+    await request(
+      server.origin,
+      "/api/settings/models",
+      {
+        name: "Refresh fixture",
+        operation: "language",
+        routes: [{ providerId: portableId, modelName: "refresh-fixture" }],
+      },
+      201,
+    )
+  ).json();
+  assert.ok((await refreshedModels()).some(({ id }) => id === refreshModel));
+  const removed = await fetch(
+    server.origin + "/api/settings/models/" + added.id,
+    {
+      method: "DELETE",
+      headers: { origin: "http://127.0.0.1:5173" },
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  assert.ok(removed.ok, "Could not remove the model refresh fixture");
+  assert.ok(!(await refreshedModels()).some(({ id }) => id === refreshModel));
+
   const port = new URL(server.origin).port;
   await server.close();
   server = await startServer(
@@ -553,6 +617,8 @@ try {
     "Server restart must preserve the key",
   );
   await bearer("models", newKey, 200);
+  await bearer("cantrip/models", firstKey, 401);
+  await bearer("cantrip/models", newKey, 200);
   await bearer("models", firstKey, 401);
   console.log(
     JSON.stringify({
@@ -565,6 +631,8 @@ try {
       unauthenticatedWorkerAccessRejected: true,
       cancellationReachedUpstream: true,
       desktopDispatch: true,
+      modelCatalogRefresh: true,
+      workerCliDiscovery: true,
       hostedKeyLifecycle: true,
       remoteTlsEnforced: true,
     }),

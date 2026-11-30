@@ -14,9 +14,9 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use cantrip_inference_api::{Error, Operation, parse_http};
+use cantrip_inference_api::{Catalog, Error, Operation, parse_http};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 
 #[derive(Deserialize)]
@@ -67,8 +67,18 @@ async fn worker_models(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
     let owner = authenticate_worker(&service, &input.worker_id, &headers).await?;
-    let models = dispatch::models(&service, &owner).await?;
-    Ok(Json(json!({"object":"list","data":models})))
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(Json(catalog.openai_list()))
+}
+
+async fn worker_catalog(
+    State(service): State<Arc<AuthService>>,
+    Query(input): Query<WorkerQuery>,
+    headers: HeaderMap,
+) -> Result<Json<Catalog>, Error> {
+    let owner = authenticate_worker(&service, &input.worker_id, &headers).await?;
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(Json(catalog))
 }
 
 async fn worker_chat(
@@ -109,6 +119,10 @@ pub(super) fn routes() -> Router<Arc<AuthService>> {
         .merge(desktop::routes())
         .merge(hosted::routes())
         .route("/api/internal/inference/worker/models", get(worker_models))
+        .route(
+            "/api/internal/inference/worker/cantrip/models",
+            get(worker_catalog),
+        )
         .route(
             "/api/internal/inference/worker/chat/completions",
             post(worker_chat),

@@ -12,8 +12,8 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use cantrip_inference_api::{Error, Operation, parse_http};
-use serde_json::{Value, json};
+use cantrip_inference_api::{Catalog, Error, Operation, parse_http};
+use serde_json::Value;
 use std::sync::Arc;
 
 fn owner(service: &AuthService, context: &Context, headers: &HeaderMap) -> Result<String, Error> {
@@ -53,8 +53,18 @@ async fn models(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Error> {
     let owner = owner(&service, &context, &headers)?;
-    let models = dispatch::models(&service, &owner).await?;
-    Ok(Json(json!({"object":"list","data":models})))
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(Json(catalog.openai_list()))
+}
+
+async fn catalog(
+    State(service): State<Arc<AuthService>>,
+    Extension(context): Extension<Arc<Context>>,
+    headers: HeaderMap,
+) -> Result<Json<Catalog>, Error> {
+    let owner = owner(&service, &context, &headers)?;
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(Json(catalog))
 }
 
 async fn chat(
@@ -87,6 +97,10 @@ async fn infer(
 pub(super) fn routes() -> Router<Arc<AuthService>> {
     Router::new()
         .route("/api/internal/inference/client/models", get(models))
+        .route(
+            "/api/internal/inference/client/cantrip/models",
+            get(catalog),
+        )
         .route(
             "/api/internal/inference/client/chat/completions",
             post(chat),

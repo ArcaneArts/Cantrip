@@ -5,8 +5,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cantrip_inference_api::{
-    bind_loopback, rewrite_model_id, router, serve_loopback, Backend, Error, InferenceRequest,
-    Model, WorkerEndpoint, CLIENT_PORT, MAX_RESPONSE_BYTES, WORKER_ENDPOINT_FILE,
+    bind_loopback, rewrite_model_id, router, serve_loopback, Backend, Catalog, CatalogModel, Error,
+    InferenceRequest, WorkerEndpoint, CLIENT_PORT, MAX_RESPONSE_BYTES, WORKER_ENDPOINT_FILE,
 };
 use futures_util::{future::BoxFuture, stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ impl Connection {
 #[derive(Clone)]
 struct Route {
     connection: Connection,
-    model: Model,
+    entry: CatalogModel,
     remote_id: String,
 }
 
@@ -155,27 +155,45 @@ impl Gateway {
         Ok(request)
     }
 
-    async fn catalog(&self, connection: Connection) -> Result<Vec<Route>, Error> {
-        let request = self
-            .request(&connection, reqwest::Method::GET, "models")
-            .await?;
-        let response = request
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|_| Error::unavailable())?;
+    async fn source_catalog(&self, connection: Connection) -> Result<Vec<Route>, Error> {
+        let send = |path| {
+            let connection = &connection;
+            async move {
+                self.request(connection, reqwest::Method::GET, path)
+                    .await?
+                    .timeout(Duration::from_secs(15))
+                    .send()
+                    .await
+                    .map_err(|_| Error::unavailable())
+            }
+        };
+        let response = send(Catalog::RELAY_PATH).await?;
+        let legacy = response.status() == StatusCode::NOT_FOUND;
+        let response = if legacy {
+            send("models").await?
+        } else {
+            response
+        };
         if !response.status().is_success() {
             return Err(Error::unavailable());
         }
         let result = read_json(response).await?;
-        let models: Vec<Model> =
-            serde_json::from_value(result["data"].clone()).map_err(|_| Error::upstream())?;
-        Ok(models
+        let catalog: Catalog = if legacy {
+            Catalog::from_openai_list(result)
+        } else {
+            serde_json::from_value(result)
+        }
+        .map_err(|_| Error::upstream())?;
+        if !catalog.is_supported() {
+            return Err(Error::upstream());
+        }
+        Ok(catalog
+            .models
             .into_iter()
-            .map(|model| Route {
+            .map(|entry| Route {
                 connection: connection.clone(),
-                remote_id: model.id.clone(),
-                model,
+                remote_id: entry.model.id.clone(),
+                entry,
             })
             .collect())
     }
@@ -195,7 +213,7 @@ impl Gateway {
         }
         if routes
             .values()
-            .any(|route| route.remote_id == id && route.model.id != id)
+            .any(|route| route.remote_id == id && route.entry.model.id != id)
         {
             return Err(Error::missing_model());
         }
@@ -270,6 +288,59 @@ pub(crate) fn desktop_inference_urls(app: AppHandle) -> Option<LocalEndpoints> {
     Some(LocalEndpoints { desktop, worker })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LocalEndpoint {
+    Desktop,
+    Worker,
+}
+
+#[tauri::command]
+pub(crate) async fn test_local_inference_endpoint(
+    app: AppHandle,
+    endpoint: LocalEndpoint,
+    base_url: String,
+) -> Result<Catalog, String> {
+    let urls = desktop_inference_urls(app.clone());
+    let base = urls
+        .and_then(|urls| match endpoint {
+            LocalEndpoint::Desktop => urls.desktop,
+            LocalEndpoint::Worker => urls.worker,
+        })
+        .ok_or("The local inference listener is unavailable.")?;
+    if base != base_url {
+        return Err("The local inference listener moved. Refresh and try again.".into());
+    }
+    let http = reqwest::Client::builder()
+        .tls_backend_native()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|_| "Could not start the HTTP client.")?;
+    let response = http
+        .get(format!("{base}/{}", Catalog::RELAY_PATH))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| "The local inference listener could not be reached.")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The local inference listener returned HTTP {}.",
+            response.status().as_u16()
+        ));
+    }
+    let catalog: Catalog = serde_json::from_value(
+        read_json(response)
+            .await
+            .map_err(|error| error.to_string())?,
+    )
+    .map_err(|_| "The local inference listener did not return a Cantrip model catalog.")?;
+    if !catalog.is_supported() {
+        return Err("Update Cantrip to use this version of the model catalog.".into());
+    }
+    Ok(catalog)
+}
+
 fn local_worker_url(runtime: &crate::ManagedRuntime) -> Option<String> {
     let local = runtime.local_worker.as_ref()?;
     let data = std::fs::read(local.data_directory.join(WORKER_ENDPOINT_FILE)).ok()?;
@@ -305,13 +376,13 @@ fn process_is_running(_pid: u32) -> bool {
 }
 
 impl Backend for Gateway {
-    async fn models(&self) -> Result<Vec<Model>, Error> {
+    async fn catalog(&self) -> Result<Catalog, Error> {
         let changes = self.sources.subscribe();
         let sources = changes.borrow().clone();
         let mut routes = stream::iter(
             sources
                 .into_iter()
-                .map(|connection| self.catalog(connection)),
+                .map(|connection| self.source_catalog(connection)),
         )
         .buffer_unordered(8)
         .filter_map(|result| async move { result.ok() })
@@ -324,12 +395,12 @@ impl Backend for Gateway {
             return Err(Error::unavailable());
         }
         qualify(&mut routes);
-        let models = routes.iter().map(|route| route.model.clone()).collect();
+        let models = routes.iter().map(|route| route.entry.clone()).collect();
         *self.routes.lock().unwrap() = routes
             .into_iter()
-            .map(|route| (route.model.id.clone(), route))
+            .map(|route| (route.entry.model.id.clone(), route))
             .collect();
-        Ok(models)
+        Ok(Catalog::new(models))
     }
 
     async fn infer(&self, mut request: InferenceRequest) -> Result<Response, Error> {
@@ -405,7 +476,7 @@ fn qualify(routes: &mut [Route]) {
         .iter_mut()
         .filter(|route| providers[&route.remote_id] > 1)
     {
-        route.model.id = format!("{}@{}", route.remote_id, route.connection.tag());
+        route.entry.model.id = format!("{}@{}", route.remote_id, route.connection.tag());
     }
 }
 
@@ -490,6 +561,7 @@ mod tests {
         routing::{get, post},
         Json, Router,
     };
+    use cantrip_inference_api::Model;
     use std::convert::Infallible;
 
     #[test]
@@ -499,18 +571,24 @@ mod tests {
                 url: url.into(),
                 account_id: Some("owner".into()),
             },
-            model: Model::new("openai", "fixture"),
+            entry: Model::new("openai", "fixture").into(),
             remote_id: "openai:fixture".into(),
         };
         let mut routes = [route("https://a.example"), route("https://b.example")];
         qualify(&mut routes);
-        let ids = [routes[0].model.id.clone(), routes[1].model.id.clone()];
+        let ids = [
+            routes[0].entry.model.id.clone(),
+            routes[1].entry.model.id.clone(),
+        ];
         assert_ne!(ids[0], ids[1]);
         assert!(!ids[0].contains("a.example"));
         routes.reverse();
         qualify(&mut routes);
         assert_eq!(
-            [routes[1].model.id.clone(), routes[0].model.id.clone()],
+            [
+                routes[1].entry.model.id.clone(),
+                routes[0].entry.model.id.clone()
+            ],
             ids
         );
     }
@@ -573,6 +651,16 @@ mod tests {
             .unwrap()
             .iter()
             .any(|model| model["id"] == key));
+        let catalog: Catalog = http
+            .get(format!("{base}/{}", Catalog::RELAY_PATH))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(catalog.is_supported());
+        assert_eq!(catalog.openai_list(), listing);
         let mut result = http
             .post(format!("{base}/responses"))
             .json(&json!({"model":key,"stream":true,"input":"fixture"}))

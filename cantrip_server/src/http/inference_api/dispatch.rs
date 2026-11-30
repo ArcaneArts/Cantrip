@@ -13,8 +13,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use cantrip_inference_api::{Error, InferenceRequest, MAX_RELAY_FRAME_BYTES, Model, Receipt};
+use cantrip_inference_api::{
+    Catalog, CatalogModel, Error, InferenceRequest, MAX_RELAY_FRAME_BYTES, Receipt,
+};
 use std::{
+    collections::BTreeMap,
     io,
     sync::{
         Arc,
@@ -52,16 +55,19 @@ pub(super) async fn available(
     Ok((connected, routes))
 }
 
-pub(super) async fn models(service: &AuthService, owner: &str) -> Result<Vec<Model>, Error> {
+pub(super) async fn catalog(service: &AuthService, owner: &str) -> Result<Catalog, Error> {
     let (connected, candidates) = available(service, owner).await?;
-    let mut models = candidates
-        .into_iter()
-        .filter(|candidate| candidate.select_worker(&connected, None).is_some())
-        .map(|candidate| candidate.model)
-        .collect::<Vec<_>>();
-    models.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    models.dedup_by(|a, b| a.id == b.id);
-    Ok(models)
+    let mut models = BTreeMap::<String, CatalogModel>::new();
+    for candidate in candidates {
+        if candidate.select_worker(&connected, None).is_some() {
+            let entry = candidate.catalog;
+            models
+                .entry(entry.model.id.clone())
+                .and_modify(|model| model.merge_route(&entry))
+                .or_insert(entry);
+        }
+    }
+    Ok(Catalog::new(models.into_values().collect()))
 }
 
 pub(super) async fn infer(
@@ -71,7 +77,7 @@ pub(super) async fn infer(
     request: InferenceRequest,
 ) -> Result<Response, Error> {
     let (connected, mut candidates) = available(&service, &owner).await?;
-    candidates.retain(|candidate| candidate.model.id == request.model);
+    candidates.retain(|candidate| candidate.catalog.model.id == request.model);
     if candidates.is_empty() {
         return Err(Error::missing_model());
     }
@@ -107,7 +113,7 @@ pub(super) async fn infer(
                     .await
                     .map_err(|_| Error::unavailable())?;
                 candidates.retain(|candidate| {
-                    candidate.model.id == request.model
+                    candidate.catalog.model.id == request.model
                         && candidate.select_worker(&connected, origin).is_some()
                 });
             }
