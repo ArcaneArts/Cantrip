@@ -12,7 +12,8 @@ export type CatalogModel = {
 };
 
 export type Catalog = { version: 1; models: CatalogModel[] };
-export type ExternalTool = "opencode" | "opencode-v1" | "pi";
+export type ExternalTool =
+  "opencode" | "opencode-v1" | "pi" | "deepseek-harness";
 
 export const inferenceKeyEnv = "CANTRIP_INFERENCE_API_KEY";
 const localPlaceholder = "cantrip-local";
@@ -24,6 +25,42 @@ export function externalToolConfig(
   hosted: boolean,
 ) {
   const models = catalog.models.filter((model) => model.protocols.length > 0);
+  if (tool === "deepseek-harness") {
+    const providers = Object.fromEntries(
+      [
+        {
+          id: "cantrip-chat",
+          displayName: "Cantrip Chat",
+          api: "openai-completions",
+          models: models.filter((model) => !needsResponses(model)),
+        },
+        {
+          id: "cantrip-responses",
+          displayName: "Cantrip Responses",
+          api: "openai-responses",
+          models: models.filter(needsResponses),
+        },
+      ]
+        .filter((item) => item.models.length > 0)
+        .map((item) => [
+          item.id,
+          {
+            displayName: item.displayName,
+            api: item.api,
+            baseURL: baseUrl,
+            apiKeyEnv: hosted ? inferenceKeyEnv : "CANTRIP_LOCAL_INFERENCE_KEY",
+            models: item.models.map((model) => ({
+              id: model.id,
+              name: model.display_name,
+              input: inputModalities(model),
+              contextWindow: model.context_window ?? undefined,
+              maxTokens: model.max_output_tokens ?? undefined,
+            })),
+          },
+        ]),
+    );
+    return [{ id: "llm-pi-ai", config: { providers } }];
+  }
   if (tool === "pi") {
     return {
       providers: {

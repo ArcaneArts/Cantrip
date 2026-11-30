@@ -33,6 +33,8 @@ pub(crate) enum Command {
         #[arg(long)]
         live: bool,
     },
+    /// Export a DeepSeek Harness Cordis profile patch.
+    DeepseekHarness(Endpoint),
     /// Print a Codex provider configuration or its static catalog.
     Codex {
         #[command(flatten)]
@@ -103,6 +105,14 @@ pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
                 format!("${KEY_VARIABLE}")
             };
             return print_configuration(&formats::pi(&catalog, base.as_str(), &key));
+        }
+        Command::DeepseekHarness(endpoint) => {
+            let (base, catalog, local) = configuration_catalog(endpoint)?;
+            return print_configuration(&formats::deepseek_harness(
+                &catalog,
+                base.as_str(),
+                (!local).then_some(KEY_VARIABLE),
+            ));
         }
         Command::Codex { endpoint, catalog } => return codex_setup(endpoint, catalog, json_output),
     };

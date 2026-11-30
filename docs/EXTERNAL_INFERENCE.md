@@ -139,3 +139,40 @@ Remove the Cantrip provider entry or extension to undo setup. Prior entries
 and the default selection stay in the tool’s existing configuration.
 
 [Pi models configuration](https://docs.pi.dev/latest/models-configuration) · [Pi provider refresh](https://docs.pi.dev/latest/custom-provider#supply-and-refresh-models)
+
+## DeepSeek Harness
+
+In DeepSeek Harness, open **Settings → Models → Add custom model API**.
+Enter Cantrip’s base URL, choose **OpenAI Chat Completions** for Chat models
+or **OpenAI Responses** for Responses models, then select **Fetch available
+models**. Choose the model IDs that support the selected API and save the
+provider. Cantrip’s model list shows each model’s known protocols.
+
+Supply the Cantrip server key for HTTPS. For a loopback connection, use
+`cantrip-local` if Harness requires a credential value.
+
+For headless use, export the profile patch in Cantrip Settings or run:
+
+```sh
+cantrip inference deepseek-harness --worker-data-dir /path/to/worker-profile
+```
+
+The export uses JSON syntax accepted by the Cordis YAML loader. Merge the
+`cantrip-chat` and `cantrip-responses` provider entries into the existing
+`llm-pi-ai` entry under `config.providers` in
+`$DSH_HOME/profiles/<profile>/cordis.patch.yml`. Each Cantrip provider has
+one protocol. Keep the other fields and providers in that entry because
+Cordis replaces the entire config of an overridden entry. If your patch
+has no `llm-pi-ai` entry, add the exported entry to the patch list.
+
+For the generated loopback profile, start Harness with the placeholder
+`CANTRIP_LOCAL_INFERENCE_KEY=cantrip-local`. For the generated HTTPS
+profile, provide the server key in `CANTRIP_INFERENCE_API_KEY`. Select the
+Cantrip model in Harness or set the headless profile’s
+`agent-default-model` provider and model explicitly. Use the full Cantrip
+model ID displayed in the export.
+
+Replace only the Cantrip entries to refresh the model list. Remove those
+entries to undo setup and restore your prior model selection.
+
+[DeepSeek Harness provider configuration](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)

@@ -296,7 +296,11 @@ function EndpointSetup({
         );
       }
       const name =
-        tool === "pi" ? "cantrip-pi-models.json" : `cantrip-${tool}.json`;
+        tool === "pi"
+          ? "cantrip-pi-models.json"
+          : tool === "deepseek-harness"
+            ? "cantrip-cordis.patch.yml"
+            : `cantrip-${tool}.json`;
       exportJson(
         name,
         externalToolConfig(tool, current, baseUrl, endpoint === "server"),
@@ -414,7 +418,7 @@ function EndpointSetup({
       </details>
       <details className="space-y-2 rounded-md border p-3 text-xs">
         <summary className="cursor-pointer font-medium">
-          OpenCode and Pi
+          OpenCode, Pi, and DeepSeek Harness
         </summary>
         <div className="flex flex-wrap items-center gap-2">
           <label className="font-medium" htmlFor={toolSelect}>
@@ -429,7 +433,8 @@ function EndpointSetup({
               if (
                 next === "opencode" ||
                 next === "opencode-v1" ||
-                next === "pi"
+                next === "pi" ||
+                next === "deepseek-harness"
               )
                 setTool(next);
             }}
@@ -437,6 +442,7 @@ function EndpointSetup({
             <option value="opencode">OpenCode 2</option>
             <option value="opencode-v1">OpenCode 1</option>
             <option value="pi">Pi</option>
+            <option value="deepseek-harness">DeepSeek Harness</option>
           </NativeSelect>
           <Button
             type="button"
@@ -467,10 +473,20 @@ function EndpointSetup({
         <p className="text-muted-foreground">
           {tool === "pi"
             ? "Add the Cantrip entry to Pi’s models.json, or load the extension for live discovery. Choose a Cantrip model in /model."
-            : "Add the Cantrip entry to opencode.json or opencode.jsonc. Open /models and choose a Cantrip model."}{" "}
+            : tool === "deepseek-harness"
+              ? "In Harness, open Settings → Models → Add custom model API. Use the base URL above and choose Fetch available models. For headless use, merge the Cantrip providers into the llm-pi-ai entry in cordis.patch.yml."
+              : "Add the Cantrip entry to opencode.json or opencode.jsonc. Open /models and choose a Cantrip model."}{" "}
           Export again after models or the endpoint change. Replace only the
           Cantrip entry when refreshing.
         </p>
+        {tool === "deepseek-harness" && endpoint !== "server" ? (
+          <p className="text-muted-foreground">
+            If Harness asks for a key, use <code>cantrip-local</code>. For
+            headless use, set{" "}
+            <code>CANTRIP_LOCAL_INFERENCE_KEY=cantrip-local</code> in Harness’s
+            environment.
+          </p>
+        ) : null}
         {endpoint === "server" ? (
           <p className="text-muted-foreground">
             Provide the server key through <code>{inferenceKeyEnv}</code> in the
