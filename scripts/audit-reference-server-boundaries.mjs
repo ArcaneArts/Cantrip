@@ -128,7 +128,7 @@ const REVIEWED_CONTRACT_DIGESTS = {
   liveResources:
     "08ae093282f7451cc3b9ff34413133d5a8fc51ad8a91b9b2f20463aba8747477",
   workerCommands:
-    "64e0da3c1e2daa0484c0ae30049c55823a103ed010867dbfd629a0ac327969e8",
+    "894888b35ddfedf8175c0f6469fba8df6540851b29f0ffe2af1c9f4c29403bb7",
   tunnelFrameKinds:
     "27d422d79d199318f4c3d662192f7b35dc1b878bc4f13c7dd5c58a5f2e7edae8",
 };
@@ -3786,6 +3786,12 @@ function workerCommandContentClassification(command) {
       classification: "intentionally-public-control-plane",
       rationale:
         "Owned account and server identifiers select a worker-local profile. The worker returns only sign-in status or removal confirmation.",
+    };
+  if (command === "claude-code.account.inspect")
+    return {
+      classification: "minimized-operational-metadata",
+      rationale:
+        "Owned server and account identifiers select a worker-local profile. The worker returns normalized model metadata or bounded subscription quota windows and retains the profile credentials locally.",
     };
   if (command === "chat.council-provider-retire")
     return {
