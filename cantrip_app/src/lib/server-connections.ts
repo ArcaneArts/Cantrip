@@ -177,6 +177,19 @@ function nextUpdatedAt(): number {
   return Math.max(Date.now(), state.updatedAt + 1);
 }
 
+function syncDesktopInferenceSources(): void {
+  if (!isTauri()) return;
+  const active = state.connections.find(({ id }) => id === state.activeId);
+  const connections = [
+    ...(active ? [active] : []),
+    ...state.connections.filter(({ id }) => id !== state.activeId),
+  ].map(({ url, accountId }) => ({ url, accountId }));
+  void invoke("sync_desktop_inference_sources", {
+    connections,
+    revision: state.updatedAt,
+  }).catch(() => undefined);
+}
+
 async function refreshServerConnections(): Promise<void> {
   const stored = newestStoredConnections(await readServerConnectionPayloads());
   if (!stored || stored.updatedAt <= state.updatedAt) return;
@@ -196,6 +209,7 @@ async function refreshServerConnections(): Promise<void> {
           : (local?.id ?? connections[0]?.id ?? ""),
     connections,
   };
+  syncDesktopInferenceSources();
   clientLogger.debug("Restored newer server connection state", {
     counts: { connections: connections.length },
     event: "server.connections.refreshed",
@@ -213,6 +227,7 @@ async function persist(): Promise<void> {
     ),
   };
   await writeServerConnectionPayload(JSON.stringify(remoteOnly));
+  syncDesktopInferenceSources();
 }
 
 export async function initializeServerConnections(): Promise<void> {
@@ -257,6 +272,7 @@ export async function initializeServerConnections(): Promise<void> {
     updatedAt: stored?.updatedAt ?? 0,
     version: 1,
   };
+  syncDesktopInferenceSources();
   clientLogger.info("Server connections initialized", {
     counts: {
       connections: connections.length,

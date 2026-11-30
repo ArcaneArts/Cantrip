@@ -13,6 +13,19 @@ use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
 pub const WORKER_PORT: u16 = 55660;
 pub const CLIENT_PORT: u16 = 55661;
+pub const WORKER_ENDPOINT_FILE: &str = "inference-api-listener.json";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct WorkerEndpoint {
+    pub pid: u32,
+    pub port: u16,
+}
+
+impl WorkerEndpoint {
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}/v1", self.port)
+    }
+}
 
 pub async fn bind_loopback(port: u16) -> io::Result<TcpListener> {
     match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {

@@ -11,6 +11,7 @@ import {
   scopedCapabilitiesByModel,
 } from "./model-operation-metadata";
 import { ProviderInferenceUsage } from "./provider-inference-usage";
+import { LocalInferenceEndpoints } from "./local-inference-endpoints";
 import { SettingsModelGrid } from "./settings-model-grid";
 import type {
   ModelOperation,
@@ -352,6 +353,7 @@ export function ModelsSettings({
             aria-label="General model settings"
             className="divide-y border-y"
           >
+            <LocalInferenceEndpoints />
             <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
               <div>
                 <p className="text-sm font-medium">

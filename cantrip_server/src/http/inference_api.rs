@@ -1,4 +1,5 @@
 //! Inference permissions share the existing Cantrip worker enrollment.
+mod desktop;
 mod dispatch;
 
 use super::middleware;
@@ -102,6 +103,7 @@ async fn worker_infer(
 
 pub(super) fn routes() -> Router<Arc<AuthService>> {
     Router::new()
+        .merge(desktop::routes())
         .route("/api/internal/inference/worker/models", get(worker_models))
         .route(
             "/api/internal/inference/worker/chat/completions",

@@ -18,8 +18,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cantrip_inference_api::{
-    Backend, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, Receipt, WORKER_PORT,
-    bind_loopback, provider_family, router, serve_loopback,
+    Backend, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, Receipt, WORKER_ENDPOINT_FILE,
+    WORKER_PORT, WorkerEndpoint, bind_loopback, provider_family, router, serve_loopback,
 };
 use cantrip_wire::{Value as WireValue, value::json as wire_json};
 use serde_json::Value;
@@ -66,7 +66,18 @@ impl Gateway {
         stop: watch::Receiver<bool>,
     ) -> anyhow::Result<JoinHandle<std::io::Result<()>>> {
         let listener = bind_loopback(WORKER_PORT).await?;
-        let base_url = format!("http://{}/v1", listener.local_addr()?);
+        let endpoint = WorkerEndpoint {
+            pid: std::process::id(),
+            port: listener.local_addr()?.port(),
+        };
+        let base_url = endpoint.base_url();
+        let directory = self.config.lock().unwrap().data_directory.clone();
+        let path = directory.join(WORKER_ENDPOINT_FILE);
+        if let Ok(mut file) = tempfile::NamedTempFile::new_in(&directory) {
+            if serde_json::to_writer(file.as_file_mut(), &endpoint).is_ok() {
+                let _ = file.persist(&path);
+            }
+        }
         logs.event(
             "info",
             "Worker inference API is listening",
@@ -74,11 +85,18 @@ impl Gateway {
                 "event":"worker.inference-api.listening","baseUrl":base_url
             }),
         );
-        Ok(tokio::spawn(serve_loopback(
-            listener,
-            router(self.clone()),
-            stop,
-        )))
+        let gateway = self.clone();
+        Ok(tokio::spawn(async move {
+            let result = serve_loopback(listener, router(gateway), stop).await;
+            if std::fs::read(&path)
+                .ok()
+                .and_then(|data| serde_json::from_slice::<WorkerEndpoint>(&data).ok())
+                .is_some_and(|record| record.pid == endpoint.pid && record.port == endpoint.port)
+            {
+                let _ = std::fs::remove_file(path);
+            }
+            result
+        }))
     }
 
     fn server(
