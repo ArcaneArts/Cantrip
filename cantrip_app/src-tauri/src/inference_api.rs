@@ -595,4 +595,35 @@ mod tests {
             task.abort();
         }
     }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated Cantrip server with the two inference fixture routes"]
+    async fn native_desktop_serves_live_worker_bound_and_portable_routes() {
+        let server = std::env::var("CANTRIP_INFERENCE_FIXTURE_SERVER").unwrap();
+        let cookies =
+            Arc::new(|_: Url| Box::pin(async { Ok(String::new()) }) as BoxFuture<'static, _>);
+        let gateway = Gateway::new(cookies).unwrap();
+        let http = gateway.http.clone();
+        gateway.sources.send_replace(vec![Connection {
+            url: server,
+            account_id: None,
+        }]);
+        let listener = bind_loopback(0).await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(serve_loopback(listener, router(gateway), stopped));
+        for (model, label) in [
+            ("compatible:fixture", "second"),
+            ("compatible:portable-fixture", "portable"),
+        ] {
+            let reply = http.post(format!("{base}/chat/completions"))
+                .json(&json!({"model":model,"messages":[{"role":"user","content":"Live desktop fixture"}]}))
+                .timeout(Duration::from_secs(10)).send().await.unwrap().error_for_status().unwrap();
+            let result: Value = reply.json().await.unwrap();
+            assert_eq!(result["model"], model);
+            assert_eq!(result["choices"][0]["message"]["content"], label);
+        }
+        stop.send_replace(true);
+        task.await.unwrap().unwrap();
+    }
 }

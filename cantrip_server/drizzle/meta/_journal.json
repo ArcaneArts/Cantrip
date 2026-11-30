@@ -2269,6 +2269,13 @@
       "when": 1796012400000,
       "tag": "0323_inference_api_account_selection",
       "breakpoints": true
+    },
+    {
+      "idx": 324,
+      "version": "7",
+      "when": 1796017500000,
+      "tag": "0324_inference_api_endpoint",
+      "breakpoints": true
     }
   ]
 }

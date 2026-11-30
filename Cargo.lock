@@ -846,6 +846,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cantrip-config",
+ "cantrip-crypto",
  "cantrip-framing",
  "cantrip-host",
  "cantrip-inference-api",
