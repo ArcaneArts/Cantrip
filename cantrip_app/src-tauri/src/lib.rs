@@ -1006,6 +1006,7 @@ pub fn run() {
             nbt_export::begin_nbt_export,
             inference_api::sync_desktop_inference_sources,
             inference_api::desktop_inference_urls,
+            inference_api::test_local_inference_endpoint,
             nbt_export::write_nbt_export,
             nbt_export::finish_nbt_export,
             nbt_export::cancel_nbt_export,

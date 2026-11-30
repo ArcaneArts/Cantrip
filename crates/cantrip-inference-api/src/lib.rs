@@ -7,7 +7,7 @@ pub use health::{AccountHealth, LimitKind, RateLimit, Receipt};
 pub use listener::{
     CLIENT_PORT, WORKER_ENDPOINT_FILE, WORKER_PORT, WorkerEndpoint, bind_loopback, serve_loopback,
 };
-pub use model::{Model, provider_family};
+pub use model::{Catalog, CatalogModel, Model, provider_family};
 
 use axum::{
     Json, Router, body,
@@ -35,7 +35,8 @@ pub fn rewrite_model_id(body: &mut Value, model: &str) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
     ChatCompletions,
     Responses,
@@ -220,7 +221,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub trait Backend: Clone + Send + Sync + 'static {
-    fn models(&self) -> impl Future<Output = Result<Vec<Model>, Error>> + Send;
+    fn catalog(&self) -> impl Future<Output = Result<Catalog, Error>> + Send;
     fn infer(
         &self,
         request: InferenceRequest,
@@ -230,16 +231,22 @@ pub trait Backend: Clone + Send + Sync + 'static {
 pub fn router<B: Backend>(backend: B) -> Router {
     Router::new()
         .route("/v1/models", get(models::<B>))
+        .route(Catalog::PUBLIC_PATH, get(catalog::<B>))
         .route("/v1/chat/completions", post(chat::<B>))
         .route("/v1/responses", post(responses::<B>))
         .with_state(backend)
 }
 
 async fn models<B: Backend>(State(backend): State<B>) -> Result<Json<Value>, Error> {
-    let mut models = backend.models().await?;
-    models.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    models.dedup_by(|a, b| a.id == b.id);
-    Ok(Json(json!({"object":"list","data":models})))
+    Ok(Json(backend.catalog().await?.openai_list()))
+}
+
+async fn catalog<B: Backend>(State(backend): State<B>) -> Result<Response, Error> {
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(backend.catalog().await?),
+    )
+        .into_response())
 }
 
 async fn chat<B: Backend>(State(backend): State<B>, request: Request) -> Result<Response, Error> {

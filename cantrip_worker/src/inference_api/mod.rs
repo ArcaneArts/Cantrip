@@ -18,8 +18,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cantrip_inference_api::{
-    Backend, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, Receipt, WORKER_ENDPOINT_FILE,
-    WORKER_PORT, WorkerEndpoint, bind_loopback, provider_family, router, serve_loopback,
+    Backend, Catalog, Error, InferenceRequest, MAX_RESPONSE_BYTES, Model, Receipt,
+    WORKER_ENDPOINT_FILE, WORKER_PORT, WorkerEndpoint, bind_loopback, provider_family, router,
+    serve_loopback,
 };
 use cantrip_wire::{Value as WireValue, value::json as wire_json};
 use serde_json::Value;
@@ -236,17 +237,25 @@ impl Drop for CancelOnDrop {
 }
 
 impl Backend for Gateway {
-    async fn models(&self) -> Result<Vec<Model>, Error> {
+    async fn catalog(&self) -> Result<Catalog, Error> {
         let binding = self
             .encryption
             .bound_identity()
             .map_err(|_| Error::unavailable())?;
-        let response = self
-            .server("models", reqwest::Method::GET)?
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|_| Error::unavailable())?;
+        let send = |path| async move {
+            self.server(path, reqwest::Method::GET)?
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await
+                .map_err(|_| Error::unavailable())
+        };
+        let response = send(Catalog::RELAY_PATH).await?;
+        let legacy = response.status() == StatusCode::NOT_FOUND;
+        let response = if legacy {
+            send("models").await?
+        } else {
+            response
+        };
         if !response.status().is_success() {
             return Err(Error::unavailable());
         }
@@ -254,7 +263,16 @@ impl Backend for Gateway {
         if self.encryption.bound_identity().ok().as_ref() != Some(&binding) {
             return Err(Error::unavailable());
         }
-        serde_json::from_value(result["data"].clone()).map_err(|_| Error::unavailable())
+        let catalog: Catalog = if legacy {
+            Catalog::from_openai_list(result)
+        } else {
+            serde_json::from_value(result)
+        }
+        .map_err(|_| Error::upstream())?;
+        if !catalog.is_supported() {
+            return Err(Error::upstream());
+        }
+        Ok(catalog)
     }
 
     async fn infer(&self, request: InferenceRequest) -> Result<Response, Error> {

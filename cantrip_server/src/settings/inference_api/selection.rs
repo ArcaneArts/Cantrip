@@ -125,7 +125,7 @@ impl SettingsRepository {
                  rate_limits=EXCLUDED.rate_limits
              WHERE inference_api_account_health.connection_revision != EXCLUDED.connection_revision
                 OR inference_api_account_health.observed_at_ms <= EXCLUDED.observed_at_ms",
-            &[&owner,&candidate.model.id,&candidate.provider_id(),&candidate.connection_revision,
+            &[&owner,&candidate.catalog.model.id,&candidate.provider_id(),&candidate.connection_revision,
                 &health.observed_at_ms,&health.retry_after_ms,&json!(health.rate_limits)],
         ).await?;
         Ok(())
@@ -187,7 +187,7 @@ mod tests {
             )
             .await?;
         let candidate = |provider: &str| Candidate {
-            model: Model::new("openai", "fixture"),
+            catalog: Model::new("openai", "fixture").into(),
             runtime: json!({}),
             connection_revision: 1,
             provider_id: provider.into(),
@@ -196,7 +196,7 @@ mod tests {
         };
         let accounts = vec![candidate("first"), candidate("second")];
         let repository = SettingsRepository::new(database.clone());
-        let model = &accounts[0].model.id;
+        let model = &accounts[0].catalog.model.id;
         assert_eq!(
             repository
                 .select_inference_api_account("owner", model, accounts.clone())

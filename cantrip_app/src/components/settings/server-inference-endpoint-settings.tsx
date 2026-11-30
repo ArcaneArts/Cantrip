@@ -34,7 +34,7 @@ async function statusRequest(
   return result.enabled;
 }
 
-async function loadKey(
+export async function loadInferenceEndpointKey(
   identity: ClientSessionIdentitySnapshot,
 ): Promise<string> {
   const result = await request(keyRoute, undefined, {
@@ -60,13 +60,35 @@ async function copyKey(identity: ClientSessionIdentitySnapshot): Promise<void> {
   if (typeof ClipboardItem !== "undefined" && clipboard.write) {
     return clipboard.write([
       new ClipboardItem({
-        "text/plain": loadKey(identity).then(
+        "text/plain": loadInferenceEndpointKey(identity).then(
           (key) => new Blob([key], { type: "text/plain" }),
         ),
       }),
     ]);
   }
-  return loadKey(identity).then((key) => clipboard.writeText(key));
+  return loadInferenceEndpointKey(identity).then((key) =>
+    clipboard.writeText(key),
+  );
+}
+
+function statusQueryKey(identity: ClientSessionIdentitySnapshot | null) {
+  return [
+    "server-inference-endpoint",
+    identity?.serverId,
+    identity?.userId,
+    identity?.incarnationId,
+  ];
+}
+
+export function useServerInferenceEndpointStatus(
+  identity: ClientSessionIdentitySnapshot | null,
+) {
+  return useQuery({
+    queryKey: statusQueryKey(identity),
+    queryFn: () => (identity ? statusRequest(identity) : false),
+    enabled: identity !== null,
+    retry: false,
+  });
 }
 
 export function ServerInferenceEndpointSettings() {
@@ -91,17 +113,8 @@ function EndpointControls({
   identity: ClientSessionIdentitySnapshot;
 }) {
   const client = useQueryClient();
-  const queryKey = [
-    "server-inference-endpoint",
-    identity.serverId,
-    identity.userId,
-    identity.incarnationId,
-  ];
-  const status = useQuery({
-    queryKey,
-    queryFn: () => statusRequest(identity),
-    retry: false,
-  });
+  const queryKey = statusQueryKey(identity);
+  const status = useServerInferenceEndpointStatus(identity);
   const [feedback, setFeedback] = useState("");
 
   const toggle = useMutation({

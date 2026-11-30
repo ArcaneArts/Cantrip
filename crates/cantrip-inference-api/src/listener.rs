@@ -88,7 +88,7 @@ pub async fn serve_loopback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Backend, InferenceRequest, Model, router};
+    use crate::{Backend, Catalog, InferenceRequest, Model, router};
     use axum::{Json, http::header::CONTENT_TYPE};
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -102,11 +102,8 @@ mod tests {
     struct Fixture;
 
     impl Backend for Fixture {
-        async fn models(&self) -> Result<Vec<Model>, Error> {
-            Ok(vec![
-                Model::new("openai", "sol"),
-                Model::new("openai", "sol"),
-            ])
+        async fn catalog(&self) -> Result<Catalog, Error> {
+            Ok(Catalog::new(vec![Model::new("openai", "sol").into()]))
         }
 
         async fn infer(&self, request: InferenceRequest) -> Result<Response, Error> {

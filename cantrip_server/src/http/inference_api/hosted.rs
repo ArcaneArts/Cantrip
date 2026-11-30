@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use cantrip_inference_api::{Error, HOP_HEADER, Operation, parse_http};
+use cantrip_inference_api::{Catalog, Error, HOP_HEADER, Operation, parse_http};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,7 +24,7 @@ const SETTINGS: &str = "/api/settings/inference-endpoint";
 const KEY: &str = "/api/settings/inference-endpoint/key";
 
 pub(in crate::http) fn is_public_route(path: &str) -> bool {
-    matches!(path, MODELS | CHAT | RESPONSES)
+    matches!(path, MODELS | Catalog::PUBLIC_PATH | CHAT | RESPONSES)
 }
 
 pub(in crate::http) fn requires_secure_transport(path: &str) -> bool {
@@ -92,8 +92,17 @@ async fn models(
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let owner = authenticate(&service, &headers).await?;
-    let models = dispatch::models(&service, &owner).await?;
-    Ok(reply(json!({"object":"list","data":models})))
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(reply(catalog.openai_list()))
+}
+
+async fn catalog(
+    State(service): State<Arc<AuthService>>,
+    headers: HeaderMap,
+) -> Result<Response, Error> {
+    let owner = authenticate(&service, &headers).await?;
+    let catalog = dispatch::catalog(&service, &owner).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(catalog)).into_response())
 }
 
 async fn chat(
@@ -196,6 +205,7 @@ async fn regenerate(
 pub(super) fn routes() -> Router<Arc<AuthService>> {
     Router::new()
         .route(MODELS, get(models))
+        .route(Catalog::PUBLIC_PATH, get(catalog))
         .route(CHAT, post(chat))
         .route(RESPONSES, post(responses))
         .route(SETTINGS, get(status).patch(toggle))

@@ -1,3 +1,5 @@
+mod inference;
+
 use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
@@ -59,6 +61,11 @@ impl ContextSelection {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Connect an external tool to a Cantrip inference endpoint.
+    Inference {
+        #[command(subcommand)]
+        command: inference::Command,
+    },
     /// Show the worker connection and inferred project context.
     Status,
     /// Inspect Cantrip from a running Council agent.
@@ -434,6 +441,7 @@ fn read_json_file(path: &PathBuf) -> Result<Value, String> {
 
 fn invocation(command: Command) -> Result<Invocation, String> {
     Ok(match command {
+        Command::Inference { .. } => return Err("Inference uses the endpoint directly.".into()),
         Command::Status => Invocation {
             command: "status",
             arguments: json!({}),
@@ -730,6 +738,15 @@ fn main() -> ExitCode {
         println!();
         return ExitCode::SUCCESS;
     };
+    if let Command::Inference { command } = command {
+        return match inference::run(command, cli.json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("cantrip: {message}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let invocation = match invocation(command) {
         Ok(invocation) => invocation,
         Err(message) => {
