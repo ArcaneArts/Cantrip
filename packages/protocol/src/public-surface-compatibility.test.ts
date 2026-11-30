@@ -1262,11 +1262,18 @@ describe("protocol public surface compatibility", () => {
         claudeCodeAccountCommands.includes(type),
       ),
     ).toEqual(claudeCodeAccountCommands);
+    const inferenceApiCommands = ["inference.api.run", "inference.api.cancel"];
+    expect(
+      currentAdvertisedCommandTypes.filter((type) =>
+        type.startsWith("inference.api."),
+      ),
+    ).toEqual(inferenceApiCommands);
     const advertisedCommandTypes = currentAdvertisedCommandTypes.filter(
       (type) =>
         !modelAndGoalCommands.includes(type) &&
         !councilCommands.includes(type) &&
-        !claudeCodeAccountCommands.includes(type),
+        !claudeCodeAccountCommands.includes(type) &&
+        !inferenceApiCommands.includes(type),
     );
     // Reviewed explicit cold recovery preserves every previous discriminator.
     expect(
@@ -1363,11 +1370,15 @@ describe("protocol public surface compatibility", () => {
     const advertisedEventTypes = workerEventSchema.options.map(
       (option) => option.shape.type.value,
     );
+    expect(
+      advertisedEventTypes.filter((type) => type.startsWith("inference.api.")),
+    ).toEqual(["inference.api.head", "inference.api.chunk"]);
     expect(advertisedEventTypes[0]).toBe("agent.council-provider-quota");
     const allEventTypes = advertisedEventTypes.filter(
       (type) =>
         type !== "agent.task-resumed" &&
-        type !== "agent.council-provider-quota",
+        type !== "agent.council-provider-quota" &&
+        !type.startsWith("inference.api."),
     );
     const advertisedNotificationTypes = workerNotificationSchema.options.map(
       (option) => option.shape.type.value,

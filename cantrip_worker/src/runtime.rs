@@ -241,15 +241,16 @@ async fn cycle(
     ));
 
     let (stop, stop_rx) = watch::channel(false);
-    let inference_api = match crate::inference_api::Gateway::start(
+    let inference_gateway = crate::inference_api::Gateway::new(
         configuration.clone(),
         encryption.clone(),
         codex.clone(),
-        logs,
-        stop_rx.clone(),
-    )
-    .await
-    {
+    )?;
+    let inference_commands = Arc::new(crate::inference_api::commands::Commands::new(
+        inference_gateway.clone(),
+        encryption.clone(),
+    ));
+    let inference_api = match inference_gateway.start(logs, stop_rx.clone()).await {
         Ok(listener) => Some(listener),
         Err(_) => {
             logs.event(
@@ -711,6 +712,33 @@ async fn cycle(
                 if kind == crate::model_operations::CANCEL {
                     let result = model_operations.cancel(command);
                     finish(&request, &worker, logs, &outgoing, began, &result);
+                    continue;
+                }
+                if kind == crate::inference_api::commands::CANCEL {
+                    let result = inference_commands.cancel(command);
+                    finish(&request, &worker, logs, &outgoing, began, &result);
+                    continue;
+                }
+                if kind == crate::inference_api::commands::RUN {
+                    let flight = match inference_commands.register(command) {
+                        Ok(flight) => flight,
+                        Err(error) => {
+                            finish(&request, &worker, logs, &outgoing, began, &Err(error));
+                            continue;
+                        }
+                    };
+                    let inference = inference_commands.clone();
+                    let signal = command_signal.clone();
+                    let outgoing = outgoing.clone();
+                    let logs = logs.clone();
+                    let worker = worker.clone();
+                    commands.spawn(async move {
+                        let result = inference.run(&request["command"], flight, signal, |event| {
+                            outgoing.send(json!({"kind":"event","requestId":request["requestId"],"event":event}))?;
+                            Ok(())
+                        }).await;
+                        finish(&request, &worker, &logs, &outgoing, began, &result);
+                    });
                     continue;
                 }
                 if kind == crate::codex::turn::provider_test::COMMAND {

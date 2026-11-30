@@ -2,7 +2,49 @@ use super::repository::SettingsRepository;
 use anyhow::Result;
 use cantrip_inference_api::{Model, provider_family};
 use serde_json::{Value, json};
-use url::Url;
+use url::{Host, Url};
+
+mod selection;
+
+#[derive(Clone)]
+pub(crate) struct Candidate {
+    pub model: Model,
+    pub runtime: Value,
+    pub connection_revision: i32,
+    provider_id: String,
+    worker_scoped: bool,
+    observed_workers: Vec<String>,
+}
+
+impl Candidate {
+    pub(crate) fn provider_id(&self) -> &str {
+        &self.provider_id
+    }
+
+    pub(crate) fn select_worker<'a>(
+        &self,
+        connected: &'a [String],
+        origin_worker: Option<&str>,
+    ) -> Option<&'a str> {
+        let eligible = |worker: &&String| {
+            !self.worker_scoped
+                || self.observed_workers.is_empty()
+                || self.observed_workers.contains(worker)
+        };
+        let origin = connected
+            .iter()
+            .find(|worker| Some(worker.as_str()) == origin_worker)
+            .filter(eligible);
+        let observed = connected
+            .iter()
+            .filter(eligible)
+            .find(|worker| self.observed_workers.contains(worker));
+        origin
+            .or(observed)
+            .or_else(|| connected.iter().find(eligible))
+            .map(String::as_str)
+    }
+}
 
 pub(crate) fn external_model(provider: &Value, model: &str) -> Option<Model> {
     let url = Url::parse(provider["base_url"].as_str()?).ok()?;
@@ -10,31 +52,46 @@ pub(crate) fn external_model(provider: &Value, model: &str) -> Option<Model> {
     Some(Model::new(family, model))
 }
 
+fn worker_scoped(kind: &str, url: &Url) -> bool {
+    kind != "openai-compatible"
+        || match url.host() {
+            Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+            Some(Host::Ipv6(ip)) => {
+                ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+            }
+            Some(Host::Domain(host)) => {
+                !host.contains('.') || host.ends_with(".local") || host.ends_with(".lan")
+            }
+            None => true,
+        }
+}
+
 impl SettingsRepository {
-    pub(crate) async fn inference_api_routes(
-        &self,
-        owner: &str,
-        worker: &str,
-    ) -> Result<Vec<(Model, Value)>> {
+    pub(crate) async fn inference_api_routes(&self, owner: &str) -> Result<Vec<Candidate>> {
         let rows = self.json_rows(
-            "SELECT jsonb_build_object('route',to_jsonb(r),'provider',to_jsonb(p),'profile',to_jsonb(m))
+            "SELECT jsonb_build_object('route',to_jsonb(r),'provider',to_jsonb(p),'profile',to_jsonb(m),
+              'observedWorkers', ARRAY(
+                 SELECT DISTINCT a.worker_id FROM provider_model_availability a
+                 JOIN provider_models c ON c.id=a.provider_model_id AND c.provider_id=p.id
+                 WHERE (c.id=r.provider_model_id OR (r.provider_model_id IS NULL AND c.native_model_id=r.model_name))
+                   AND a.worker_id IS NOT NULL AND a.state='available'
+              ))
              FROM model_profiles m
              JOIN model_routes r ON r.model_id=m.id
              JOIN model_providers p ON p.id=r.provider_id AND p.owner_id=$1
              WHERE m.owner_id=$1 AND m.operation='language' AND r.enabled
-             ORDER BY EXISTS(
-                 SELECT 1 FROM provider_model_availability a
-                 JOIN provider_models c ON c.id=a.provider_model_id AND c.provider_id=p.id
-                 WHERE (c.id=r.provider_model_id OR c.native_model_id=r.model_name)
-                   AND a.worker_id=$2 AND a.state='available'
-             ) DESC, r.position, r.id",
-            &[&owner, &worker],
+             ORDER BY r.position, r.id",
+            &[&owner],
         ).await?;
 
         Ok(rows.into_iter().filter_map(|row| {
             let (route, provider, profile) = (&row["route"], &row["provider"], &row["profile"]);
             let native = route["model_name"].as_str()?;
             let model = external_model(provider, native)?;
+            let url = Url::parse(provider["base_url"].as_str()?).ok()?;
+            let provider_id = provider["id"].as_str()?.to_owned();
+            let kind = provider["kind"].as_str()?;
+            let connection_revision = i32::try_from(provider["connection_revision"].as_i64()?).ok()?;
             let runtime = json!({
                 "routeId": route["id"],
                 "modelId": profile["id"],
@@ -51,7 +108,14 @@ impl SettingsRepository {
                     "inferenceCatalogCreatedRevision": provider["inference_catalog_created_revision"]
                 }
             });
-            Some((model, runtime))
+            Some(Candidate {
+                model,
+                runtime,
+                connection_revision,
+                provider_id,
+                worker_scoped: worker_scoped(kind, &url),
+                observed_workers: serde_json::from_value(row["observedWorkers"].clone()).ok()?,
+            })
         }).collect())
     }
 }

@@ -1,86 +1,114 @@
-//! Worker authentication is resolved against the owning Cantrip account.
-use super::middleware::{self, Context};
-use crate::{
-    auth::service::AuthService, settings::repository::SettingsRepository, workers::credentials,
-};
+//! Inference permissions share the existing Cantrip worker enrollment.
+mod dispatch;
+
+use super::middleware;
+use crate::{auth::service::AuthService, workers::credentials};
 use axum::{
-    Extension, Json, Router,
-    extract::{Query, State},
+    Json, Router,
+    extract::{Query, Request, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
-    routing::get,
+    response::Response,
+    routing::{get, post},
 };
-use cantrip_inference_api::Error;
+use cantrip_inference_api::{Error, Operation, parse_http};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct QueryInput {
+struct WorkerQuery {
     worker_id: String,
-    model: Option<String>,
 }
 
-async fn worker_models(
-    State(service): State<Arc<AuthService>>,
-    Extension(context): Extension<Arc<Context>>,
-    Query(input): Query<QueryInput>,
-    headers: HeaderMap,
-) -> Response {
-    let authorization = middleware::value(&headers, "authorization");
+async fn authenticate_worker(
+    service: &AuthService,
+    worker: &str,
+    headers: &HeaderMap,
+) -> Result<String, Error> {
+    let authorization = middleware::value(headers, "authorization");
     let authentication = credentials::authenticate(
         &service.workers.repository,
         &service.config,
         authorization.as_deref(),
-        &input.worker_id,
+        worker,
         "worker:agent-tools",
     )
-    .await;
-    let owner = match authentication {
-        Ok(Some(authentication)) => authentication.credential.owner_id,
-        Ok(None) => {
-            return Error::new(
-                StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "The worker is not authenticated.",
-            )
-            .into_response();
-        }
-        Err(cause) => return middleware::failure(&service, &context.id, &cause),
-    };
-    match service
+    .await
+    .map_err(|_| Error::unavailable())?
+    .ok_or_else(|| {
+        Error::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "The worker is not authenticated.",
+        )
+    })?;
+    let owner = authentication.credential.owner_id;
+    if service
         .workers
         .repository
-        .get_worker(&owner, &input.worker_id)
+        .get_worker(&owner, worker)
         .await
+        .map_err(|_| Error::unavailable())?
+        .is_none()
     {
-        Ok(Some(_)) => {}
-        Ok(None) => return Error::unavailable().into_response(),
-        Err(cause) => return middleware::failure(&service, &context.id, &cause),
+        return Err(Error::unavailable());
     }
+    Ok(owner)
+}
 
-    let repository = SettingsRepository::new(service.repository.database.clone());
-    let routes = match repository
-        .inference_api_routes(&owner, &input.worker_id)
-        .await
-    {
-        Ok(routes) => routes,
-        Err(cause) => return middleware::failure(&service, &context.id, &cause),
-    };
-    let response = match input.model.as_deref() {
-        Some(model) => match routes
-            .into_iter()
-            .find(|(candidate, _)| candidate.id == model)
-        {
-            Some((_, route)) => route,
-            None => return Error::missing_model().into_response(),
-        },
-        None => json!({"data": routes.into_iter().map(|(model, _)| model).collect::<Vec<_>>()}),
-    };
-    Json(response).into_response()
+async fn worker_models(
+    State(service): State<Arc<AuthService>>,
+    Query(input): Query<WorkerQuery>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Error> {
+    let owner = authenticate_worker(&service, &input.worker_id, &headers).await?;
+    let models = dispatch::models(&service, &owner).await?;
+    Ok(Json(json!({"object":"list","data":models})))
+}
+
+async fn worker_chat(
+    State(service): State<Arc<AuthService>>,
+    Query(input): Query<WorkerQuery>,
+    request: Request,
+) -> Result<Response, Error> {
+    worker_infer(
+        service,
+        &input.worker_id,
+        Operation::ChatCompletions,
+        request,
+    )
+    .await
+}
+
+async fn worker_responses(
+    State(service): State<Arc<AuthService>>,
+    Query(input): Query<WorkerQuery>,
+    request: Request,
+) -> Result<Response, Error> {
+    worker_infer(service, &input.worker_id, Operation::Responses, request).await
+}
+
+async fn worker_infer(
+    service: Arc<AuthService>,
+    worker: &str,
+    operation: Operation,
+    request: Request,
+) -> Result<Response, Error> {
+    let owner = authenticate_worker(&service, worker, request.headers()).await?;
+    let request = parse_http(operation, request).await?;
+    dispatch::infer(service, owner, Some(worker), request).await
 }
 
 pub(super) fn routes() -> Router<Arc<AuthService>> {
-    Router::new().route("/api/internal/inference/worker/models", get(worker_models))
+    Router::new()
+        .route("/api/internal/inference/worker/models", get(worker_models))
+        .route(
+            "/api/internal/inference/worker/chat/completions",
+            post(worker_chat),
+        )
+        .route(
+            "/api/internal/inference/worker/responses",
+            post(worker_responses),
+        )
 }
