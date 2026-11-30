@@ -36,6 +36,7 @@ mod desktop_update;
 mod desktop_window_placement;
 mod desktop_worker;
 mod direct_probe;
+mod inference_api;
 mod installation_storage;
 mod local_logs;
 mod nbt_export;
@@ -120,6 +121,9 @@ fn run_shutdown_once(complete: &Mutex<bool>, shutdown: impl FnOnce()) -> bool {
 pub(crate) fn shutdown_owned_runtime(app: &tauri::AppHandle) -> bool {
     let shutdown = app.state::<DesktopShutdownState>();
     run_shutdown_once(&shutdown.complete, || {
+        if let Some(inference) = app.try_state::<inference_api::Gateway>() {
+            inference.stop();
+        }
         app.state::<synthetic_build::SyntheticBuildCoordinator>()
             .cancel_active();
         app.state::<ProjectShareMounts>().cleanup();
@@ -1000,6 +1004,8 @@ pub fn run() {
     let builder = builder
         .invoke_handler(tauri::generate_handler![
             nbt_export::begin_nbt_export,
+            inference_api::sync_desktop_inference_sources,
+            inference_api::desktop_inference_urls,
             nbt_export::write_nbt_export,
             nbt_export::finish_nbt_export,
             nbt_export::cancel_nbt_export,
@@ -1117,6 +1123,14 @@ pub fn run() {
                 })),
             );
             app.manage(runtime);
+            #[cfg(desktop)]
+            match inference_api::Gateway::start(app.handle().clone()) {
+                Ok(gateway) => { app.manage(gateway); }
+                Err(_) => app.state::<local_logs::LocalServiceLogs>().runtime_event(
+                    "warn", "Desktop inference API could not start",
+                    Some(json!({"event":"desktop.inference-api.unavailable"})),
+                ),
+            }
             app.manage(desktop_quit::DesktopQuit::default());
             app.manage(desktop_workers);
             app.manage(ProjectShareMounts::default());

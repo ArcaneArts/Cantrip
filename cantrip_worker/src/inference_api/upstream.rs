@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use bytes::Bytes;
 use cantrip_inference_api::{
-    Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation, Receipt,
+    Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation, Receipt, rewrite_model_id,
 };
 use serde_json::{Value, json};
 use std::{
@@ -135,7 +135,7 @@ impl Call {
                         return Err(Error::upstream());
                     }
                     settle(&receipt, &body);
-                    rewrite_model(&mut body, &self.model);
+                    rewrite_model_id(&mut body, &self.model);
                     Ok(Head::Json(Bytes::from(body.to_string())))
                 });
             let _ = started.send(result);
@@ -210,17 +210,6 @@ fn upstream_error(status: StatusCode) -> Error {
     }
 }
 
-fn rewrite_model(body: &mut Value, model: &str) {
-    for field in ["model", "model_id"] {
-        if body.get(field).is_some() {
-            body[field] = json!(model);
-        }
-        if body["response"].get(field).is_some() {
-            body["response"][field] = json!(model);
-        }
-    }
-}
-
 fn settle(receipt: &Mutex<Receipt>, body: &Value) {
     let mut receipt = receipt.lock().unwrap();
     record_usage(&mut receipt, body);
@@ -290,7 +279,7 @@ async fn stream(
                     .iter()
                     .any(|choice| !choice["finish_reason"].is_null())
             });
-        rewrite_model(&mut body, model);
+        rewrite_model_id(&mut body, model);
         if operation == Operation::ChatCompletions
             && !show_usage
             && body["choices"].as_array().is_some_and(Vec::is_empty)

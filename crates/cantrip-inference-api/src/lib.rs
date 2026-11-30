@@ -4,7 +4,9 @@ mod listener;
 mod model;
 
 pub use health::{AccountHealth, LimitKind, RateLimit, Receipt};
-pub use listener::{CLIENT_PORT, WORKER_PORT, bind_loopback, serve_loopback};
+pub use listener::{
+    CLIENT_PORT, WORKER_ENDPOINT_FILE, WORKER_PORT, WorkerEndpoint, bind_loopback, serve_loopback,
+};
 pub use model::{Model, provider_family};
 
 use axum::{
@@ -21,6 +23,17 @@ pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RELAY_FRAME_BYTES: usize = 32 * 1024;
 pub const HOP_HEADER: &str = "cantrip-inference-hop";
+
+pub fn rewrite_model_id(body: &mut Value, model: &str) {
+    for field in ["model", "model_id"] {
+        if body.get(field).is_some() {
+            body[field] = json!(model);
+        }
+        if body["response"].get(field).is_some() {
+            body["response"][field] = json!(model);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
