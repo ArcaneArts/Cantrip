@@ -1,6 +1,8 @@
 use super::repository::SettingsRepository;
 use anyhow::Result;
-use cantrip_inference_api::{CatalogModel, Model, Operation, provider_family};
+use cantrip_inference_api::{
+    CatalogModel, Model, Operation, chat_completions_contract, provider_family,
+};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
@@ -130,12 +132,10 @@ fn catalog_model(model: Model, native: &str, metadata: &Value) -> CatalogModel {
         .as_str()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(native);
-    let protocols = match model.owned_by.as_str() {
-        "openai" | "xai" => vec![Operation::ChatCompletions, Operation::Responses],
-        "ollama" | "lm-studio" | "llama-cpp" | "vllm" | "openrouter" => {
-            vec![Operation::ChatCompletions]
-        }
-        _ => Vec::new(),
+    let protocols = if chat_completions_contract(&model.owned_by) {
+        vec![Operation::ChatCompletions, Operation::Responses]
+    } else {
+        Vec::new()
     };
     let mut entry = CatalogModel::new(model, name.to_owned());
     entry.protocols = protocols;

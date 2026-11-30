@@ -1,7 +1,9 @@
+use super::responses_bridge;
 use axum::http::StatusCode;
 use bytes::Bytes;
 use cantrip_inference_api::{
-    Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation, Receipt, rewrite_model_id,
+    Error, HOP_HEADER, InferenceRequest, MAX_RESPONSE_BYTES, Operation, Receipt,
+    chat_completions_contract, rewrite_model_id,
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +20,7 @@ pub(super) enum Head {
 
 pub(super) struct Call {
     request: reqwest::RequestBuilder,
+    fallback: Option<Result<(reqwest::RequestBuilder, responses_bridge::ToolAliases), Error>>,
     operation: Operation,
     model: String,
     stream: bool,
@@ -29,16 +32,11 @@ impl Call {
         client: &reqwest::Client,
         route: &Value,
         mut input: InferenceRequest,
-        mut base: Url,
+        base: Url,
         native: &str,
         family: &str,
         key: Option<&str>,
     ) -> Result<Self, Error> {
-        let mut path = base.path_segments_mut().map_err(|_| Error::unavailable())?;
-        path.pop_if_empty()
-            .extend(input.operation.path().split('/'));
-        drop(path);
-
         let body = input
             .body
             .as_object_mut()
@@ -66,24 +64,34 @@ impl Call {
             body.insert("store".into(), json!(false));
         }
 
-        let mut request = client
-            .post(base)
-            .header("content-type", "application/json")
-            .header(
-                "accept",
-                if input.stream {
-                    "text/event-stream"
-                } else {
-                    "application/json"
-                },
-            )
-            .header(HOP_HEADER, "1")
-            .body(input.body.to_string());
-        if let Some(key) = key.filter(|key| !key.is_empty()) {
-            request = request.bearer_auth(key);
-        }
+        let request = request(
+            client,
+            base.clone(),
+            input.operation,
+            &input.body,
+            input.stream,
+            key,
+        )?;
+        let fallback = (input.operation == Operation::Responses
+            && chat_completions_contract(family))
+        .then(|| {
+            let mut chat = responses_bridge::translate(&input.body)?;
+            if family == "openai" && input.stream {
+                chat.body["stream_options"] = json!({"include_usage":true});
+            }
+            let request = self::request(
+                client,
+                base,
+                Operation::ChatCompletions,
+                &chat.body,
+                input.stream,
+                key,
+            )?;
+            Ok((request, chat.aliases))
+        });
         Ok(Self {
             request,
+            fallback,
             operation: input.operation,
             model: input.model,
             stream: input.stream,
@@ -98,7 +106,23 @@ impl Call {
         receipt: Arc<Mutex<Receipt>>,
     ) -> io::Result<()> {
         let upstream = async {
-            let response = self.request.send().await.map_err(|_| Error::upstream())?;
+            let mut response = self.request.send().await.map_err(|_| Error::upstream())?;
+            let native_status = response.status();
+            let translated = self.fallback.is_some()
+                && matches!(
+                    native_status,
+                    StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_IMPLEMENTED
+                );
+            let aliases = if translated && let Some(fallback) = self.fallback {
+                let (fallback, aliases) = fallback?;
+                drop(response);
+                response = fallback.send().await.map_err(|_| Error::upstream())?;
+                Some(aliases)
+            } else {
+                None
+            };
             receipt.lock().unwrap().health = super::health::observe(&response);
             if !response.status().is_success() {
                 return Err(upstream_error(response.status()));
@@ -112,10 +136,10 @@ impl Call {
             {
                 return Err(Error::upstream());
             }
-            Ok(response)
+            Ok((response, aliases))
         }
         .await;
-        let response = match upstream {
+        let (response, aliases) = match upstream {
             Ok(response) => response,
             Err(error) => {
                 let _ = started.send(Err(error));
@@ -127,6 +151,13 @@ impl Call {
             let result = read_json(response, MAX_RESPONSE_BYTES)
                 .await
                 .and_then(|mut body| {
+                    if let Some(aliases) = aliases {
+                        let mut output = responses_bridge::Output::new(&self.model, aliases);
+                        output.read(&body, false)?;
+                        let (translated, _) = output.complete()?;
+                        settle(&receipt, &body);
+                        return Ok(Head::Json(Bytes::from(translated.to_string())));
+                    }
                     let expected = match self.operation {
                         Operation::ChatCompletions => "choices",
                         Operation::Responses => "output",
@@ -145,16 +176,20 @@ impl Call {
         if started.send(Ok(Head::Stream)).is_err() {
             return Ok(());
         }
-        if let Err(error) = stream(
-            response,
-            &items,
-            &self.model,
-            self.operation,
-            &receipt,
-            self.show_usage,
-        )
-        .await
-        {
+        let result = if let Some(aliases) = aliases {
+            bridge_stream(response, &items, &self.model, &receipt, aliases).await
+        } else {
+            stream(
+                response,
+                &items,
+                &self.model,
+                self.operation,
+                &receipt,
+                self.show_usage,
+            )
+            .await
+        };
+        if let Err(error) = result {
             let event = match self.operation {
                 Operation::ChatCompletions => error.body(),
                 Operation::Responses => json!({
@@ -166,6 +201,87 @@ impl Call {
         }
         Ok(())
     }
+}
+
+fn request(
+    client: &reqwest::Client,
+    mut base: Url,
+    operation: Operation,
+    body: &Value,
+    stream: bool,
+    key: Option<&str>,
+) -> Result<reqwest::RequestBuilder, Error> {
+    base.path_segments_mut()
+        .map_err(|_| Error::unavailable())?
+        .pop_if_empty()
+        .extend(operation.path().split('/'));
+    let request = client
+        .post(base)
+        .header("content-type", "application/json")
+        .header(
+            "accept",
+            if stream {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        )
+        .header(HOP_HEADER, "1")
+        .body(body.to_string());
+    Ok(match key.filter(|key| !key.is_empty()) {
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    })
+}
+
+async fn bridge_stream(
+    response: reqwest::Response,
+    items: &mpsc::Sender<io::Result<Bytes>>,
+    model: &str,
+    receipt: &Mutex<Receipt>,
+    aliases: responses_bridge::ToolAliases,
+) -> Result<(), Error> {
+    let mut events = Events {
+        response,
+        buffer: Vec::new(),
+        data: Vec::new(),
+    };
+    let mut output = responses_bridge::Output::new(model, aliases);
+    if items
+        .send(Ok(frame(Operation::Responses, &output.started(), None)))
+        .await
+        .is_err()
+    {
+        return Ok(());
+    }
+    while let Some(payload) = events.next().await? {
+        if payload == b"[DONE]" {
+            break;
+        }
+        let chunk: Value = serde_json::from_slice(&payload).map_err(|_| Error::upstream())?;
+        record_usage(&mut receipt.lock().unwrap(), &chunk);
+        for event in output.read(&chunk, true)? {
+            if items
+                .send(Ok(frame(Operation::Responses, &event, None)))
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+        }
+    }
+    let (_, final_events) = output.complete()?;
+    receipt.lock().unwrap().completed = true;
+    for event in final_events {
+        if items
+            .send(Ok(frame(Operation::Responses, &event, None)))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn read_json(
@@ -369,6 +485,87 @@ mod tests {
         assert_eq!(result["model"], "openai:sol");
         assert_eq!(result["usage"]["total_tokens"], 14);
         provider.abort();
+    }
+
+    #[tokio::test]
+    async fn responses_fallback_preserves_streamed_calls_and_follow_up_results() {
+        let handler = Router::new().route("/v1/chat/completions", post(
+            |headers: HeaderMap, Json(input): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-key");
+                assert_eq!(input["model"], "sol");
+                if input["stream"] == true {
+                    assert_eq!(input["tools"][0]["function"]["name"], "read");
+                    let chunks = [
+                        json!({"choices":[{"delta":{"content":"Reading "},"finish_reason":null}]}),
+                        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\"name\":"}}]},"finish_reason":null}]}),
+                        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"file\"}"}}]},"finish_reason":"tool_calls"}]}),
+                        json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}),
+                    ];
+                    let mut body = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect::<String>();
+                    body.push_str("data: [DONE]\n\n");
+                    return ([("content-type", "text/event-stream")], body).into_response();
+                }
+                assert_eq!(input["messages"][1]["tool_calls"][0]["id"], "call_1");
+                assert_eq!(input["messages"][2]["tool_call_id"], "call_1");
+                assert_eq!(input["messages"][2]["content"], "contents");
+                Json(json!({"choices":[{"message":{"content":"Done"},"finish_reason":"stop"}]})).into_response()
+            }
+        ));
+        let input = json!({
+            "model":"openai:sol", "input":"read the file", "stream":true,
+            "tools":[{"type":"function","name":"read","parameters":{"type":"object"}}]
+        });
+        let (call, provider) =
+            exchange("responses", handler.clone(), Operation::Responses, input).await;
+        let (send, head) = oneshot::channel();
+        let (items, mut events) = mpsc::channel(16);
+        let receipt = Arc::new(Mutex::new(Receipt::default()));
+        call.relay(send, items, receipt.clone()).await.unwrap();
+        assert!(matches!(head.await.unwrap().unwrap(), Head::Stream));
+        let mut terminal = Value::Null;
+        while let Some(frame) = events.recv().await {
+            let frame = frame.unwrap();
+            let text = std::str::from_utf8(&frame).unwrap();
+            let (_, data) = text.split_once("\ndata: ").unwrap();
+            let data: Value = serde_json::from_str(data).unwrap();
+            if data["type"] == "response.completed" {
+                terminal = data["response"].clone();
+            }
+        }
+        assert!(receipt.lock().unwrap().completed);
+        assert_eq!(
+            receipt.lock().unwrap().usage.as_ref().unwrap()["total_tokens"],
+            15
+        );
+        assert_eq!(terminal["model"], "openai:sol");
+        assert_eq!(terminal["output"][0]["content"][0]["text"], "Reading ");
+        let mut tool_call = terminal["output"][1].clone();
+        assert_eq!(tool_call["call_id"], "call_1");
+        assert_eq!(tool_call["arguments"], r#"{"name":"file"}"#);
+        tool_call.as_object_mut().unwrap().remove("status");
+
+        let input = json!({"model":"openai:sol","input":[
+            {"role":"user","content":"read the file"},
+            tool_call,
+            {"type":"function_call_output","call_id":"call_1","output":"contents"}
+        ]});
+        let (follow_up, second_provider) =
+            exchange("responses", handler, Operation::Responses, input).await;
+        let (send, head) = oneshot::channel();
+        let (items, _) = mpsc::channel(1);
+        follow_up
+            .relay(send, items, Arc::new(Mutex::new(Receipt::default())))
+            .await
+            .unwrap();
+        let Head::Json(body) = head.await.unwrap().unwrap() else {
+            panic!("Expected JSON reply");
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["output"][0]["content"][0]["text"],
+            "Done"
+        );
+        provider.abort();
+        second_provider.abort();
     }
 
     #[tokio::test]

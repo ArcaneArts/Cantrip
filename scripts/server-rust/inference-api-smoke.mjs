@@ -10,6 +10,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { fixtureEnvironment, startServer } from "./process.mjs";
+import { verifyCodexClient } from "./codex-inference-client.mjs";
 import {
   generateAccountMasterKey,
   generateHpkeKeyPair,
@@ -24,6 +25,7 @@ const { values } = parseArgs({
     codex: { type: "string" },
     cli: { type: "string" },
     "desktop-test": { type: "string" },
+    "stock-codex": { type: "string" },
   },
 });
 assert.ok(
@@ -176,6 +178,133 @@ async function provider(label, remaining, model = "fixture") {
     url: "http://127.0.0.1:" + listener.address().port + "/v1",
     count: () => requests,
     cancellation,
+  };
+}
+
+async function stockCodexProvider() {
+  const native = "cantrip-codex-fixture";
+  let toolCalls = 0;
+  let toolOutputs = 0;
+  let responsesAttempts = 0;
+  let selectedTool;
+  let cancelled;
+  const upstreamClosed = new Promise((resolve) => {
+    cancelled = resolve;
+  });
+  const listener = createServer(async (request, response) => {
+    const content = {
+      id: native,
+      key: native,
+      type: "llm",
+      display_name: "Cantrip Codex Fixture",
+      supports_tool_calling: true,
+      context_length: 16_384,
+      capabilities: { trained_for_tool_use: true },
+    };
+    if (request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [content], models: [content] }));
+      return;
+    }
+    if (request.url === "/v1/responses") {
+      responsesAttempts++;
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    if (request.url !== "/v1/chat/completions") {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    const parts = [];
+    for await (const chunk of request) parts.push(chunk);
+    const input = JSON.parse(Buffer.concat(parts));
+    assert.equal(input.model, native);
+    const payload = (content, tool) => ({
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content,
+            ...(tool ? { tool_calls: [tool] } : {}),
+          },
+          finish_reason: tool ? "tool_calls" : "stop",
+        },
+      ],
+      usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+    });
+    let result;
+    if (JSON.stringify(input.messages.at(-1)).includes("fixture-cancel")) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "waiting" } }] })}\n\n`,
+      );
+      response.on("close", cancelled);
+      return;
+    }
+    const tool = input.tools?.find((tool) =>
+      tool.function?.name.startsWith("ctns_lookup_fixture_"),
+    );
+    if (input.messages.at(-1).role === "tool") {
+      assert.match(input.messages.at(-1).content, /fixture tool output/);
+      assert.equal(input.messages.at(-1).tool_call_id, "call_fixture");
+      assert.ok(
+        input.messages.some((message) =>
+          message.tool_calls?.some(
+            (call) =>
+              call.function.name === selectedTool && call.id === "call_fixture",
+          ),
+        ),
+      );
+      toolOutputs++;
+      result = payload("fixture done");
+    } else if (!toolCalls && tool) {
+      toolCalls++;
+      selectedTool = tool.function.name;
+      result = payload(null, {
+        id: "call_fixture",
+        type: "function",
+        function: { name: selectedTool, arguments: "{}" },
+      });
+    } else {
+      result = payload("fixture compaction summary");
+    }
+    if (!input.stream) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(result));
+      return;
+    }
+    const choice = result.choices[0];
+    const delta = { ...choice.message };
+    if (delta.tool_calls)
+      delta.tool_calls = delta.tool_calls.map((tool, index) => ({
+        ...tool,
+        index,
+      }));
+    const events = [
+      { choices: [{ index: 0, delta, finish_reason: choice.finish_reason }] },
+      { choices: [], usage: result.usage },
+    ];
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") +
+        "data: [DONE]\n\n",
+    );
+  });
+  endpoints.push(listener);
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  return {
+    native,
+    url: `http://127.0.0.1:${listener.address().port}/v1`,
+    upstreamClosed,
+    assertUsed() {
+      assert.ok(responsesAttempts >= 4);
+      assert.equal(toolCalls, 1);
+      assert.equal(toolOutputs, 1);
+    },
   };
 }
 
@@ -604,6 +733,41 @@ try {
   assert.ok(removed.ok, "Could not remove the model refresh fixture");
   assert.ok(!(await refreshedModels()).some(({ id }) => id === refreshModel));
 
+  if (executables["stock-codex"]) {
+    const fixture = await stockCodexProvider();
+    const id = randomUUID();
+    await request(
+      server.origin,
+      "/api/settings/providers",
+      {
+        id,
+        name: "Codex fixture",
+        kind: "lm-studio",
+        baseUrl: fixture.url,
+        initialAccount: null,
+      },
+      201,
+    );
+    await request(
+      server.origin,
+      "/api/settings/models",
+      {
+        name: "Codex fixture",
+        operation: "language",
+        routes: [{ providerId: id, modelName: fixture.native }],
+      },
+      201,
+    );
+    await verifyCodexClient({
+      cli: executables.cli,
+      codex: executables["stock-codex"],
+      base: workers[0] + "/v1",
+      directory: path.join(dir, "stock-codex"),
+      model: `lm-studio:${fixture.native}`,
+      upstreamClosed: fixture.upstreamClosed,
+    });
+    fixture.assertUsed();
+  }
   const port = new URL(server.origin).port;
   await server.close();
   server = await startServer(
@@ -633,6 +797,7 @@ try {
       desktopDispatch: true,
       modelCatalogRefresh: true,
       workerCliDiscovery: true,
+      stockCodexTransport: Boolean(executables["stock-codex"]),
       hostedKeyLifecycle: true,
       remoteTlsEnforced: true,
     }),

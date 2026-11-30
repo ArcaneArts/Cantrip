@@ -1,6 +1,7 @@
 //! The worker opens only the runtime credential for an owner-authorized route.
 pub(crate) mod commands;
 mod health;
+mod responses_bridge;
 mod upstream;
 
 use crate::{

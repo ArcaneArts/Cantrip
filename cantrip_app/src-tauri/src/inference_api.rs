@@ -6,7 +6,8 @@ use axum::{
 };
 use cantrip_inference_api::{
     bind_loopback, rewrite_model_id, router, serve_loopback, Backend, Catalog, CatalogModel, Error,
-    InferenceRequest, WorkerEndpoint, CLIENT_PORT, MAX_RESPONSE_BYTES, WORKER_ENDPOINT_FILE,
+    InferenceRequest, WorkerEndpoint, CLIENT_PORT, CODEX_CATALOG_PATH, MAX_RESPONSE_BYTES,
+    WORKER_ENDPOINT_FILE,
 };
 use futures_util::{future::BoxFuture, stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -295,12 +296,20 @@ pub(crate) enum LocalEndpoint {
     Worker,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CatalogDocument {
+    Cantrip,
+    Codex,
+}
+
 #[tauri::command]
 pub(crate) async fn test_local_inference_endpoint(
     app: AppHandle,
     endpoint: LocalEndpoint,
     base_url: String,
-) -> Result<Catalog, String> {
+    document: CatalogDocument,
+) -> Result<Value, String> {
     let urls = desktop_inference_urls(app.clone());
     let base = urls
         .and_then(|urls| match endpoint {
@@ -317,8 +326,15 @@ pub(crate) async fn test_local_inference_endpoint(
         .no_proxy()
         .build()
         .map_err(|_| "Could not start the HTTP client.")?;
+    let path = match document {
+        CatalogDocument::Cantrip => Catalog::PUBLIC_PATH,
+        CatalogDocument::Codex => CODEX_CATALOG_PATH,
+    };
+    let url = Url::parse(&base)
+        .and_then(|base| base.join(path))
+        .map_err(|_| "The local inference listener URL is invalid.")?;
     let response = http
-        .get(format!("{base}/{}", Catalog::RELAY_PATH))
+        .get(url)
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -329,16 +345,7 @@ pub(crate) async fn test_local_inference_endpoint(
             response.status().as_u16()
         ));
     }
-    let catalog: Catalog = serde_json::from_value(
-        read_json(response)
-            .await
-            .map_err(|error| error.to_string())?,
-    )
-    .map_err(|_| "The local inference listener did not return a Cantrip model catalog.")?;
-    if !catalog.is_supported() {
-        return Err("Update Cantrip to use this version of the model catalog.".into());
-    }
-    Ok(catalog)
+    read_json(response).await.map_err(|error| error.to_string())
 }
 
 fn local_worker_url(runtime: &crate::ManagedRuntime) -> Option<String> {

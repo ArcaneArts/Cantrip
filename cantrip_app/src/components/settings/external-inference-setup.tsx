@@ -33,6 +33,11 @@ type CatalogModel = {
 };
 
 type Catalog = { version: 1; models: CatalogModel[] };
+type CatalogDocument = "cantrip" | "codex";
+const catalogPaths: Record<CatalogDocument, string> = {
+  cantrip: "/cantrip/models",
+  codex: "/cantrip/codex-models",
+};
 const endpointLabels: Record<Endpoint, string> = {
   desktop: "This desktop app",
   worker: "Local worker",
@@ -145,15 +150,17 @@ export function ExternalInferenceSetup() {
   );
 }
 
-async function testConnection(
+async function fetchCatalog(
   endpoint: Endpoint,
   baseUrl: string,
   identity: ClientSessionIdentitySnapshot | null,
-): Promise<Catalog> {
+  document: CatalogDocument,
+): Promise<unknown> {
   if (endpoint !== "server") {
-    return invoke<Catalog>("test_local_inference_endpoint", {
+    return invoke("test_local_inference_endpoint", {
       endpoint,
       baseUrl,
+      document,
     });
   }
   if (!identity || baseUrl !== `${identity.serverUrl}/v1`) {
@@ -163,7 +170,7 @@ async function testConnection(
   if (!clientSessionIdentityMatches(identity)) {
     throw new Error("The server connection changed. Select it again.");
   }
-  const response = await fetch(`${baseUrl}/cantrip/models`, {
+  const response = await fetch(`${baseUrl}${catalogPaths[document]}`, {
     headers: { Authorization: `Bearer ${key}` },
     credentials: "omit",
     redirect: "error",
@@ -175,35 +182,22 @@ async function testConnection(
       `The server inference endpoint returned HTTP ${response.status}.`,
     );
   }
-  const result: Catalog = await response.json();
-  if (
-    !clientSessionIdentityMatches(identity) ||
-    result.version !== 1 ||
-    !Array.isArray(result.models)
-  ) {
-    throw new Error(
-      "The server did not return a current Cantrip model catalog.",
-    );
+  const result: unknown = await response.json();
+  if (!clientSessionIdentityMatches(identity)) {
+    throw new Error("The server connection changed. Select it again.");
   }
   return result;
 }
 
-function exportCatalog(
-  baseUrl: string,
-  credentialEnv: string | null,
-  catalog: Catalog,
-) {
+function exportJson(name: string, value: unknown) {
   const url = URL.createObjectURL(
-    new Blob(
-      [JSON.stringify({ baseUrl, credentialEnv, catalog }, null, 2) + "\n"],
-      {
-        type: "application/json",
-      },
-    ),
+    new Blob([JSON.stringify(value, null, 2) + "\n"], {
+      type: "application/json",
+    }),
   );
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = "cantrip-inference.json";
+  anchor.download = name;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
@@ -226,7 +220,18 @@ function EndpointSetup({
     setFeedback("");
     setCatalog(null);
     try {
-      setCatalog(await testConnection(endpoint, baseUrl, identity));
+      const result = (await fetchCatalog(
+        endpoint,
+        baseUrl,
+        identity,
+        "cantrip",
+      )) as Catalog;
+      if (result?.version !== 1 || !Array.isArray(result.models)) {
+        throw new Error(
+          "The endpoint did not return a current Cantrip model catalog.",
+        );
+      }
+      setCatalog(result);
     } catch (error) {
       setFeedback(
         typeof error === "string"
@@ -234,6 +239,37 @@ function EndpointSetup({
           : error instanceof Error
             ? error.message
             : "The inference endpoint could not be reached.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const codexCatalogUrl = `${baseUrl}${catalogPaths.codex}`;
+
+  async function exportCodex() {
+    setPending(true);
+    setFeedback("");
+    try {
+      const result = (await fetchCatalog(
+        endpoint,
+        baseUrl,
+        identity,
+        "codex",
+      )) as { models?: unknown[] };
+      if (!Array.isArray(result?.models) || result.models.length === 0) {
+        throw new Error(
+          "Cantrip has no models with known Responses support at this endpoint.",
+        );
+      }
+      exportJson("cantrip-codex-models.json", result);
+    } catch (error) {
+      setFeedback(
+        typeof error === "string"
+          ? error
+          : error instanceof Error
+            ? error.message
+            : "The Codex catalog could not be exported.",
       );
     } finally {
       setPending(false);
@@ -265,11 +301,12 @@ function EndpointSetup({
             variant="outline"
             size="sm"
             onClick={() =>
-              exportCatalog(
+              exportJson("cantrip-inference.json", {
                 baseUrl,
-                endpoint === "server" ? "CANTRIP_INFERENCE_API_KEY" : null,
+                credentialEnv:
+                  endpoint === "server" ? "CANTRIP_INFERENCE_API_KEY" : null,
                 catalog,
-              )
+              })
             }
           >
             Export catalog
@@ -294,6 +331,49 @@ function EndpointSetup({
           ? "Use this URL from another machine. Copy the API key below into your tool’s credential settings. If you regenerate the key, replace it in the tool."
           : `Use this URL from a tool running on the same machine as ${endpoint === "desktop" ? "this desktop app" : "the local worker"}. No API key is required.`}
       </p>
+      <details className="space-y-2 rounded-md border p-3 text-xs">
+        <summary className="cursor-pointer font-medium">Codex desktop</summary>
+        <p className="text-muted-foreground">
+          In Codex, open Settings → Model Providers &amp; Gateways → Add →
+          Gateway or custom provider. Use the base URL above. Set the Model
+          catalog URL in the Cantrip provider’s configuration.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="min-w-0 break-all text-muted-foreground sm:mr-auto">
+            {codexCatalogUrl}
+          </code>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void navigator.clipboard.writeText(codexCatalogUrl).then(
+                () => setFeedback("Codex model catalog URL copied."),
+                () => setFeedback("The catalog URL could not be copied."),
+              );
+            }}
+          >
+            Copy catalog URL
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => void exportCodex()}
+          >
+            Export Codex models
+          </Button>
+        </div>
+        <p className="text-muted-foreground">
+          {endpoint === "server"
+            ? "Use your server key with Codex’s gateway authentication."
+            : "The local listener requires no credential. If the Codex version requires a key value, use cantrip-local."}{" "}
+          Use the exported model list if your Codex version requires a
+          model_catalog_json file. Switch back to your previous provider from
+          the same settings.
+        </p>
+      </details>
       {feedback ? (
         <p role="status" className="text-xs text-muted-foreground">
           {feedback}
