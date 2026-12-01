@@ -76,6 +76,7 @@ export async function startEditorRecoveryFixture({
   workerExecutable,
   serverEnvironment = {},
   clientPlugins = [],
+  developmentFrontend = false,
   observeTraffic,
 } = {}) {
   const runId = randomUUID();
@@ -300,16 +301,16 @@ export async function startEditorRecoveryFixture({
       proxy.listen(0, "127.0.0.1", resolve);
     });
     const proxyOrigin = `http://127.0.0.1:${proxy.address().port}`;
-    const { build, preview } = await import(appRequire.resolve("vite"));
+    const { build, createServer, preview } = await import(
+      appRequire.resolve("vite")
+    );
     // This affects only this fixture process, never a persisted development profile.
     process.env.VITE_CANTRIP_LOCAL_ONLY = "true";
-    // Native WebViews apply transport rules differently to generated DNS names.
-    // The disposable server port and native app identifier still isolate runs.
     const hostname = nativeLoopbackOrigin
       ? "127.0.0.1"
       : `qa-${runId}.localhost`;
     const appDirectory = path.join(directory, "app");
-    await build({
+    const clientConfig = {
       root: path.join(root, "cantrip_app"),
       cacheDir: path.join(directory, "vite-cache"),
       configFile: path.join(root, "cantrip_app/vite.config.ts"),
@@ -330,47 +331,67 @@ export async function startEditorRecoveryFixture({
             ]
           : []),
       ],
-      build: { outDir: appDirectory, emptyOutDir: true },
       logLevel: "warn",
-    });
-    vite = await preview({
-      root: path.join(root, "cantrip_app"),
-      configFile: false,
-      plugins: [
-        {
-          name: "qa-workspace-destination-failure",
-          configurePreviewServer(server) {
-            server.middlewares.use((request, response, next) => {
-              const url = new URL(request.url ?? "/", "http://fixture.invalid");
-              if (
-                faults.rejectWorkspaceDestinations &&
-                request.method === "GET" &&
-                url.pathname === "/" &&
-                url.searchParams.has("cantrip-transfer")
-              ) {
-                event("fault.workspace-destination", {
-                  transferId: url.searchParams.get("cantrip-transfer"),
-                });
-                response.writeHead(503, { "content-type": "text/plain" });
-                response.end("Injected QA destination startup failure");
-                return;
-              }
-              next();
-            });
-          },
-        },
-      ],
-      build: { outDir: appDirectory },
-      preview: {
-        host: "127.0.0.1",
-        port: await availablePort(),
-        strictPort: true,
-        allowedHosts: [hostname],
-        proxy: {
-          "/api": { target: proxyOrigin, changeOrigin: true, ws: true },
-        },
+    };
+    const listenOptions = {
+      host: "127.0.0.1",
+      port: await availablePort(),
+      strictPort: true,
+      allowedHosts: [hostname],
+      proxy: {
+        "/api": { target: proxyOrigin, changeOrigin: true, ws: true },
       },
-    });
+    };
+    const routeFaults = (server) => {
+      server.middlewares.use((request, response, next) => {
+        const url = new URL(request.url ?? "/", "http://fixture.invalid");
+        if (
+          faults.rejectWorkspaceDestinations &&
+          request.method === "GET" &&
+          url.pathname === "/" &&
+          url.searchParams.has("cantrip-transfer")
+        ) {
+          event("fault.workspace-destination", {
+            transferId: url.searchParams.get("cantrip-transfer"),
+          });
+          response.writeHead(503, { "content-type": "text/plain" });
+          response.end("Injected QA destination startup failure");
+          return;
+        }
+        next();
+      });
+    };
+    if (developmentFrontend) {
+      vite = await createServer({
+        ...clientConfig,
+        plugins: [
+          ...clientConfig.plugins,
+          {
+            name: "qa-workspace-destination-failure",
+            configureServer: routeFaults,
+          },
+        ],
+        server: listenOptions,
+      });
+      await vite.listen();
+    } else {
+      await build({
+        ...clientConfig,
+        build: { outDir: appDirectory, emptyOutDir: true },
+      });
+      vite = await preview({
+        root: clientConfig.root,
+        configFile: false,
+        plugins: [
+          {
+            name: "qa-workspace-destination-failure",
+            configurePreviewServer: routeFaults,
+          },
+        ],
+        build: { outDir: appDirectory },
+        preview: listenOptions,
+      });
+    }
     const origin = `http://${hostname}:${vite.httpServer.address().port}`;
     trackSockets(vite.httpServer);
     const childEnvironment = {

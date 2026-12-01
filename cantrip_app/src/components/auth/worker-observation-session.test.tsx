@@ -1,5 +1,6 @@
 import type { AppLiveServerMessage } from "@cantrip/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import { create, type ReactTestRenderer, act } from "react-test-renderer";
 import {
   afterAll,
@@ -11,7 +12,7 @@ import {
   vi,
 } from "vitest";
 
-import { getWorkers } from "@/lib/api";
+import { getWorkerDisplayInventory } from "@/lib/api/worker-wire";
 import {
   type AppLiveClient,
   type AppLiveClientStatus,
@@ -30,8 +31,9 @@ vi.hoisted(() => {
   });
 });
 
-vi.mock("@/lib/api", () => ({
-  getWorkers: vi.fn(),
+vi.mock(import("@/lib/api/worker-wire"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWorkerDisplayInventory: vi.fn(),
 }));
 
 type AppLiveEvent = Extract<AppLiveServerMessage, { type: "event" }>;
@@ -80,7 +82,7 @@ describe("WorkerObservationSession", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.mocked(getWorkers).mockResolvedValue([]);
+    vi.mocked(getWorkerDisplayInventory).mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -103,36 +105,40 @@ describe("WorkerObservationSession", () => {
 
     await act(async () => {
       renderer = create(
-        <QueryClientProvider client={queryClient}>
-          <AppLiveProvider client={liveClient.client()}>
-            <WorkerObservationSession client={observationClient} />
-          </AppLiveProvider>
-        </QueryClientProvider>,
+        <StrictMode>
+          <QueryClientProvider client={queryClient}>
+            <AppLiveProvider client={liveClient.client()}>
+              <WorkerObservationSession client={observationClient} />
+            </AppLiveProvider>
+          </QueryClientProvider>
+        </StrictMode>,
       );
     });
-    expect(getWorkers).toHaveBeenCalledOnce();
+    expect(observationClient.start).toHaveBeenCalledOnce();
+    expect(observationClient.stop).not.toHaveBeenCalled();
+    expect(getWorkerDisplayInventory).toHaveBeenCalledOnce();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10 * 60_000);
     });
-    expect(getWorkers).toHaveBeenCalledOnce();
+    expect(getWorkerDisplayInventory).toHaveBeenCalledOnce();
 
     await act(async () => {
       queryBridge.handleEvent(workerAvailabilityEvent);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(getWorkers).toHaveBeenCalledTimes(2);
+    expect(getWorkerDisplayInventory).toHaveBeenCalledTimes(2);
 
     await act(async () => liveClient.setStatus("waiting-to-reconnect"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(29_999);
     });
-    expect(getWorkers).toHaveBeenCalledTimes(2);
+    expect(getWorkerDisplayInventory).toHaveBeenCalledTimes(2);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(getWorkers).toHaveBeenCalledTimes(3);
+    expect(getWorkerDisplayInventory).toHaveBeenCalledTimes(3);
 
     await act(async () => {
       await queryBridge.recoverScopes(
@@ -141,14 +147,15 @@ describe("WorkerObservationSession", () => {
       );
       liveClient.setStatus("live");
     });
-    expect(getWorkers).toHaveBeenCalledTimes(4);
+    expect(getWorkerDisplayInventory).toHaveBeenCalledTimes(4);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10 * 60_000);
     });
-    expect(getWorkers).toHaveBeenCalledTimes(4);
+    expect(getWorkerDisplayInventory).toHaveBeenCalledTimes(4);
 
     await act(async () => renderer.unmount());
+    expect(observationClient.stop).toHaveBeenCalledOnce();
     queryClient.clear();
   });
 });

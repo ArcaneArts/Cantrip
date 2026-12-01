@@ -1,4 +1,3 @@
-import { AlertInbox } from "@/components/alerts/alert-inbox";
 import { PanelToolbar } from "@/components/workspace/panel-toolbar";
 import {
   UnresolvedProjectSurface,
@@ -16,16 +15,13 @@ import {
   RefreshCw,
   WifiOff,
 } from "lucide-react";
-import { Suspense, type ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { EmptyWorkspace } from "./empty-workspace";
 import { CantripLoading } from "@/components/ui/cantrip-loading";
 import { RunTerminalView } from "@/components/app/application-shell-surfaces";
-import { ArchivedStandaloneChatsPage } from "@/components/chat/archived-standalone-chats-page";
-import { CouncilWorkspace } from "@/components/council/council-workspace";
-import {
-  GitHistoryView,
-  type GitHistoryHeaderState,
-  type GitViewSection,
+import type {
+  GitHistoryHeaderState,
+  GitViewSection,
 } from "@/components/git/git-history";
 import {
   IDE_CHAT_SURFACE_CAPABILITIES,
@@ -33,13 +29,7 @@ import {
 } from "@/components/chat/chat-surface-capabilities";
 import { MobileBottomNavigation } from "@/components/mobile/mobile-bottom-navigation";
 import { MobileProjectSelector } from "@/components/mobile/mobile-project-selector";
-import { ProjectSettingsPage } from "@/components/projects/project-settings-page";
-import { ProjectOverview } from "@/components/projects/project-overview";
-import { ProjectTasksDashboard } from "@/components/projects/project-tasks-dashboard";
 import { ProjectCreateMenu } from "@/components/projects/project-create-menu";
-import { RepositoryImporter } from "@/components/projects/repository-importer";
-import { SettingsPage } from "@/components/settings/settings-page";
-import { ServerAdminPage } from "@/components/servers/server-admin-page";
 import { errorMessage as errorText } from "@/lib/error-message";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,6 +53,67 @@ import {
   projectSetupErrorMessage,
 } from "@/lib/job-status-message";
 import { ChatTranscript } from "@/components/chat/chat-transcript";
+
+const AlertInbox = lazy(() =>
+  import("@/components/alerts/alert-inbox").then((module) => ({
+    default: module.AlertInbox,
+  })),
+);
+
+const ArchivedStandaloneChatsPage = lazy(() =>
+  import("@/components/chat/archived-standalone-chats-page").then((module) => ({
+    default: module.ArchivedStandaloneChatsPage,
+  })),
+);
+
+const CouncilWorkspace = lazy(() =>
+  import("@/components/council/council-workspace").then((module) => ({
+    default: module.CouncilWorkspace,
+  })),
+);
+
+const GitHistoryView = lazy(() =>
+  import("@/components/git/git-history").then((module) => ({
+    default: module.GitHistoryView,
+  })),
+);
+
+const ProjectSettingsPage = lazy(() =>
+  import("@/components/projects/project-settings-page").then((module) => ({
+    default: module.ProjectSettingsPage,
+  })),
+);
+
+const ProjectOverview = lazy(() =>
+  import("@/components/projects/project-overview").then((module) => ({
+    default: module.ProjectOverview,
+  })),
+);
+
+const ProjectTasksDashboard = lazy(() =>
+  import("@/components/projects/project-tasks-dashboard").then((module) => ({
+    default: module.ProjectTasksDashboard,
+  })),
+);
+
+const RepositoryImporter = lazy(() =>
+  import("@/components/projects/repository-importer").then((module) => ({
+    default: module.RepositoryImporter,
+  })),
+);
+
+const SettingsPage = lazy(() =>
+  import("@/components/settings/settings-page").then((module) => ({
+    default: module.SettingsPage,
+  })),
+);
+
+const ServerAdminPage = lazy(() =>
+  import("@/components/servers/server-admin-page").then((module) => ({
+    default: module.ServerAdminPage,
+  })),
+);
+
 type GlobalContentBindings = Readonly<Record<string, any>>;
 
 function StandaloneChatHost({ children }: { children: ReactNode }) {
@@ -104,6 +155,14 @@ export function GlobalContentHost({
 }: {
   bindings: GlobalContentBindings;
 }) {
+  return (
+    <Suspense fallback={<CantripLoading />}>
+      <GlobalContent bindings={bindings} />
+    </Suspense>
+  );
+}
+
+function GlobalContent({ bindings }: { bindings: GlobalContentBindings }) {
   const {
     activeProjectOverviewSection,
     activeProjectTaskChat,

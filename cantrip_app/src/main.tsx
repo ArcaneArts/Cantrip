@@ -1,4 +1,3 @@
-import { retireLegacyEditorWorker } from "@/lib/retire-legacy-editor-worker";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -18,6 +17,7 @@ import {
 import { installNativeTooltipSuppression } from "@/lib/native-tooltip-suppression";
 import { readStartupThemePreference } from "@/lib/startup-theme";
 import { installDesktopQuit } from "@/lib/desktop-quit";
+import { scheduleWhenIdle } from "@/lib/schedule-when-idle";
 
 import "./index.css";
 
@@ -25,9 +25,17 @@ installClientLogCapture();
 installNativeTooltipSuppression(document);
 
 async function start(): Promise<void> {
-  performance.mark("cantrip.boot.entry");
-  await installDesktopQuit();
-  void retireLegacyEditorWorker().catch(() => undefined);
+  performance.mark("cantrip.boot.script");
+  const startedAt =
+    performance.getEntriesByName("cantrip.boot.entry", "mark")[0]?.startTime ??
+    performance.now();
+  const desktopQuitReady = installDesktopQuit();
+  scheduleWhenIdle(() => {
+    void initializeClientLogPersistence().catch(() => undefined);
+    void import("@/lib/retire-legacy-editor-worker")
+      .then(({ retireLegacyEditorWorker }) => retireLegacyEditorWorker())
+      .catch(() => undefined);
+  });
   const startupThemePreference = readStartupThemePreference();
   if (startupThemePreference) {
     void updateDesktopWindowTheme(
@@ -44,9 +52,10 @@ async function start(): Promise<void> {
     });
   }
   if (isSyntheticBuildProgressWindow(window.location.search)) {
-    await initializeClientLogPersistence();
-    const { SyntheticBuildProgressWindow } =
-      await import("@/components/settings/synthetic-build-progress-window");
+    const [, { SyntheticBuildProgressWindow }] = await Promise.all([
+      desktopQuitReady,
+      import("@/components/settings/synthetic-build-progress-window"),
+    ]);
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
         <TooltipProvider>
@@ -62,8 +71,6 @@ async function start(): Promise<void> {
   const standaloneChatFileTarget = parseDesktopStandaloneChatFileTarget(
     window.location.search,
   );
-  await initializeClientLogPersistence();
-  const startedAt = performance.now();
   const tauriRuntime = "__TAURI_INTERNALS__" in window;
   clientLogger.info("Cantrip client boot started", {
     event: "client.boot.started",
@@ -93,21 +100,36 @@ async function start(): Promise<void> {
       });
   }
   const connectionsStartedAt = performance.now();
-  const { initializeServerConnections } =
-    await import("@/lib/server-connections");
-  await initializeServerConnections();
-  clientLogger.debug("Cantrip server state hydrated", {
-    durationMs: Math.round(performance.now() - connectionsStartedAt),
-    event: "client.boot.server-state-ready",
-    operation: "hydrate",
-    subsystem: "bootstrap",
-  });
-  const { ApplicationSession } =
-    await import("@/components/auth/application-session");
+  const connectionsReady = import("@/lib/server-connections").then(
+    async ({ initializeServerConnections }) => {
+      await initializeServerConnections();
+      performance.mark("cantrip.boot.server-state-ready");
+      clientLogger.debug("Cantrip server state hydrated", {
+        durationMs: Math.round(performance.now() - connectionsStartedAt),
+        event: "client.boot.server-state-ready",
+        operation: "hydrate",
+        subsystem: "bootstrap",
+      });
+    },
+  );
+  const sessionModule = import("@/components/auth/application-session").then(
+    (module) => {
+      performance.mark("cantrip.boot.session-module-ready");
+      return module;
+    },
+  );
+  const standaloneFileModule = standaloneChatFileTarget
+    ? import("@/components/chat/standalone-chat-files-panel")
+    : null;
+  const [, { ApplicationSession }, fileModule] = await Promise.all([
+    connectionsReady,
+    sessionModule,
+    standaloneFileModule,
+    desktopQuitReady,
+  ]);
   let authenticatedContent: ReactNode;
-  if (standaloneChatFileTarget) {
-    const { StandaloneChatFileWindow } =
-      await import("@/components/chat/standalone-chat-files-panel");
+  if (standaloneChatFileTarget && fileModule) {
+    const { StandaloneChatFileWindow } = fileModule;
     authenticatedContent = (
       <StandaloneChatFileWindow
         chatId={standaloneChatFileTarget.chatId}
