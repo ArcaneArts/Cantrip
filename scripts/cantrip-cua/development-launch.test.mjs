@@ -75,14 +75,14 @@ test("browser, direct-worker, and desktop development use the shared projection"
   assert.match(repository.scripts.dev, /pnpm worker:dev/u);
   assert.match(repository.scripts["dev:postgres"], /pnpm worker:dev/u);
   assert.match(launcher, /values.watch \? developmentWorkerEnvironment\(\)/u);
-  assert.match(desktop, /pnpm worker:dev/u);
+  assert.match(desktop, /pnpm worker:dev --devtop/u);
   assert.match(
     desktop,
     /developmentWorkerEnvironment\(\{ profileName: developmentProfile \}\)/u,
   );
   assert.ok(
     desktop.indexOf("developmentWorkerEnvironment({") <
-      desktop.indexOf('runPnpm(["run", "dev:prepare"])'),
+      desktop.indexOf('reportStartup("devtop.launch-services")'),
   );
   assert.match(desktop, /env: process\.env/u);
 });

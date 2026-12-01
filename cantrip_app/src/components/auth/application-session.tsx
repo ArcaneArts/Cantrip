@@ -13,6 +13,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type FormEvent,
@@ -875,6 +876,7 @@ export function ApplicationSession({
   const [state, setState] = useState<ApplicationSessionState>({
     kind: "loading",
   });
+  const localDevelopmentRetries = useRef(0);
   const accountSession =
     state.kind === "authenticated" && state.bootstrap.auth.mode !== "none"
       ? state
@@ -975,10 +977,27 @@ export function ApplicationSession({
     );
   }, [accountSession, cacheGeneration, refresh]);
   useEffect(() => {
+    if (state.kind === "authenticated") localDevelopmentRetries.current = 0;
     if (state.kind !== "connection-error") return;
     window.addEventListener("online", refresh);
-    return () => window.removeEventListener("online", refresh);
-  }, [refresh, state.kind]);
+    const local = getActiveServerConnection();
+    let retry: number | undefined;
+    if (
+      import.meta.env.DEV &&
+      import.meta.env.VITE_CANTRIP_DEVTOP === "true" &&
+      state.failureKind === "network" &&
+      local?.kind === "local"
+    ) {
+      const attempt = Math.min(localDevelopmentRetries.current++, 3);
+      retry = window.setTimeout(() => {
+        if (getActiveServerConnection()?.id === local.id) refresh();
+      }, 250 * 2 ** attempt);
+    }
+    return () => {
+      window.removeEventListener("online", refresh);
+      window.clearTimeout(retry);
+    };
+  }, [refresh, state]);
   useEffect(
     () =>
       onAuthenticationRequired((reason) => {

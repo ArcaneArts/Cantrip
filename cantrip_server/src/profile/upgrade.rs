@@ -80,10 +80,10 @@ pub fn prepare(options: Options<'_>) -> Result<Option<ActivationReceipt>> {
         if config.database_mode != DatabaseMode::Pglite || super::native_runtime(&destination) {
             return Ok(None);
         }
-        match std::fs::read_dir(&destination) {
+        match std::fs::symlink_metadata(destination.join(crate::database::PGLITE_DATA_DIRECTORY)) {
             Ok(_) => {}
-            // The real source-directory read found no installation to convert.
-            // Ordinary startup performs the new backend's actual initialization.
+            // Development profiles can already contain logs and build output.
+            // Without a source database, the normal native open initializes it in place.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         }

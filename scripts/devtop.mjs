@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,7 +23,6 @@ import {
 import { pnpmCommand } from "./pnpm-command.mjs";
 import { cantripCliBinaryPath } from "./cantrip-cli/build.mjs";
 import { developmentWorkerEnvironment } from "./cantrip-cua/development-launch.mjs";
-import { buildRustWorker } from "./worker-rust/cargo.mjs";
 
 const startupTimings = process.env.CANTRIP_DEV_STARTUP_TIMINGS === "1";
 const startedAt = performance.now();
@@ -76,7 +76,10 @@ const stateFile = path.join(
 let activeChild = null;
 let shuttingDown = false;
 let state;
-const workerBuild = new AbortController();
+const workerReadyFile = path.join(
+  stateDirectory,
+  `worker-ready-${randomUUID()}.json`,
+);
 
 function hardStopActiveChild() {
   if (activeChild?.pid) {
@@ -89,9 +92,8 @@ function handleSignal(signal) {
     return;
   }
   shuttingDown = true;
-  workerBuild.abort();
   hardStopActiveChild();
-  void clearOwnedDevtopState(stateFile, state).finally(() => {
+  void cleanup().finally(() => {
     process.exit(signal === "SIGINT" ? 130 : 143);
   });
 }
@@ -160,54 +162,40 @@ forceKillDevelopmentPortListeners(undefined, undefined, repositoryRoot);
 state = createDevtopState(repositoryRoot, repositoryCommonDirectory);
 await writeDevtopState(stateFile, state);
 
+async function cleanup() {
+  await Promise.all([
+    clearOwnedDevtopState(stateFile, state),
+    rm(workerReadyFile, { force: true }),
+    rm(`${workerReadyFile}.tmp`, { force: true }),
+  ]);
+}
+
 try {
-  const prepareStarted = performance.now();
-  let exitCode = await runPnpm(["run", "dev:prepare"]);
-  reportStartup("devtop.prepare", prepareStarted);
-  if (exitCode !== 0 || shuttingDown) {
-    process.exitCode = exitCode;
-  } else {
-    const workerStarted = performance.now();
-    process.env.CANTRIP_DEV_WORKER_BIN ??= await buildRustWorker({
-      signal: workerBuild.signal,
-    });
-    reportStartup("devtop.worker-artifact", workerStarted);
-    process.env.CANTRIP_CLI_BIN ??= cantripCliBinaryPath(repositoryRoot);
-    exitCode = await runStage(process.execPath, [
-      path.join(repositoryRoot, "scripts", "prepare-dev-logs.mjs"),
-      stateDirectory,
-    ]);
-    if (exitCode !== 0 || shuttingDown) {
-      process.exitCode = exitCode;
-    } else {
-      // Preparation can take a while, so clear anything that claimed a devtop
-      // port during the build before starting the actual services.
-      forceKillDevelopmentPortListeners(undefined, undefined, repositoryRoot);
-      // Keep the Tauri development binary in disposable profile-scoped output.
-      // The canonical app identifier remains in shared Git metadata. A normal
-      // Tauri build uses src-tauri/target and may be compiled for
-      // tauri://localhost, so reusing that binary would still change the
-      // WebView origin used by the legacy migration reader.
-      reportStartup("devtop.launch-services");
-      process.exitCode = await runPnpm([
-        "exec",
-        "concurrently",
-        "--kill-others",
-        "--kill-signal",
-        "SIGKILL",
-        "--names",
-        "glitch,protocol,server,worker,desktop",
-        "--prefix-colors",
-        "cyan,gray,blue,magenta,green",
-        "pnpm --filter @cantrip/glitch dev",
-        "pnpm --filter @cantrip/protocol dev",
-        `cross-env FORCE_COLOR=1 CANTRIP_DATA_DIR=${relativeStateDirectory} CANTRIP_SERVICE_LOG_DIR=${relativeStateDirectory}/logs/server pnpm server:dev`,
-        `node scripts/wait-for-server.mjs && cross-env FORCE_COLOR=1 CANTRIP_WORKER_DATA_DIR=${packageStateDirectory}/worker CANTRIP_SERVICE_LOG_DIR=${packageStateDirectory}/logs/worker CANTRIP_WORKER_DEVELOPMENT_BOOTSTRAP=true pnpm worker:dev`,
-        `node scripts/wait-for-server.mjs && cross-env CARGO_TARGET_DIR=${tauriTargetDirectory} CANTRIP_DEVELOPMENT_KEY_VAULT=1 VITE_CANTRIP_DISABLE_LEGACY_WEBCRYPTO=true pnpm --filter @cantrip/app exec tauri dev --config ${tauriConfigPath}`,
-      ]);
-    }
-  }
+  await Promise.all(
+    ["client", "server", "worker"].map((component) =>
+      mkdir(path.join(stateDirectory, "logs", component), { recursive: true }),
+    ),
+  );
+  process.env.CANTRIP_DEVTOP_WORKER_READY_FILE = workerReadyFile;
+  process.env.CANTRIP_CLI_BIN ??= cantripCliBinaryPath(repositoryRoot);
+  // Tauri starts Vite while server and worker preparation proceeds. Its linked
+  // workers use the executable that this launch passes through workerReadyFile.
+  reportStartup("devtop.launch-services");
+  process.exitCode = await runPnpm([
+    "exec",
+    "concurrently",
+    "--kill-others",
+    "--kill-signal",
+    "SIGKILL",
+    "--names",
+    "server,worker,desktop",
+    "--prefix-colors",
+    "blue,magenta,green",
+    `cross-env FORCE_COLOR=1 CANTRIP_DATA_DIR=${relativeStateDirectory} CANTRIP_SERVICE_LOG_DIR=${relativeStateDirectory}/logs/server pnpm server:dev`,
+    `cross-env FORCE_COLOR=1 CANTRIP_WORKER_DATA_DIR=${packageStateDirectory}/worker CANTRIP_SERVICE_LOG_DIR=${packageStateDirectory}/logs/worker CANTRIP_WORKER_DEVELOPMENT_BOOTSTRAP=true pnpm worker:dev --devtop`,
+    `cross-env CARGO_TARGET_DIR=${tauriTargetDirectory} CANTRIP_DEVELOPMENT_KEY_VAULT=1 VITE_CANTRIP_DISABLE_LEGACY_WEBCRYPTO=true VITE_CANTRIP_DEVTOP=true pnpm --filter @cantrip/app exec tauri dev --config ${tauriConfigPath}`,
+  ]);
 } finally {
   hardStopActiveChild();
-  await clearOwnedDevtopState(stateFile, state);
+  await cleanup();
 }

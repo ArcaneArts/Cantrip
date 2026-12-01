@@ -9,6 +9,29 @@ fn environment(root: &Path) -> Environment {
 }
 
 #[test]
+fn upgrade_leaves_build_files_in_place_when_there_is_no_database() {
+    use cantrip_server::profile::upgrade::{Options, prepare};
+
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("development-profile");
+    let target = profile.join("tauri/target");
+    std::fs::create_dir_all(&target).unwrap();
+    let artifact = target.join("artifact");
+    std::fs::write(&artifact, b"developer output").unwrap();
+    let unavailable_executable = root.path().join("must-not-launch");
+    let receipt = prepare(Options {
+        environment: &environment(&profile),
+        cwd: root.path(),
+        executable: &unavailable_executable,
+        legacy_postgres: None,
+    })
+    .unwrap();
+    assert!(receipt.is_none());
+    assert_eq!(std::fs::read(&artifact).unwrap(), b"developer output");
+    assert!(!profile.join("server-db").exists());
+}
+
+#[test]
 fn stored_external_connection_survives_restart_without_printing_credentials() {
     let root = tempfile::tempdir().unwrap();
     let url = "postgresql://owner:private-password@localhost/existing";

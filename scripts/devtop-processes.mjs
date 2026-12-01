@@ -79,9 +79,8 @@ function isCantripDevelopmentCommand(process, repositoryRoots) {
       (normalizedCommand.includes(
         "--names glitch,protocol,server,worker,desktop",
       ) ||
-        normalizedCommand.includes(
-          "--names protocol,server,worker,desktop",
-        ))) ||
+        normalizedCommand.includes("--names protocol,server,worker,desktop") ||
+        normalizedCommand.includes("--names server,worker,desktop"))) ||
     /(?:^|\s)(?:.*\/)?target\/debug\/cantrip-app(?:\.exe)?(?:\s|$)/u.test(
       normalizedCommand,
     ) ||
@@ -387,7 +386,7 @@ export function forceKillLegacyDevtop(repositoryRoot = null) {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ProcessId -ne ${process.pid} -and ((($_.CommandLine -like '*concurrently*--names glitch,protocol,server,worker,desktop*') -or ($_.CommandLine -like '*concurrently*--names protocol,server,worker,desktop*')) -or ($_.CommandLine -match 'target[\\\\/]debug[\\\\/]cantrip-app(?:\\.exe)?')) } | Select-Object -ExpandProperty ProcessId`,
+          `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ProcessId -ne ${process.pid} -and ((($_.CommandLine -like '*concurrently*--names glitch,protocol,server,worker,desktop*') -or ($_.CommandLine -like '*concurrently*--names protocol,server,worker,desktop*') -or ($_.CommandLine -like '*concurrently*--names server,worker,desktop*')) -or ($_.CommandLine -match 'target[\\\\/]debug[\\\\/]cantrip-app(?:\\.exe)?')) } | Select-Object -ExpandProperty ProcessId`,
         ]),
       );
       for (const pid of pids) {
