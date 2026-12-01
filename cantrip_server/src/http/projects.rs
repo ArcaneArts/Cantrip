@@ -45,9 +45,15 @@ async fn execute(
                 None => Ok(error(404, "Project not found.")),
             };
         }
-        let projects = ProjectRepository::new(service.repository.database.clone())?
-            .list(owner)
-            .await?;
+        let query = super::account::query(request.uri());
+        let repository = ProjectRepository::new(service.repository.database.clone())?;
+        let projects = if let Some(id) = query["projectId"].as_str() {
+            repository.get(owner, id).await?.into_iter().collect()
+        } else if query["view"] == "catalog" {
+            repository.list_catalog(owner).await?
+        } else {
+            repository.list(owner).await?
+        };
         return output(200, "projectWireListSchema", &Value::Array(projects));
     }
     let explicit = request.uri().path().ends_with("/execution-targets/resolve");

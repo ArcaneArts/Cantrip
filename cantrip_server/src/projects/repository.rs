@@ -18,6 +18,15 @@ pub struct ProjectRepository {
     database: Arc<Database>,
     collator: CollatorBorrowed<'static>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectRead {
+    Full,
+    Catalog,
+}
+
+const UNRESOLVED_PATH: &str = "Protected path unavailable";
+
 fn object(fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
     Value::Object(
         fields
@@ -69,7 +78,7 @@ fn dirty(status: &Value) -> Result<Value> {
         wire::coercion::number(length.as_ref()).is_ok_and(|v| v > 0.0),
     ))
 }
-fn replica(source: &Source, worktrees: &[Worktree]) -> Result<Value> {
+fn replica(source: &Source, worktrees: &[Worktree], view: ProjectRead) -> Result<Value> {
     let primary = worktrees
         .iter()
         .find(|w| w.raw["is_primary"].as_bool() == Some(true));
@@ -82,6 +91,14 @@ fn replica(source: &Source, worktrees: &[Worktree]) -> Result<Value> {
         .map(|worktree| worktree.row.get::<Option<DateTime<Utc>>>(1))
         .transpose()?
         .flatten();
+    let path = |field| match view {
+        ProjectRead::Full => copy(&source.raw, field),
+        ProjectRead::Catalog => text(UNRESOLVED_PATH),
+    };
+    let placement_path = |field| match view {
+        ProjectRead::Full => copy(&source.raw, field),
+        ProjectRead::Catalog => Value::Null,
+    };
     Ok(object([
         ("id", id.clone()),
         ("projectId", copy(&source.raw, "project_id")),
@@ -92,15 +109,15 @@ fn replica(source: &Source, worktrees: &[Worktree]) -> Result<Value> {
             "workerOnline",
             Value::Bool(Utc::now().timestamp_millis() - source.seen.timestamp_millis() <= 30000),
         ),
-        ("path", copy(&source.raw, "absolute_path")),
-        ("displayPath", copy(&source.raw, "display_path")),
+        ("path", path("absolute_path")),
+        ("displayPath", path("display_path")),
         ("placementMode", copy(&source.raw, "placement_mode")),
         ("ownershipKind", copy(&source.raw, "ownership_kind")),
-        ("requestedPath", copy(&source.raw, "requested_path")),
-        ("linkPath", copy(&source.raw, "link_path")),
+        ("requestedPath", placement_path("requested_path")),
+        ("linkPath", placement_path("link_path")),
         (
             "repositoryFingerprint",
-            copy(&source.raw, "repository_fingerprint"),
+            placement_path("repository_fingerprint"),
         ),
         (
             "primaryWorktreeId",
@@ -222,6 +239,12 @@ impl ProjectRepository {
         })
     }
     pub async fn list(&self, owner: &str) -> Result<Vec<Value>> {
+        self.list_with_view(owner, ProjectRead::Full).await
+    }
+    pub async fn list_catalog(&self, owner: &str) -> Result<Vec<Value>> {
+        self.list_with_view(owner, ProjectRead::Catalog).await
+    }
+    async fn list_with_view(&self, owner: &str, view: ProjectRead) -> Result<Vec<Value>> {
         let projects=self.database.query("SELECT to_jsonb(p)::text,p.created_at,p.updated_at FROM projects p WHERE owner_id=$1 ORDER BY position ASC,created_at ASC",&[&owner]).await?;
         let parsed = projects
             .iter()
@@ -235,10 +258,13 @@ impl ProjectRepository {
             .iter()
             .map(|(_, _, id)| id.clone())
             .collect::<Vec<_>>();
-        let mut by_project = self.replicas_by_project(owner, &ids).await?;
+        let mut by_project = self.replicas_by_project(owner, &ids, view).await?;
         parsed
             .into_iter()
-            .map(|(row, raw, id)| {
+            .map(|(row, mut raw, id)| {
+                if view == ProjectRead::Catalog {
+                    raw["github_repository_id"] = Value::Null;
+                }
                 project(
                     &raw,
                     by_project.remove(&id).unwrap_or_default(),
@@ -270,7 +296,7 @@ impl ProjectRepository {
             return Ok(None);
         }
         Ok(Some(
-            self.replicas_by_project(owner, &[id.to_owned()])
+            self.replicas_by_project(owner, &[id.to_owned()], ProjectRead::Full)
                 .await?
                 .remove(id)
                 .unwrap_or_default(),
@@ -280,6 +306,7 @@ impl ProjectRepository {
         &self,
         owner: &str,
         ids: &[String],
+        view: ProjectRead,
     ) -> Result<HashMap<String, Vec<Value>>> {
         let mut by_project = ids
             .iter()
@@ -303,9 +330,24 @@ impl ProjectRepository {
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let mut worktrees = HashMap::<String, Vec<Worktree>>::new();
-                for row in self.database.query("SELECT to_jsonb(w)::text,w.status_observed_at FROM project_worktrees w WHERE project_source_id=ANY($1::text[]) ORDER BY is_primary DESC,created_at ASC",&[&source_ids]).await? {
-                    let raw:Value=serde_json::from_str(&row.get::<String>(0)?)?;let source=raw["project_source_id"].as_str().context("Worktree source identity")?.to_owned();
-                    worktrees.entry(source).or_default().push(Worktree{raw,row});
+                let sql = match view {
+                    ProjectRead::Full => {
+                        "SELECT to_jsonb(w)::text,w.status_observed_at FROM project_worktrees w WHERE project_source_id=ANY($1::text[]) ORDER BY is_primary DESC,created_at ASC"
+                    }
+                    ProjectRead::Catalog => {
+                        "SELECT jsonb_build_object('id',w.id,'project_source_id',w.project_source_id,'is_primary',w.is_primary,'lifecycle_state',w.lifecycle_state)::text,NULL::timestamptz FROM project_worktrees w WHERE project_source_id=ANY($1::text[]) ORDER BY is_primary DESC,created_at ASC"
+                    }
+                };
+                for row in self.database.query(sql, &[&source_ids]).await? {
+                    let raw: Value = serde_json::from_str(&row.get::<String>(0)?)?;
+                    let source = raw["project_source_id"]
+                        .as_str()
+                        .context("Worktree source identity")?
+                        .to_owned();
+                    worktrees
+                        .entry(source)
+                        .or_default()
+                        .push(Worktree { raw, row });
                 }
                 for source in sources {
                     let id = source.raw["id"]
@@ -318,6 +360,7 @@ impl ProjectRepository {
                         replicas.push(replica(
                             &source,
                             worktrees.get(id).map_or(&[], Vec::as_slice),
+                            view,
                         )?);
                     }
                 }

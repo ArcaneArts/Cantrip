@@ -25,6 +25,8 @@ import {
   createEncryptedGithubProject,
   createEncryptedManagedFolderProject,
   getProjectWorktrees,
+  getProjectWireCatalog,
+  getProjectWireDetail,
   getProjectWireList,
   protectWorkerRepositoryIdentity,
   registerWorkerRepositoryMetadata,
@@ -41,6 +43,8 @@ import {
   encodePrivateDisplayLabelForClient,
 } from "./private-label-encryption";
 
+export const unresolvedProjectPath = "Protected path unavailable";
+
 export interface ProjectWireApi {
   createGithub(
     input: EncryptedGithubProjectCreate,
@@ -49,6 +53,8 @@ export interface ProjectWireApi {
     input: EncryptedManagedFolderProjectCreate,
   ): Promise<ProjectWireSummary>;
   list(): Promise<ProjectWireSummary[]>;
+  catalog?(): Promise<ProjectWireSummary[]>;
+  detail?(projectId: string): Promise<ProjectWireSummary | null>;
   listWorktrees?(projectId: string): Promise<ProjectWorktreeSummary[]>;
   protectRepositoryIdentity?(input: {
     projectId: string;
@@ -82,6 +88,8 @@ const defaultApi: ProjectWireApi = {
   createGithub: createEncryptedGithubProject,
   createManagedFolder: createEncryptedManagedFolderProject,
   list: getProjectWireList,
+  catalog: getProjectWireCatalog,
+  detail: getProjectWireDetail,
   listWorktrees: getProjectWorktrees,
   protectRepositoryIdentity: protectWorkerRepositoryIdentity,
   registerMetadata: registerWorkerRepositoryMetadata,
@@ -128,9 +136,10 @@ export class ProjectEncryptionAdapter {
     });
   }
 
-  private async decrypt(project: ProjectWireSummary): Promise<ProjectSummary> {
-    const routedProject = await this.hydrateRoutingMetadata(project);
-    const { nameProtection, ...publicProject } = routedProject;
+  private async openLabel(
+    project: ProjectWireSummary,
+  ): Promise<ProjectSummary> {
+    const { nameProtection, ...publicProject } = project;
     return projectSummarySchema.parse({
       ...publicProject,
       name: await decodePrivateDisplayLabelForClient({
@@ -143,10 +152,14 @@ export class ProjectEncryptionAdapter {
     });
   }
 
+  private async decrypt(project: ProjectWireSummary): Promise<ProjectSummary> {
+    return this.openLabel(await this.hydrateRoutingMetadata(project));
+  }
+
   private async hydrateRoutingMetadata(
     project: ProjectWireSummary,
   ): Promise<ProjectWireSummary> {
-    const unavailablePath = "Protected path unavailable";
+    const unavailablePath = unresolvedProjectPath;
     let routedProject = project;
     const workerId =
       project.source?.workerId ??
@@ -387,9 +400,62 @@ export class ProjectEncryptionAdapter {
   }
 
   async list(): Promise<ProjectSummary[]> {
-    const projects = await Promise.all(
-      (await this.api.list()).map((project) => this.decrypt(project)),
+    return this.sort(
+      await Promise.all(
+        (await this.api.list()).map((project) => this.decrypt(project)),
+      ),
     );
+  }
+
+  async catalog(): Promise<ProjectSummary[]> {
+    const projects = this.api.catalog
+      ? await this.api.catalog()
+      : await this.api.list();
+    return this.sort(
+      await Promise.all(
+        projects.map((project) =>
+          this.openLabel({
+            ...project,
+            github: null,
+            setupError:
+              project.setupError &&
+              repositoryRoutingHandleSchema.safeParse(project.setupError)
+                .success
+                ? "Protected setup error unavailable"
+                : project.setupError,
+            source: project.source && {
+              ...project.source,
+              path: unresolvedProjectPath,
+              displayPath: unresolvedProjectPath,
+              requestedPath: null,
+              linkPath: null,
+            },
+            replicas: project.replicas.map((replica) => ({
+              ...replica,
+              path: unresolvedProjectPath,
+              displayPath: unresolvedProjectPath,
+              requestedPath: null,
+              linkPath: null,
+              repositoryFingerprint: null,
+              branch: null,
+              head: null,
+              dirty: null,
+              lastObservedAt: null,
+            })),
+          }),
+        ),
+      ),
+    );
+  }
+
+  async detail(projectId: string): Promise<ProjectSummary | null> {
+    const project = this.api.detail
+      ? await this.api.detail(projectId)
+      : (await this.api.list()).find(({ id }) => id === projectId);
+    return project ? this.decrypt(project) : null;
+  }
+
+  private sort(projects: ProjectSummary[]): ProjectSummary[] {
     return projects.sort(
       (left, right) =>
         left.position - right.position ||
@@ -519,6 +585,9 @@ export class ProjectEncryptionAdapter {
 const projectEncryption = new ProjectEncryptionAdapter();
 
 export const getProjects = () => projectEncryption.list();
+export const getProjectCatalog = () => projectEncryption.catalog();
+export const getProjectDetails = (projectId: string) =>
+  projectEncryption.detail(projectId);
 export const createGithubProject = (input: GithubProjectCreate) =>
   projectEncryption.createGithub(input);
 export const createManagedFolderProject = (input: ManagedFolderProjectCreate) =>

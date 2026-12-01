@@ -43,13 +43,17 @@ import {
   useRecentProjectIds,
 } from "@/lib/project-recency";
 import { cn } from "@/lib/utils";
+import { unresolvedProjectPath } from "@/lib/project-encryption";
 
 function projectContext(
   project: ProjectSummary,
   workspace: ProjectWorkspaceSummary | null,
   showWorkspace: boolean,
 ): string {
-  const source = project.github?.nameWithOwner || project.source?.displayPath;
+  const path = project.source?.displayPath;
+  const source =
+    project.github?.nameWithOwner ||
+    (path === unresolvedProjectPath ? undefined : path);
   if (showWorkspace && workspace && source) {
     return `${workspace.name} · ${source}`;
   }

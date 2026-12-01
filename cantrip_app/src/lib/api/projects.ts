@@ -11,6 +11,21 @@ export async function getProjectWireList() {
   return projectWireListSchema.parse(await request("/api/projects"));
 }
 
+export async function getProjectWireCatalog() {
+  return projectWireListSchema.parse(
+    await request("/api/projects?view=catalog"),
+  );
+}
+
+export async function getProjectWireDetail(projectId: string) {
+  const query = new URLSearchParams({ projectId });
+  const projects = projectWireListSchema.parse(
+    await request(`/api/projects?${query}`),
+  );
+  // Older servers return the full list for this query. Select by the exact ID.
+  return projects.find(({ id }) => id === projectId) ?? null;
+}
+
 export async function getProjectWorktreeWireList(projectId: string) {
   return projectWorktreeListSchema.parse(
     await request(`/api/projects/${encodeURIComponent(projectId)}/worktrees`),

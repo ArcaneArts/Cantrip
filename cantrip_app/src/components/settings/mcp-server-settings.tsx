@@ -48,7 +48,7 @@ import {
   updateGlobalMcpServer,
   updateProjectMcpServer,
 } from "@/lib/api";
-import { getProjects } from "@/lib/project-encryption";
+import { getProjectCatalog } from "@/lib/project-encryption";
 import { cn } from "@/lib/utils";
 import { errorMessage as errorText } from "@/lib/error-message";
 
@@ -328,7 +328,7 @@ export function McpServerSettings({
   const projects = useQuery({
     enabled: Boolean(projectId),
     queryKey: ["projects"],
-    queryFn: getProjects,
+    queryFn: getProjectCatalog,
   });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<McpServerSummary | null>(null);
