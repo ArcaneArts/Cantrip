@@ -21,6 +21,7 @@ import { clearClientSession, setClientSession } from "./client-session";
 import { createTaskMessageOpaqueContent } from "./task-message-encryption";
 import {
   chatMessageLiveQueryKey,
+  chatMessagePagesQueryKey,
   chatMessageProvisionalQueryKey,
   type ChatMessageLiveOverlay,
 } from "./chat-message-history";
@@ -123,6 +124,54 @@ afterEach(() => {
 });
 
 describe("application live query bridge", () => {
+  it("clears a covered completion badge without refetching the chat catalog", async () => {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const key = ["chats", "project-one"];
+    const time = "2026-11-01T00:00:00.000Z";
+    const makeRow = (id: string, updatedAt: string) => ({
+      id,
+      updatedAt,
+      hasUnreadCompletion: true,
+    });
+    client.setQueryData(key, [
+      makeRow("latest", time),
+      makeRow("newer", "2026-11-02T00:00:00.000Z"),
+    ]);
+    const catalog = [...key, "conversations", "active"];
+    client.setQueryData(catalog, {
+      pageParams: [undefined],
+      pages: [
+        {
+          state: "active",
+          nextCursor: null,
+          total: 1,
+          items: [{ ...makeRow("latest", time), lastUsedAt: time }],
+        },
+      ],
+    });
+    const bridge = new AppLiveQueryBridge(client);
+    for (const entityId of ["latest", "newer"]) {
+      bridge.handleEvent({
+        ...event({
+          resource: "chat",
+          scope: { kind: "project", projectId: "project-one" },
+          entityId,
+        }),
+        payload: { kind: "chat-completion-read", updatedAt: time },
+      });
+    }
+    await Promise.resolve();
+    expect(client.getQueryData(key)).toEqual([
+      { ...makeRow("latest", time), hasUnreadCompletion: false },
+      makeRow("newer", "2026-11-02T00:00:00.000Z"),
+    ]);
+    expect(client.getQueryData(catalog)).toMatchObject({
+      pages: [{ items: [{ hasUnreadCompletion: false, lastUsedAt: time }] }],
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    client.clear();
+  });
   it("publishes exact file changes from encrypted observations without replaying cached activity", async () => {
     const client = new QueryClient();
     const bridge = new AppLiveQueryBridge(client);
@@ -1664,9 +1713,11 @@ describe("application live query bridge", () => {
       [{ kind: "project", projectId }],
       "server-epoch-changed",
     );
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["codegraph", projectId],
-    });
+    const stale = invalidate.mock.lastCall?.[0];
+    expect(stale?.refetchType).toBe("none");
+    expect(
+      stale?.predicate?.(queryClient.getQueryCache().find({ queryKey })!),
+    ).toBe(true);
     send(1, 1);
     expect(queryClient.getQueryData(queryKey)).toEqual({
       ...status,
@@ -1792,18 +1843,16 @@ describe("application live query bridge", () => {
         worktreeId,
       ])?.operation?.state,
     ).toBe("completed");
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["git-operation", projectId],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["project-repository-stats", projectId],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["git-conflicts", projectId],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["git-conflict", projectId],
-    });
+    const stale = invalidate.mock.lastCall?.[0];
+    expect(stale?.refetchType).toBe("none");
+    for (const queryKey of [
+      ["git-operation", projectId, worktreeId],
+      ["git-conflicts", projectId, worktreeId],
+    ]) {
+      expect(
+        stale?.predicate?.(queryClient.getQueryCache().find({ queryKey })!),
+      ).toBe(true);
+    }
   });
 
   it("ignores duplicate and out-of-order payloads for the same message", () => {
@@ -1916,7 +1965,11 @@ describe("application live query bridge", () => {
       authenticated: false,
       loginPending: false,
     });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["codex-auth"] });
+    const stale = invalidate.mock.lastCall?.[0];
+    expect(stale?.refetchType).toBe("none");
+    expect(
+      stale?.predicate?.(queryClient.getQueryCache().find({ queryKey })!),
+    ).toBe(true);
   });
 
   it("accepts a lower cursor after authoritative chat recovery", async () => {
@@ -1965,35 +2018,88 @@ describe("application live query bridge", () => {
     ]);
   });
 
-  it("awaits all authoritative scope invalidations during recovery", async () => {
-    const queryClient = new QueryClient();
-    const invalidate = vi
-      .spyOn(queryClient, "invalidateQueries")
-      .mockResolvedValue();
-    const bridge = new AppLiveQueryBridge(queryClient);
-    await bridge.recoverScopes(
-      [{ kind: "current-user" }, { kind: "chat", chatId: "chat-one" }],
-      "server-epoch-changed",
+  it("awaits the open transcript and marks background snapshots stale during recovery", async () => {
+    const client = new QueryClient();
+    const messageKey = chatMessagePagesQueryKey("chat-one");
+    const dashboardKey = ["task-dashboard", "chat-one"];
+    const inactiveKey = chatMessagePagesQueryKey("inactive-chat");
+    let finishTranscript!: (text: string) => void;
+    const freshMessages = new Promise<string>((resolve) => {
+      finishTranscript = resolve;
+    });
+    const transcript = vi.fn(() => freshMessages);
+    const taskDashboard = vi.fn(async () => "fresh dashboard");
+    const observe = (
+      queryKey: readonly string[],
+      queryFn: () => Promise<string>,
+    ) => {
+      client.setQueryData(queryKey, "cached");
+      return new QueryObserver(client, {
+        queryKey,
+        queryFn,
+        staleTime: Infinity,
+      }).subscribe(() => {});
+    };
+    const stop = [
+      observe(messageKey, transcript),
+      observe(dashboardKey, taskDashboard),
+    ];
+    client.setQueryData(inactiveKey, "cached inactive history");
+    try {
+      const completed = vi.fn();
+      const recovery = new AppLiveQueryBridge(client)
+        .recoverScopes(
+          [{ kind: "current-user" }, { kind: "chat", chatId: "chat-one" }],
+          "server-epoch-changed",
+        )
+        .then(completed);
+      await vi.waitFor(() => expect(transcript).toHaveBeenCalledTimes(1));
+      expect(taskDashboard).not.toHaveBeenCalled();
+      expect(completed).not.toHaveBeenCalled();
+      expect(client.getQueryState(dashboardKey)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(inactiveKey)?.isInvalidated).toBe(true);
+      finishTranscript("fresh transcript");
+      await recovery;
+      expect(client.getQueryData(messageKey)).toBe("fresh transcript");
+      expect(completed).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const unsubscribe of stop) unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("shares an in-flight chat read when its live scope joins", async () => {
+    const client = new QueryClient();
+    const queryKey = chatMessagePagesQueryKey("chat-one");
+    let finishRead!: (text: string) => void;
+    const read = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finishRead = resolve;
+        }),
     );
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["projects"] });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["worker-management"],
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: read,
+      initialData: "old transcript",
     });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["account-sessions"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["worker-enrollment-status"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["messages", "chat-one"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["task-dashboard", "chat-one"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["chat-customizations", "chat-one", "inventory"],
-    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      const recovery = new AppLiveQueryBridge(client).recoverScopes(
+        [{ kind: "chat", chatId: "chat-one" }],
+        "scope-changed",
+      );
+      await Promise.resolve();
+      expect(read).toHaveBeenCalledTimes(1);
+      finishRead("new transcript");
+      await recovery;
+      expect(client.getQueryData(queryKey)).toBe("new transcript");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
   });
 
   it("treats customization live events as invalidations, not plaintext status", async () => {

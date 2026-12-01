@@ -36,6 +36,27 @@ export type AppLiveClientStatus =
   | "live"
   | "waiting-to-reconnect";
 
+export function appLiveFallbackIntervalMs(
+  status: AppLiveClientStatus,
+  interval: number | false,
+): number | false {
+  if (
+    interval === false ||
+    status === "live" ||
+    status === "replaying" ||
+    status === "resyncing"
+  )
+    return false;
+  if (
+    status === "waiting-to-reconnect" ||
+    status === "connecting" ||
+    status === "initializing"
+  ) {
+    return Math.min(60_000, interval * 2);
+  }
+  return interval;
+}
+
 export interface AppLiveClientSnapshot {
   activeScopeCount: number;
   desiredScopeCount: number;
@@ -205,7 +226,6 @@ export class AppLiveClient {
   #resumeMode: AppLiveReadyMessage["resume"] | null = null;
   #running = false;
   #safeCursor: number | null = null;
-  #scopeGeneration = 0;
   #serverEpoch: string | null = null;
   #socket: AppLiveClientSocket | null = null;
   #snapshotBarrierCount = 0;
@@ -291,7 +311,6 @@ export class AppLiveClient {
       scope,
     });
     if (!existing) {
-      this.#scopeGeneration += 1;
       this.#syncScopes();
       this.#emit();
     }
@@ -310,7 +329,6 @@ export class AppLiveClient {
       }
       this.#scopeReferences.delete(key);
       this.#blockedScopes.delete(key);
-      this.#scopeGeneration += 1;
       this.#syncScopes();
       this.#emit();
     };
@@ -799,10 +817,12 @@ export class AppLiveClient {
           0,
           this.#snapshotBarrierCount - 1,
         );
-        if (this.#snapshotBarrierCount === 0) this.#commitCursor();
-        this.#resumeMode = null;
-        this.#reconnectAttempt = 0;
-        this.#setStatus("live");
+        if (this.#snapshotBarrierCount === 0) {
+          this.#commitCursor();
+          this.#resumeMode = null;
+          this.#reconnectAttempt = 0;
+          this.#setStatus("live");
+        }
         this.#syncScopes();
         clientLogger.info("Application live scopes refreshed", {
           counts: { scopes: scopes.length },
@@ -889,6 +909,7 @@ export class AppLiveClient {
           cursor: message.cursor,
           scopes,
         });
+        performance.mark("cantrip.live.recovery.snapshot-ready");
         clientLogger.debug(
           "Application live resynchronization snapshot completed",
           {
@@ -925,12 +946,15 @@ export class AppLiveClient {
     reason: AppLiveResyncReason,
     generation: number,
   ): Promise<void> {
-    let scopeGeneration: number;
-    do {
-      scopeGeneration = this.#scopeGeneration;
-      await this.#options.onResync(this.#desiredScopes(), reason);
-      if (generation !== this.#resyncGeneration) return;
-    } while (scopeGeneration !== this.#scopeGeneration);
+    const recovered = new Set<string>();
+    while (generation === this.#resyncGeneration) {
+      const scopes = this.#desiredScopes().filter(
+        (scope) => !recovered.has(appLiveScopeKey(scope)),
+      );
+      if (!scopes.length) return;
+      await this.#options.onResync(scopes, reason);
+      for (const scope of scopes) recovered.add(appLiveScopeKey(scope));
+    }
   }
 
   #syncScopes(): void {

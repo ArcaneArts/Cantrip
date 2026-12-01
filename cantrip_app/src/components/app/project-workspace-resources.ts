@@ -1,3 +1,7 @@
+import {
+  appLiveFallbackIntervalMs,
+  type AppLiveClientStatus,
+} from "@/lib/app-live-client";
 import type {
   ProjectSummary,
   WorkerSummary,
@@ -49,7 +53,7 @@ export function useProjectWorkspaceResources({
   tabLayout,
   activeProjectOverviewSection,
   projectOverviewSelected,
-  projectResourcesLive,
+  liveStatus,
   projects,
   queryClient,
   selectedProject,
@@ -60,7 +64,7 @@ export function useProjectWorkspaceResources({
   tabLayout: { data: ProjectTabLayoutSummary | undefined; isSuccess: boolean };
   activeProjectOverviewSection: ProjectOverviewSection;
   projectOverviewSelected: boolean;
-  projectResourcesLive: boolean;
+  liveStatus: AppLiveClientStatus;
   projects: ProjectSummary[] | undefined;
   queryClient: QueryClient;
   selectedProject: ProjectSummary | undefined;
@@ -68,14 +72,14 @@ export function useProjectWorkspaceResources({
   selectedProjectViewId: string | null;
   workers: WorkerSummary[] | undefined;
 }) {
+  const refreshInterval = (fallbackMs: number) =>
+    appLiveFallbackIntervalMs(liveStatus, fallbackMs);
   const projectResourcesLoggedRef = useRef<string | null>(null);
   // Let a recent display snapshot render until the project scope's live
   // recovery read. An automatic read on return would race that refresh.
   const displayInventory = {
-    staleTime: projectResourcesLive ? DISPLAY_INVENTORY_REFRESH_MS : 0,
-    refetchInterval: projectResourcesLive
-      ? false
-      : DISPLAY_INVENTORY_REFRESH_MS,
+    staleTime: liveStatus === "live" ? DISPLAY_INVENTORY_REFRESH_MS : 0,
+    refetchInterval: refreshInterval(DISPLAY_INVENTORY_REFRESH_MS),
   } as const;
   const placementOptions = {
     queryKey: ["worktrees", selectedProjectId, "placements"],
@@ -99,7 +103,7 @@ export function useProjectWorkspaceResources({
         },
       }),
     queryKey: ["worktrees", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 15_000,
+    refetchInterval: refreshInterval(15_000),
   });
   const worktreeStatusQueries = useQueries({
     queries: (worktrees.data ?? []).map((worktree) => ({
@@ -111,11 +115,11 @@ export function useProjectWorkspaceResources({
           ({ status }) => status,
         ),
       queryKey: ["worktree-status", worktree.projectId, worktree.id],
-      refetchInterval:
-        projectResourcesLive ||
-        !workers?.find(({ workerId }) => workerId === worktree.workerId)?.online
-          ? false
-          : 15_000,
+      refetchInterval: !workers?.find(
+        ({ workerId }) => workerId === worktree.workerId,
+      )?.online
+        ? false
+        : refreshInterval(15_000),
       retry: false,
       staleTime: 15_000,
     })),
@@ -146,7 +150,7 @@ export function useProjectWorkspaceResources({
     enabled: Boolean(selectedProjectId),
     queryFn: () => listRunConfigurations(selectedProjectId!),
     queryKey: ["run-configurations", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    refetchInterval: refreshInterval(10_000),
     retry: false,
   });
   const runConfigurationRuntimes = useQuery({
@@ -154,15 +158,15 @@ export function useProjectWorkspaceResources({
     queryFn: () => listRunConfigurationRuntimes(selectedProjectId!),
     queryKey: ["run-configuration-runtimes", selectedProjectId],
     refetchInterval: (query) =>
-      projectResourcesLive
-        ? false
-        : query.state.data?.some((runtime) =>
-              ["starting", "running", "restarting", "stopping"].includes(
-                runtime.state,
-              ),
-            )
+      refreshInterval(
+        query.state.data?.some((runtime) =>
+          ["starting", "running", "restarting", "stopping"].includes(
+            runtime.state,
+          ),
+        )
           ? 1_000
           : 10_000,
+      ),
     retry: false,
   });
   useEffect(() => {
@@ -177,7 +181,7 @@ export function useProjectWorkspaceResources({
     enabled: Boolean(selectedProjectId),
     queryFn: () => getExplorers(selectedProjectId!),
     queryKey: ["explorers", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    refetchInterval: refreshInterval(10_000),
   });
   const fileDocuments = useQuery({
     enabled: Boolean(selectedProjectId),
@@ -285,7 +289,7 @@ export function useProjectWorkspaceResources({
       activeProjectOverviewSection === "overview",
     queryFn: () => getProjectTokenUsage(selectedProjectId!),
     queryKey: ["project-token-usage", selectedProjectId],
-    refetchInterval: projectResourcesLive ? false : 15_000,
+    refetchInterval: refreshInterval(15_000),
     staleTime: 10_000,
   });
   const selectedProjectViewForQuery = projectViews.data?.find(
@@ -295,7 +299,7 @@ export function useProjectWorkspaceResources({
     enabled: selectedProjectViewForQuery?.kind === "remote-desktop",
     queryFn: () => getRemoteDesktop(selectedProjectViewId!),
     queryKey: ["remote-desktop", selectedProjectViewId],
-    refetchInterval: projectResourcesLive ? false : 10_000,
+    refetchInterval: refreshInterval(10_000),
   });
 
   return {
