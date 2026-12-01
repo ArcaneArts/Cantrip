@@ -39,7 +39,7 @@ import {
 } from "@/lib/api";
 import { listDesktopWorkers } from "@/lib/desktop-worker";
 import { pickLocalFolder } from "@/lib/desktop-folder-picker";
-import { getProjects } from "@/lib/project-encryption";
+import { getProjectCatalog } from "@/lib/project-encryption";
 import {
   createProjectWorkspace,
   deleteProjectWorkspace,
@@ -103,7 +103,10 @@ export function WorkspaceSettings({
   onOpenPolicySettings?(policyId?: string): void;
 }) {
   const queryClient = useQueryClient();
-  const projects = useQuery({ queryFn: getProjects, queryKey: ["projects"] });
+  const projects = useQuery({
+    queryFn: getProjectCatalog,
+    queryKey: ["projects"],
+  });
   const workspaces = useQuery({
     queryFn: getProjectWorkspaces,
     queryKey: ["project-workspaces"],

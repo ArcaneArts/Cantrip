@@ -21,7 +21,7 @@ import {
   projectListRefreshInterval,
   projectSetupJobRefreshInterval,
 } from "@/lib/project-setup-progress";
-import { getProjects } from "@/lib/project-encryption";
+import { getProjectCatalog, getProjectDetails } from "@/lib/project-encryption";
 import { getProjectWorkspaces } from "@/lib/workspace-encryption";
 import { useAlertWorkerEncryption } from "@/lib/alert-worker-encryption";
 
@@ -109,7 +109,7 @@ export function useProjectInventory({
 }) {
   const { appResourcesLoggedRef, bootstrap, settings, workers } = foundation;
   const projects = useQuery({
-    queryFn: getProjects,
+    queryFn: getProjectCatalog,
     queryKey: ["projects"],
     refetchInterval: (query) =>
       projectListRefreshInterval(projectResourcesLive, query.state.data),
@@ -198,9 +198,18 @@ export function useProjectInventory({
     queryFn: getProjectWorkspaces,
     queryKey: ["project-workspaces"],
   });
-  const selectedProject = projects.data?.find(
+  const catalogProject = projects.data?.find(
     (project) => project.id === selectedProjectId,
   );
+  const detail = useQuery({
+    enabled: Boolean(catalogProject) && (appMode === "ide" || isPopout),
+    queryKey: ["projects", "detail", selectedProjectId],
+    queryFn: () => getProjectDetails(selectedProjectId!),
+    refetchInterval: projectResourcesLive ? false : 15_000,
+  });
+  const selectedProject = catalogProject
+    ? (detail.data ?? catalogProject)
+    : undefined;
   const selectedStandaloneChat = standaloneChats.data?.find(
     (chat) => chat.id === selectedStandaloneChatId,
   );

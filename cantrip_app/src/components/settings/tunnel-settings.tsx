@@ -54,7 +54,7 @@ import {
   getWorkers,
   updateTunnel,
 } from "@/lib/api";
-import { getProjects } from "@/lib/project-encryption";
+import { getProjectCatalog } from "@/lib/project-encryption";
 import { useAppLiveStatus } from "@/lib/app-live-react";
 import {
   desktopTunnelAvailable,
@@ -474,7 +474,10 @@ export function TunnelSettings({
     queryFn: () => getTunnels(project!.id),
     queryKey: ["project-tunnels", project?.id],
   });
-  const projects = useQuery({ queryFn: getProjects, queryKey: ["projects"] });
+  const projects = useQuery({
+    queryFn: getProjectCatalog,
+    queryKey: ["projects"],
+  });
   const workers = useQuery({ queryFn: getWorkers, queryKey: ["workers"] });
   const [searchQuery, setSearchQuery] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);

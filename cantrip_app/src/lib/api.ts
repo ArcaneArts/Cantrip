@@ -181,6 +181,8 @@ export {
   closeGithubIssue,
 } from "./api/github";
 export {
+  getProjectWireCatalog,
+  getProjectWireDetail,
   getProjectWireList,
   removeProject,
   updateProjectPreferredWorkerWire,

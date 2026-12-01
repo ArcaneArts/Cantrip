@@ -21,7 +21,7 @@ import type {
   EncryptionKeyGrant,
   EncryptionPrincipal,
 } from "@cantrip/protocol/encryption";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ChatTitleEncryptionAdapter } from "./chat-title-encryption";
 import {
@@ -145,6 +145,7 @@ function projectWire(
 
 class MemoryProjectApi implements ProjectWireApi {
   readonly rows: ProjectWireSummary[] = [];
+  readonly listWorktrees = vi.fn(async (_projectId: string) => []);
 
   protectRepositoryIdentity(): Promise<{
     repository: {
@@ -489,6 +490,36 @@ describe("protected app-facing label and surface-state lifecycle", () => {
     await expect(reopenedProjects.list()).resolves.toMatchObject([
       { name: `${sentinel}-project` },
     ]);
+    const projectRow = projectApi.rows[0]!;
+    projectRow.source = {
+      id: "source-a",
+      sourceKind: "folder",
+      workerId: "worker-a",
+      path: "/private/workspace",
+      displayPath: "/private/workspace",
+      placementMode: "direct",
+      ownershipKind: "user",
+      requestedPath: null,
+      linkPath: null,
+    };
+    await expect(reopenedProjects.catalog()).resolves.toMatchObject([
+      {
+        id: project.id,
+        name: `${sentinel}-project`,
+        source: {
+          id: "source-a",
+          workerId: "worker-a",
+          displayPath: "Protected path unavailable",
+        },
+      },
+    ]);
+    expect(projectApi.listWorktrees).not.toHaveBeenCalled();
+    await expect(reopenedProjects.detail(project.id)).resolves.toMatchObject({
+      source: { displayPath: "/private/workspace" },
+    });
+    expect(projectApi.listWorktrees).toHaveBeenCalledExactlyOnceWith(
+      project.id,
+    );
     await expect(
       Promise.all([reopenedChats.open(chat), reopenedChats.open(task)]),
     ).resolves.toMatchObject([

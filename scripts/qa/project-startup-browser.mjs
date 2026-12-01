@@ -130,7 +130,8 @@ const projectButton = (page) => button(page, "Switch project");
 const chatRow = (page, title) =>
   page
     .getByRole("list", { name: "Active chats", exact: true })
-    .getByRole("button", { name: title, exact: true });
+    .getByRole("button")
+    .filter({ has: page.getByText(title, { exact: true }) });
 const readyTimeout = { timeout: 30_000 };
 const percentile = (sorted, p) => sorted[Math.ceil(p * sorted.length) - 1];
 const summary = () => {
@@ -352,6 +353,17 @@ async function measure(
 ) {
   const start = performance.now();
   const record = { number, scenario, serverRestartMs };
+  let unrelatedRequests = 0;
+  const observeRequest = (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      seeded.backgroundProjects.some(
+        (id) => path === "/api/projects/" + id + "/worktrees",
+      )
+    )
+      unrelatedRequests++;
+  };
+  page.on("request", observeRequest);
   const clock = (key) => {
     record[key] = Math.round(performance.now() - start);
   };
@@ -452,7 +464,9 @@ async function measure(
     record.error = error.message;
     await page.screenshot({ path: output + ".png" }).catch(() => {});
   } finally {
+    page.off("request", observeRequest);
     captureTraffic(record, start);
+    record.unrelatedWorktreeRequests = unrelatedRequests;
     records.push(record);
     await save();
   }
