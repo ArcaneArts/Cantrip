@@ -28,7 +28,15 @@ pub fn open(
         metadata_signal: None,
     })?;
     let report: Diagnostic = Arc::new(move |error, context| {
-        logs.event("warn","Native history synchronization remains pending",json!({"event":"codex.history.synchronization-pending","subsystem":"codex","operation":context["phase"],"chatId":context["chatId"],"threadId":context["threadId"],"runtimeGeneration":context["generation"],"error":logging::error(&error.error())}));
+        let retired = context["retired"] == true;
+        logs.event(
+            if retired { "info" } else { "warn" },
+            if retired { "Native history binding is no longer available" } else { "Native history synchronization remains pending" },
+            json!({"event":if retired {"codex.history.binding-retired"} else {"codex.history.synchronization-pending"},
+                "subsystem":"codex","operation":context["phase"],"chatId":context["chatId"],
+                "threadId":context["threadId"],"runtimeGeneration":context["generation"],
+                "reasonCode":context["serverCode"],"error":logging::error(&error.error())}),
+        );
         Ok(())
     });
     History::new(Options {

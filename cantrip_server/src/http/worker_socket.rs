@@ -449,6 +449,14 @@ async fn run(
         service
             .native_handoffs
             .worker_connected(&peer.identity.owner, &worker),
+        {
+            let peer = Arc::downgrade(&peer);
+            move || {
+                peer.upgrade().is_some_and(|peer| {
+                    peer.open.load(Ordering::Acquire) && peer.closing.borrow().is_none()
+                })
+            }
+        },
     );
     service.folder_setup.worker_connected(worker.clone());
     service.project_replicas.worker_connected(worker.clone());

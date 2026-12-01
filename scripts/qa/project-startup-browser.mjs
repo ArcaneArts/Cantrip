@@ -33,6 +33,7 @@ const { values } = parseArgs({
     projects: { type: "string", default: "8" },
     messages: { type: "string", default: "140" },
     changes: { type: "string", default: "1100" },
+    consoles: { type: "string", default: "0" },
     scenario: { type: "string", default: "running" },
   },
 });
@@ -49,6 +50,7 @@ const intervalMs = integer("interval-ms", 0);
 const projectCount = integer("projects", 2);
 const messageCount = integer("messages", 1);
 const changeCount = integer("changes", 0);
+const consoleCount = integer("consoles", 0);
 const { scenario } = values;
 assert.ok(
   [
@@ -91,6 +93,7 @@ const startsOffline = scenario === "offline" || testingReconnect;
 const restartsServer =
   scenario === "restarted" || scenario === "restarted-delayed";
 assert.ok(!testingReconnect || model, "chat-reconnect needs --codex and --cli");
+assert.ok(!consoleCount || model, "--consoles needs --codex and --cli");
 const native = values.native ? await nativeDesktopBridge() : null;
 let fixture;
 try {
@@ -130,6 +133,7 @@ const environment = {
   projectCount,
   messageCount,
   changeCount,
+  consoleCount,
   viewport: "1440x900",
   server: resolve(values.server),
   worker: resolve(values.worker),
@@ -139,7 +143,7 @@ const output = resolve(values.output);
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const sidebarTab = (page, name) => page.getByRole("tab", { name, exact: true });
 const composer = (page) =>
-  page.locator("textarea[aria-autocomplete=list]").first();
+  page.locator("textarea[aria-autocomplete=list]:visible").first();
 const projectButton = (page) => button(page, "Switch project");
 const chatRow = (page, title) =>
   page
@@ -435,6 +439,22 @@ async function configure(page) {
     { chatId, count: messageCount, latest: latestMessage },
   );
   await page.getByText(latestMessage, { exact: true }).waitFor(readyTimeout);
+  const retainedConsoles = [];
+  if (consoleCount) {
+    for (let index = 0; index < consoleCount; index++) {
+      const console = await page.evaluate(
+        async ({ projectId, index }) => {
+          const chat = await window.__qaProjectStartup.createStartupChat(
+            projectId,
+            "Retained console " + (index + 1),
+          );
+          return window.__qaProjectStartup.prepareConsole(chat.id);
+        },
+        { projectId: project.id, index },
+      );
+      retainedConsoles.push(console);
+    }
+  }
   await sidebarTab(page, "Files").click();
   await delay(300);
   return {
@@ -444,6 +464,7 @@ async function configure(page) {
     recoveryPath,
     primaryWorktreeId,
     externalProjectId,
+    retainedConsoles,
   };
 }
 
@@ -473,8 +494,25 @@ async function measure(
   };
   if (scenario === "large-worktree") page.on("websocket", observeLive);
   let unrelatedRequests = 0;
+  const inactiveInventoryRequests = new Set();
   const observeRequest = (request) => {
     const path = new URL(request.url()).pathname;
+    const family =
+      path.startsWith(`/api/projects/${seeded.projectId}/`) &&
+      path.split("/")[4];
+    if (
+      request.method() === "GET" &&
+      [
+        "terminals",
+        "browsers",
+        "code-tabs",
+        "file-documents",
+        "explorers",
+        "views",
+      ].includes(family)
+    ) {
+      inactiveInventoryRequests.add(family);
+    }
     if (
       seeded.backgroundProjects.some(
         (id) => path === "/api/projects/" + id + "/worktrees",
@@ -496,7 +534,7 @@ async function measure(
       readyTimeout,
     )
     .then(async (response) => {
-      await response.finished();
+      await response.body();
       clock("freshMessagesMs");
     })
     .catch((error) => {
@@ -518,8 +556,42 @@ async function measure(
           0,
         );
       }
-      await composer(page).fill(retainedDraft, readyTimeout);
-      assert.equal(await composer(page).inputValue(), retainedDraft);
+      const target = await page.waitForFunction(
+        (text) => {
+          // Locate the live textarea and dispatch input in the same browser
+          // task. A renderer handoff can detach a previously resolved handle.
+          const input = [
+            ...document.querySelectorAll("textarea[aria-autocomplete=list]"),
+          ].find(
+            (item) =>
+              item.getClientRects().length && !item.disabled && !item.readOnly,
+          );
+          if (!input) return null;
+          Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+          ).set.call(input, text);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return input.closest('[data-slot="startup-chat"]')
+            ? "preview"
+            : "connected";
+        },
+        retainedDraft,
+        readyTimeout,
+      );
+      record.draftTarget = await target.jsonValue();
+      await target.dispose();
+      await page.waitForFunction(
+        (expected) =>
+          [
+            ...document.querySelectorAll("textarea[aria-autocomplete=list]"),
+          ].some(
+            (element) =>
+              element.getClientRects().length && element.value === expected,
+          ),
+        retainedDraft,
+        { timeout: 1000 },
+      );
       clock("composerMs");
     })();
     const incoming = "Message received while restoring the workspace";
@@ -601,6 +673,16 @@ async function measure(
       })(),
     ]);
     clock("usableMs");
+    record.surfaceInventoriesBeforeUsable = [
+      ...inactiveInventoryRequests,
+    ].sort();
+    if (scenario === "slow-navigation") {
+      assert.deepEqual(
+        record.surfaceInventoriesBeforeUsable,
+        [],
+        "A pending layout must not fetch unopened surface inventories",
+      );
+    }
     if (scenario === "large-worktree" && verifyInteraction) {
       await writeFile(
         join(fixture.repositorySeed.repository, "status-observer-extra.txt"),
@@ -782,6 +864,35 @@ async function measure(
       }
       await page.getByText(answer, { exact: true }).waitFor(readyTimeout);
       assert.ok(reply.request.completed);
+      if (testingReconnect && seeded.retainedConsoles.length) {
+        const deadline = performance.now() + readyTimeout.timeout;
+        let restored = 0;
+        do {
+          restored = await page.evaluate(async (retained) => {
+            const after = await Promise.all(
+              retained.map(({ chatId }) =>
+                window.__qaProjectStartup
+                  .consolePreparation(chatId)
+                  .catch(() => null),
+              ),
+            );
+            return after.filter(
+              (state, index) =>
+                state?.phase === "ready" &&
+                state.generation !== retained[index].generation,
+            ).length;
+          }, seeded.retainedConsoles);
+          if (restored === seeded.retainedConsoles.length) break;
+          await delay(500);
+        } while (performance.now() < deadline);
+        assert.equal(
+          restored,
+          seeded.retainedConsoles.length,
+          "Retained consoles recovered on the new worker",
+        );
+        record.restoredConsoles = seeded.retainedConsoles.length;
+        clock("retainedConsolesReadyMs");
+      }
     } else {
       await composer(page).fill("");
     }
@@ -937,7 +1048,9 @@ async function measure(
     }
   } catch (error) {
     record.error = error.message;
-    await page.screenshot({ path: output + ".png" }).catch(() => {});
+    await page
+      .screenshot({ path: output + ".png", timeout: 3_000 })
+      .catch(() => {});
   } finally {
     page.off("request", observeRequest);
     if (scenario === "large-worktree") page.off("websocket", observeLive);

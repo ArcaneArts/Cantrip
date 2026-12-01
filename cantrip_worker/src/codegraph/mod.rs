@@ -37,7 +37,7 @@ use tokio::{
 };
 
 const MAX_TARGETS: usize = 128;
-const AUTHORIZATIONS: usize = 4;
+const AUTHORIZATIONS: usize = 2;
 type Emitter = dyn Fn(Value) -> bool + Send + Sync;
 type Authorized = (PathBuf, Option<PathBuf>, Value);
 

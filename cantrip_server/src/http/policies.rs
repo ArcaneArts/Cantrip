@@ -132,7 +132,7 @@ async fn execute(
             output(
                 200,
                 "policyWireListSchema",
-                repository.bootstrap(owner, &input).await?,
+                Box::pin(repository.bootstrap(owner, &input)).await?,
             )
         } else if path == "/api/policies/order" && method == Method::PATCH {
             output(

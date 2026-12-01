@@ -6,8 +6,19 @@ use crate::{
     workers::repository::WorkerRepository,
 };
 use anyhow::Result;
-use futures::{future::BoxFuture, future::join_all};
+use futures::{StreamExt, future::BoxFuture, stream};
 use std::sync::Arc;
+
+struct RefreshLease(Arc<AccountService>, (String, String));
+impl Drop for RefreshLease {
+    fn drop(&mut self) {
+        self.0
+            .active_catalog_refreshes
+            .lock()
+            .unwrap()
+            .remove(&self.1);
+    }
+}
 
 impl AccountService {
     pub fn refresh_worker_catalogs(
@@ -17,6 +28,17 @@ impl AccountService {
         trigger: &'static str,
     ) -> BoxFuture<'static, Result<()>> {
         self.launch(move |service| async move {
+            let key = (owner.clone(), worker.clone());
+            if !service
+                .active_catalog_refreshes
+                .lock()
+                .unwrap()
+                .insert(key.clone())
+            {
+                return Ok(());
+            }
+            let _lease = RefreshLease(service.clone(), key);
+            let _slot = service.catalog_refresh_slots.acquire().await?;
             let workers = WorkerRepository::new(service.repository.database.clone());
             let (providers, record) = tokio::try_join!(
                 service.repository.list_provider_refresh_targets(&owner),
@@ -40,10 +62,11 @@ impl AccountService {
                         && matches!(provider["kind"].as_str(), Some("chatgpt" | "grok")))
                 })
                 .collect();
-            // Like Promise.allSettled, one catalog failure does not prevent the
-            // other catalogs or the subsequent per-account quota pass.
-            join_all(providers.iter().map(|provider| {
-                service.catalogs.load(CatalogRequest {
+            // Catalogs and quotas share a background budget. A failed read
+            // does not prevent the remaining accounts from refreshing.
+            let requests = providers
+                .iter()
+                .map(|provider| CatalogRequest {
                     owner: owner.clone(),
                     provider: provider["id"].as_str().unwrap_or_default().into(),
                     worker: Some(Value::String(worker.clone().into())),
@@ -51,8 +74,12 @@ impl AccountService {
                     account: None,
                     quota_trigger: None,
                 })
-            }))
-            .await;
+                .collect::<Vec<_>>();
+            stream::iter(requests)
+                .map(|request| service.catalogs.load(request))
+                .buffer_unordered(2)
+                .for_each(|_| async {})
+                .await;
             let mut quotas = Vec::new();
             for provider in &providers {
                 if !matches!(provider["kind"].as_str(), Some("chatgpt" | "grok")) {
@@ -98,7 +125,10 @@ impl AccountService {
                     });
                 }
             }
-            join_all(quotas).await;
+            stream::iter(quotas)
+                .buffer_unordered(2)
+                .for_each(|_| async {})
+                .await;
             Ok(())
         })
     }

@@ -16,7 +16,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 mod auth_flow;
 mod auth_observations;
 mod catalog_refresh;
@@ -58,6 +58,8 @@ pub struct AccountService {
     auth_state: Mutex<AuthState>,
     observation_subscriptions:
         Mutex<std::collections::HashMap<String, crate::workers::bridge::NotificationSubscription>>,
+    catalog_refresh_slots: Semaphore,
+    active_catalog_refreshes: Mutex<std::collections::HashSet<(String, String)>>,
     inference_deliveries: Mutex<inference_delivery::Deliveries>,
     active: AtomicUsize,
     drained: Notify,
@@ -150,6 +152,8 @@ impl AccountService {
                 revision: crate::auth::now().timestamp_millis() as f64 * 1000.0,
             }),
             observation_subscriptions: Mutex::new(std::collections::HashMap::new()),
+            catalog_refresh_slots: Semaphore::new(2),
+            active_catalog_refreshes: Mutex::new(std::collections::HashSet::new()),
             inference_deliveries: Mutex::new(inference_delivery::Deliveries::default()),
             active: AtomicUsize::new(0),
             drained: Notify::new(),

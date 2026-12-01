@@ -140,6 +140,8 @@ export function ApplicationShellRender({
     runConfigurationEditorId,
     runConfigurationRuntimes,
     runConfigurations,
+    runControlsReady,
+    setRunPickerProject,
     selectedCodeTab,
     selectedExplorer,
     selectedPlacementContext,
@@ -317,9 +319,13 @@ export function ApplicationShellRender({
           runConfigurations.isError ? errorText(runConfigurations.error) : null
         }
         inventory={runConfigurations.data}
-        loading={runConfigurations.isLoading}
+        loading={runConfigurations.isPending}
         projectId={selectedProject.id}
         renderEditor
+        sourcesEnabled={runControlsReady}
+        onPickerOpenChange={(open) =>
+          setRunPickerProject(open ? selectedProject.id : null)
+        }
         runtimes={runConfigurationRuntimes.data ?? []}
         workers={workers.data ?? []}
         worktrees={worktrees.data ?? []}

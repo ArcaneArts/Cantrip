@@ -129,7 +129,7 @@ impl Job {
             logger,
         }))
     }
-    pub fn start(self: &Arc<Self>, immediately: bool) {
+    pub fn start(self: &Arc<Self>, first_delay: Duration) {
         let mut control = self.control.lock().unwrap();
         if control.closed || control.timer.is_some() {
             return;
@@ -139,7 +139,7 @@ impl Job {
         } else {
             self.interval_ms
         });
-        let mut deadline = tokio::time::Instant::now() + delay;
+        let mut deadline = tokio::time::Instant::now() + first_delay.min(delay);
         let weak = Arc::downgrade(self);
         control.timer = Some(
             tokio::spawn(async move {
@@ -155,10 +155,6 @@ impl Job {
             })
             .abort_handle(),
         );
-        drop(control);
-        if immediately {
-            drop(self.run());
-        }
     }
     pub fn run(self: &Arc<Self>) -> Completion {
         let mut control = self.control.lock().unwrap();

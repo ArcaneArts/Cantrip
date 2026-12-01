@@ -282,14 +282,11 @@ impl UsageService {
         self.invalidations.close();
     }
     pub fn start(self: &Arc<Self>) {
-        self.storage.start(false);
-        self.history.start(false);
-        let storage = self.storage.run();
-        let history = self.history.clone();
-        tokio::spawn(async move {
-            storage.await;
-            history.run().await;
-        });
+        // The first interactive reads and worker re-registration share the
+        // embedded database with these scans. Delay the initial scans while
+        // retaining the configured maintenance cadence and explicit run().
+        self.storage.start(std::time::Duration::from_secs(15));
+        self.history.start(std::time::Duration::from_secs(45));
     }
 }
 

@@ -18,12 +18,16 @@ export function runSourceSelection(source: CantripOsRunSource) {
 }
 
 /** One combined catalog. Placement belongs to each configuration, not the header. */
-export function RunSourceControl(
-  props: ComponentProps<typeof RunConfigurationControl>,
-) {
+export function RunSourceControl({
+  sourcesEnabled = true,
+  ...props
+}: ComponentProps<typeof RunConfigurationControl> & {
+  sourcesEnabled?: boolean;
+}) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const sources = useQuery({
     queryKey: ["cantrip-os-run-sources", props.projectId],
+    enabled: sourcesEnabled || pickerOpen,
     queryFn: ({ signal }) => getCantripOsRunSources(props.projectId, signal),
     staleTime: (query) => (query.state.data?.length === 0 ? 30_000 : 0),
     refetchInterval: (query) =>
@@ -47,7 +51,10 @@ export function RunSourceControl(
         linuxRunDefinitionApi(source.binding).listRunConfigurations(
           props.projectId,
         ),
-      enabled: source.available && source.target.isPrimary,
+      enabled:
+        (sourcesEnabled || pickerOpen) &&
+        source.available &&
+        source.target.isPrimary,
       refetchInterval: 5000,
       retry: false,
     })),
@@ -63,7 +70,10 @@ export function RunSourceControl(
         listRunConfigurationRuntimes(props.projectId, {
           osSource: runSourceSelection(source),
         }),
-      enabled: source.available && source.target.isPrimary,
+      enabled:
+        (sourcesEnabled || pickerOpen) &&
+        source.available &&
+        source.target.isPrimary,
       refetchInterval: 1000,
       retry: false,
     })),

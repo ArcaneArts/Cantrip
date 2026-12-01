@@ -42,6 +42,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -312,6 +313,16 @@ export function useChatTranscriptController({
     initialComposerDraft.cached,
   );
   const composerDraftEditedRef = useRef(false);
+  useLayoutEffect(() => {
+    // The temporary composer can receive input after this pane starts
+    // rendering. Read its final edit when the full pane commits.
+    const startupText = queryClient.getQueryData<string>(
+      startupChatDraftQueryKey(chat.id),
+    );
+    if (startupText === undefined || composerDraftEditedRef.current) return;
+    initialComposerDraft.startupText = startupText;
+    setDraft(startupText);
+  }, [chat.id, initialComposerDraft, queryClient]);
   const composerDraftPersistence = useMemo(
     () =>
       scopedChatComposerDraftPersistence(queryClient, chat.id, (nextDraft) =>

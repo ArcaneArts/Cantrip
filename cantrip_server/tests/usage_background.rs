@@ -94,9 +94,9 @@ async fn settle() {
 async fn scheduled_runs_share_work_and_shutdown_drains_it_before_closing() {
     let probe = Arc::new(Probe::default());
     let job = probe.job();
-    job.start(false);
-    job.start(true);
-    probe.advance(999).await;
+    job.start(Duration::from_millis(400));
+    job.start(Duration::ZERO);
+    probe.advance(399).await;
     assert_eq!(probe.calls.load(SeqCst), 0);
     probe.advance(1).await;
     assert_eq!(probe.calls.load(SeqCst), 1);
@@ -121,7 +121,7 @@ async fn scheduled_runs_share_work_and_shutdown_drains_it_before_closing() {
     assert_eq!(stats.last_duration_ms, Some(1000));
     assert!(!stats.running);
     assert_eq!(stats.totals, Some(json!({"total":"123"})));
-    job.start(true);
+    job.start(Duration::ZERO);
     probe.advance(10_000).await;
     assert_eq!(probe.calls.load(SeqCst), 1);
 }

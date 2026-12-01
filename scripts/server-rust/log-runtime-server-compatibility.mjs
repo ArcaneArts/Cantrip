@@ -332,8 +332,12 @@ try {
       child.stderr.on("data", (chunk) => {
         result.stderr += chunk;
       });
-      const waitForConsole = async (fragment, previous = 0) => {
-        const deadline = Date.now() + 10000;
+      const waitForConsole = async (
+        fragment,
+        previous = 0,
+        timeoutMs = 10_000,
+      ) => {
+        const deadline = Date.now() + timeoutMs;
         while (
           (result.stdout + result.stderr)
             .replace(/\x1b\[[0-9;]*m/g, "")
@@ -430,7 +434,11 @@ try {
               result,
             );
           if (accounting)
-            await waitForConsole("Account usage history maintenance completed");
+            await waitForConsole(
+              "Account usage history maintenance completed",
+              0,
+              60_000,
+            );
           const request = async (route) => {
             const response = await fetch(origin + route, {
               headers: { cookie, origin: "http://127.0.0.1:5173" },

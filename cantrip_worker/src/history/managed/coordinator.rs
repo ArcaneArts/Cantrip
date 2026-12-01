@@ -164,6 +164,9 @@ impl History {
             stopping: Mutex::new(None),
         })))
     }
+    pub fn start_recovery(&self) {
+        self.0.projection.start_recovery();
+    }
     pub fn bind(&self, input: Input) -> Result<Capture> {
         self.0.routing.bind(input)
     }
