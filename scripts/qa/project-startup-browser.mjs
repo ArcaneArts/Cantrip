@@ -27,6 +27,7 @@ const { values } = parseArgs({
     codex: { type: "string" },
     cli: { type: "string" },
     native: { type: "boolean" },
+    "vite-dev": { type: "boolean" },
     output: { type: "string" },
     samples: { type: "string", default: "20" },
     "interval-ms": { type: "string", default: "4500" },
@@ -100,6 +101,7 @@ try {
   fixture = await startEditorRecoveryFixture({
     repositoryProject: true,
     nativeLoopbackOrigin: Boolean(native),
+    developmentFrontend: Boolean(values["vite-dev"]),
     serverExecutable: values.server,
     workerExecutable: values.worker,
     serverEnvironment: { CANTRIP_REQUEST_TIMINGS: "1" },
@@ -127,6 +129,7 @@ const environment = {
   logicalCpus: cpus().length,
   memoryBytes: totalmem(),
   runtime: "headless Chromium",
+  frontend: values["vite-dev"] ? "Vite development" : "built assets",
   scenario,
   samples,
   intervalMs,
@@ -246,6 +249,14 @@ async function configure(page) {
   await page.goto(fixture.origin);
   const saveRecovery = button(page, "Save recovery file");
   await saveRecovery.waitFor(readyTimeout);
+  environment.firstNavigationMarks = await page.evaluate(() =>
+    Object.fromEntries(
+      performance
+        .getEntriesByType("mark")
+        .filter(({ name }) => name.startsWith("cantrip.boot."))
+        .map(({ name, startTime }) => [name, Math.round(startTime)]),
+    ),
+  );
   const download = page.waitForEvent("download");
   await saveRecovery.click();
   const recovery = await download;
@@ -478,8 +489,11 @@ async function measure(
   const start = performance.now();
   const record = { number, scenario, serverRestartMs };
   const worktreeSummaries = [];
+  let liveSockets = 0;
   const observeLive = (socket) => {
     if (new URL(socket.url()).pathname !== "/api/live") return;
+    liveSockets++;
+    if (scenario !== "large-worktree") return;
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
       const event = JSON.parse(payload);
@@ -492,7 +506,7 @@ async function measure(
       }
     });
   };
-  if (scenario === "large-worktree") page.on("websocket", observeLive);
+  page.on("websocket", observeLive);
   let unrelatedRequests = 0;
   const inactiveInventoryRequests = new Set();
   const observeRequest = (request) => {
@@ -673,6 +687,7 @@ async function measure(
       })(),
     ]);
     clock("usableMs");
+    record.liveSocketsBeforeUsable = liveSockets;
     record.surfaceInventoriesBeforeUsable = [
       ...inactiveInventoryRequests,
     ].sort();
@@ -1053,7 +1068,7 @@ async function measure(
       .catch(() => {});
   } finally {
     page.off("request", observeRequest);
-    if (scenario === "large-worktree") page.off("websocket", observeLive);
+    page.off("websocket", observeLive);
     captureTraffic(record, start);
     if (testingReconnect)
       record.recoveryResponses = observations

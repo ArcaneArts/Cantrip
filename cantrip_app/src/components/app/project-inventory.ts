@@ -49,6 +49,9 @@ export function useApplicationInventory({
   const bootstrap = useQuery({
     queryFn: getServerBootstrap,
     queryKey: ["server-bootstrap"],
+    // Authentication just verified this bootstrap. Live invalidations still
+    // refresh capabilities when the server changes.
+    staleTime: 10_000,
   });
   useEffect(() => {
     if (

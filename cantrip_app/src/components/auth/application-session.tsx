@@ -8,6 +8,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { AlertCircle, Loader2, LockKeyhole, Server } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -22,7 +24,6 @@ import { AnonymousRecoveryRequiredScreen } from "@/components/auth/anonymous-rec
 import { AnonymousRecoverySetupScreen } from "@/components/auth/anonymous-recovery-setup-screen";
 import { DesktopWorkerRecoverySession } from "@/components/auth/desktop-worker-recovery-session";
 import { EncryptionDeviceRecoveryScreen } from "@/components/auth/encryption-device-recovery-screen";
-import { MobileSignInScanner } from "@/components/auth/mobile-sign-in-scanner";
 import { SessionFrame } from "@/components/auth/session-frame";
 import { WorkerObservationSession } from "@/components/auth/worker-observation-session";
 import { AddServerForm } from "@/components/servers/add-server-form";
@@ -37,7 +38,7 @@ import {
   getServerBootstrap,
   login,
   registerAccount,
-} from "@/lib/api";
+} from "@/lib/api/account";
 import { CantripApiError } from "@/lib/api-client";
 import { AppLiveClient, appLiveWebSocketUrl } from "@/lib/app-live-client";
 import { AppLiveQueryBridge } from "@/lib/app-live-query";
@@ -74,7 +75,55 @@ import {
   selectServerConnection,
   type ServerConnectionFailureKind,
 } from "@/lib/server-connections";
-import { router } from "@/router";
+type ApplicationRouter = typeof import("@/router").router;
+let applicationRouter: ApplicationRouter | undefined;
+let routerImport: Promise<ApplicationRouter> | undefined;
+
+function loadApplicationRouter(): Promise<ApplicationRouter> {
+  routerImport ??= import("@/router").then(({ router }) => {
+    applicationRouter = router;
+    performance.mark("cantrip.boot.router-ready");
+    return router;
+  });
+  return routerImport;
+}
+
+function RoutedApplication() {
+  const [router, setRouter] = useState(() => applicationRouter);
+  const [error, setError] = useState<Error>();
+  useEffect(() => {
+    if (router) return;
+    let mounted = true;
+    void loadApplicationRouter().then(
+      (result) => {
+        if (mounted) setRouter(result);
+      },
+      (cause) => {
+        if (mounted)
+          setError(
+            new Error("Cantrip could not load the workspace.", { cause }),
+          );
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+  if (error) throw error;
+  return router ? (
+    <RouterProvider router={router} />
+  ) : (
+    <ApplicationLoadingSplash />
+  );
+}
+
+const MobileSignInScanner = lazy(() =>
+  import("@/components/auth/mobile-sign-in-scanner").then(
+    ({ MobileSignInScanner }) => ({
+      default: MobileSignInScanner,
+    }),
+  ),
+);
 
 type AuthenticatedSessionContext = {
   bootstrap: ServerBootstrap;
@@ -431,7 +480,9 @@ function ConnectionErrorScreen({
             />
           </div>
         </div>
-        <MobileSignInScanner className="w-full" />
+        <Suspense fallback={null}>
+          <MobileSignInScanner className="w-full" />
+        </Suspense>
       </div>
     </SessionFrame>
   );
@@ -626,7 +677,11 @@ function AuthenticationScreen({
           </Button>
         </form>
 
-        {!registering ? <MobileSignInScanner className="mt-3 w-full" /> : null}
+        {!registering ? (
+          <Suspense fallback={null}>
+            <MobileSignInScanner className="mt-3 w-full" />
+          </Suspense>
+        ) : null}
 
         <div className="mt-4 flex items-center justify-between gap-3 text-xs">
           {canRegister && !bootstrap.auth.registration.bootstrapRequired ? (
@@ -768,8 +823,13 @@ function AuthenticatedApplication({
   );
 
   useEffect(() => {
-    const releaseScope = liveClient.retainScope({ kind: "current-user" });
-    liveClient.start();
+    let mounted = true;
+    let releaseScope: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (!mounted) return;
+      releaseScope = liveClient.retainScope({ kind: "current-user" });
+      liveClient.start();
+    });
     const reconnect = () => liveClient.reconnectNow();
     const flushLiveCursor = () => liveClient.flushCursorPersistence();
     const flushLiveCursorWhenHidden = () => {
@@ -779,12 +839,14 @@ function AuthenticatedApplication({
     window.addEventListener("pagehide", flushLiveCursor);
     document.addEventListener("visibilitychange", flushLiveCursorWhenHidden);
     return () => {
+      mounted = false;
       window.removeEventListener("online", reconnect);
       window.removeEventListener("pagehide", flushLiveCursor);
       document.removeEventListener(
         "visibilitychange",
         flushLiveCursorWhenHidden,
       );
+      if (!releaseScope) return;
       releaseScope();
       liveClient.stop();
       queryClient.clear();
@@ -798,7 +860,7 @@ function AuthenticatedApplication({
           <WorkerObservationSession client={observationClient} />
           <WorkerObservationBackgroundDemandSession />
           <DesktopWorkerRecoverySession />
-          {authenticatedContent ?? <RouterProvider router={router} />}
+          {authenticatedContent ?? <RoutedApplication />}
         </WorkerObservationProvider>
       </AppLiveProvider>
     </QueryClientProvider>
@@ -881,7 +943,19 @@ export function ApplicationSession({
     })();
   }, []);
 
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    let mounted = true;
+    queueMicrotask(() => {
+      if (!mounted) return;
+      refresh();
+      if (!authenticatedContent && getActiveServerConnection()) {
+        void loadApplicationRouter().catch(() => undefined);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [authenticatedContent, refresh]);
   useEffect(() => {
     if (!accountSession || cacheGeneration !== null) return;
     if (getClientSessionIdentitySnapshot()) {

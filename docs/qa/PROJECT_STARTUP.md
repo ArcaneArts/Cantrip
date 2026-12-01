@@ -8,7 +8,7 @@ node scripts/qa/project-startup-browser.mjs \
   --output /tmp/cantrip-startup-browser.json
 ```
 
-Add `--native` on macOS to measure a new Tauri process with a hidden WKWebView. The fixture builds the desktop app once, seeds a disposable local account, imports its recovery file, and reopens the saved project in further processes. The benchmark checks that the fixture app stays in the background. The native development binary loads compiled frontend assets from the fixture's loopback origin. The browser run measures a headless Chromium reload.
+Add `--native` on macOS to measure a new Tauri process with a hidden WKWebView. The fixture builds the desktop app once, seeds a disposable local account, imports its recovery file, and reopens the saved project in further processes. The benchmark checks that the fixture app stays in the background. The native development binary loads compiled frontend assets from the fixture's loopback origin. The browser run measures a headless Chromium reload. Add `--vite-dev` to use a fresh Vite development server. The report includes the marks from the first browser navigation before project fixture setup, then measures the authenticated reloads separately.
 
 Pass `--codex` and `--cli` with local executable paths to measure the first accepted prompt in the final sample. The normal Cantrip worker and Codex runtime send that prompt to a disposable loopback model endpoint, and the harness checks the reply in the chat. This uses no subscription account.
 

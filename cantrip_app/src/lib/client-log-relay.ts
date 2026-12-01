@@ -12,14 +12,20 @@ import {
   type OperationalLogContext,
 } from "@cantrip/logging/core";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import {
-  initializeMobileClientLogArchive,
-  persistMobileClientLog,
-} from "@/lib/mobile-log-archive";
+import { Capacitor } from "@capacitor/core";
 
 type ClientConsoleLevel = "debug" | "error" | "info" | "log" | "trace" | "warn";
 
 const MAX_MESSAGE_LENGTH = 16_384;
+let mobileArchive:
+  Promise<typeof import("@/lib/mobile-log-archive")> | undefined;
+
+function persistMobileClientLog(record: unknown): void {
+  if (!Capacitor.isNativePlatform()) return;
+  void (mobileArchive ??= import("@/lib/mobile-log-archive"))
+    .then((archive) => archive.persistMobileClientLog(record))
+    .catch(() => undefined);
+}
 const captureState = globalThis as typeof globalThis & {
   __CANTRIP_CLIENT_LOG_CAPTURE__?: {
     buffer: ServiceLogBuffer;
@@ -281,5 +287,7 @@ export function installClientLogCapture(): void {
 }
 
 export async function initializeClientLogPersistence(): Promise<void> {
-  await initializeMobileClientLogArchive();
+  if (!Capacitor.isNativePlatform()) return;
+  const archive = await (mobileArchive ??= import("@/lib/mobile-log-archive"));
+  await archive.initializeMobileClientLogArchive();
 }

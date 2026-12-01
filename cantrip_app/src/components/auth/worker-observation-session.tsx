@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 
-import { getWorkers } from "@/lib/api";
+import { getWorkerDisplayInventory } from "@/lib/api/worker-wire";
 import { useAppLiveStatus } from "@/lib/app-live-react";
 import { liveResourceRefreshInterval } from "@/lib/live-resource-refresh";
 import type { WorkerObservationClient } from "@/lib/worker-observation-client";
@@ -15,7 +15,7 @@ export function WorkerObservationSession({
 }) {
   const workerResourcesLive = useAppLiveStatus() === "live";
   const workers = useQuery({
-    queryFn: getWorkers,
+    queryFn: getWorkerDisplayInventory,
     queryKey: ["workers"],
     refetchInterval: liveResourceRefreshInterval(
       workerResourcesLive,
@@ -23,8 +23,17 @@ export function WorkerObservationSession({
     ),
   });
   useEffect(() => {
-    client.start();
-    return () => client.stop();
+    let mounted = true;
+    let started = false;
+    queueMicrotask(() => {
+      if (!mounted) return;
+      client.start();
+      started = true;
+    });
+    return () => {
+      mounted = false;
+      if (started) client.stop();
+    };
   }, [client]);
   useEffect(() => {
     if (!workers.data) return;
