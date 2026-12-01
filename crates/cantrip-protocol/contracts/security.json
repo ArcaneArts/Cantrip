@@ -1084,7 +1084,9 @@
     "councilHistorySourcePageSchema": 15284,
     "councilHistorySourceRangeSchema": 15287,
     "councilHistorySourceRequestSchema": 15291,
-    "councilHistoryWorkerSourceSchema": 15301
+    "councilHistoryWorkerSourceSchema": 15301,
+    "worktreeStatusPageRequestSchema": 15304,
+    "worktreeStatusPageResultSchema": 15310
   },
   "nodes": [
     {
@@ -91747,6 +91749,80 @@
       "checks": [
         { "check": "min_length", "minimum": 1, "when": "length" },
         { "check": "max_length", "maximum": 255, "when": "length" }
+      ]
+    },
+    { "type": "never", "checks": [] },
+    {
+      "type": "object",
+      "name": "worktreeStatusPageRequestSchema",
+      "shape": { "offset": 15305, "limit": 15306, "revision": 15307 },
+      "catchall": 15309,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true },
+        { "check": "number_format", "format": "safeint", "abort": false }
+      ]
+    },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 1, "inclusive": true },
+        { "check": "less_than", "value": 250, "inclusive": true }
+      ]
+    },
+    { "type": "nullable", "innerType": 15308, "checks": [] },
+    {
+      "type": "string",
+      "checks": [
+        {
+          "check": "string_format",
+          "format": "regex",
+          "pattern": "^[a-f0-9]{64}$",
+          "flags": "u",
+          "displayPattern": "/^[a-f0-9]{64}$/u"
+        }
+      ]
+    },
+    { "type": "never", "checks": [] },
+    {
+      "type": "object",
+      "name": "worktreeStatusPageResultSchema",
+      "shape": { "worktree": 2685, "status": 2707, "page": 15311 },
+      "checks": []
+    },
+    {
+      "type": "optional",
+      "optionalIn": true,
+      "optionalOut": true,
+      "innerType": 15312,
+      "checks": []
+    },
+    {
+      "type": "object",
+      "shape": { "revision": 15308, "total": 15313, "nextOffset": 15314 },
+      "catchall": 15316,
+      "checks": []
+    },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true },
+        { "check": "number_format", "format": "safeint", "abort": false }
+      ]
+    },
+    { "type": "nullable", "innerType": 15315, "checks": [] },
+    {
+      "type": "number",
+      "checks": [
+        { "check": "number_format", "format": "safeint", "abort": false },
+        { "check": "greater_than", "value": 0, "inclusive": true },
+        { "check": "number_format", "format": "safeint", "abort": false }
       ]
     },
     { "type": "never", "checks": [] }

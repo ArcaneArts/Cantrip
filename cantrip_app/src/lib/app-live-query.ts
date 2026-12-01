@@ -1,6 +1,7 @@
 import { workerInferenceQueryKey } from "./worker-inference";
 import { publishFileChangeActivity } from "./file-change-activity";
 import { invalidatePendingWorkerInventory } from "./api/worker-wire";
+import { invalidateProtectedWorktreeStatus } from "./api/repository-operations";
 import {
   chatMessageSchema,
   codeGraphProjectStatusSchema,
@@ -513,6 +514,7 @@ export function appLiveScopeQueryKeys(scope: AppLiveScope): QueryKey[] {
         ["project-task-pause", scope.projectId],
         ["worktrees", scope.projectId],
         ["worktree-status", scope.projectId],
+        ["worktree-status-summary", scope.projectId],
         ["codegraph", scope.projectId],
         ["worktree-history", scope.projectId],
         ["git-graph-snapshot", scope.projectId],
@@ -1455,14 +1457,49 @@ export class AppLiveQueryBridge {
     ) {
       return { applied: false, revisionChanged: false };
     }
-    const parsed = gitStatusSchema.safeParse(event.payload);
-    if (!parsed.success) return { applied: false, revisionChanged: false };
     const queryKey = [
       "worktree-status",
       event.scope.projectId,
       event.entityId,
     ] as const;
+    const summaryKey = [
+      "worktree-status-summary",
+      event.scope.projectId,
+      event.entityId,
+    ] as const;
     const previous = this.#queryClient.getQueryData<GitStatus>(queryKey);
+    const hint = event.payload;
+    if (
+      hint?.kind === "worktree-status-summary" &&
+      typeof hint.changedFileCount === "number" &&
+      Number.isSafeInteger(hint.changedFileCount) &&
+      hint.changedFileCount >= 0 &&
+      (hint.head === null || typeof hint.head === "string")
+    ) {
+      invalidateProtectedWorktreeStatus(event.scope.projectId, event.entityId);
+      void this.#queryClient.cancelQueries(
+        { queryKey: summaryKey, exact: true },
+        { revert: false },
+      );
+      this.#queryClient.setQueryData(summaryKey, hint.changedFileCount);
+      void this.#queryClient.invalidateQueries({ queryKey, exact: true });
+      return {
+        applied: true,
+        revisionChanged: previous === undefined || previous.head !== hint.head,
+      };
+    }
+    const parsed = gitStatusSchema.safeParse(event.payload);
+    if (!parsed.success) return { applied: false, revisionChanged: false };
+    invalidateProtectedWorktreeStatus(event.scope.projectId, event.entityId);
+    void this.#queryClient.cancelQueries(
+      { queryKey: summaryKey, exact: true },
+      { revert: false },
+    );
+    void this.#queryClient.cancelQueries(
+      { queryKey, exact: true },
+      { revert: false },
+    );
+    this.#queryClient.setQueryData(summaryKey, parsed.data.files.length);
     this.#queryClient.setQueryData<GitStatus>(queryKey, parsed.data);
     return {
       applied: true,

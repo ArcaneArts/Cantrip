@@ -24,6 +24,8 @@ Use `--scenario chat-reconnect` with `--codex` and `--cli` to restart the fixtur
 
 Use `--scenario worktree-files` in Chromium to switch to a linked worktree while a Primary directory response is held. The final sample releases the old response, opens files and creates two files in the linked checkout, verifies that both writes reuse one Explorer, and switches to an attached external folder with distinct contents.
 
+Use `--scenario large-worktree` in Chromium to put the changed files in the active checkout. The final sample makes another real change, observes its bounded App Live status summary, and reads every changed path through revision-bound pages of up to 250 files.
+
 ## Read the report
 
 - `usableMs` ends when the selected project, saved transcript, draft input, and real sidebar rows have been exercised. Files and Chats use separate sidebar tabs. The harness switches between them as part of the measurement.

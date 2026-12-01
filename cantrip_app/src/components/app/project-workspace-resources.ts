@@ -4,6 +4,7 @@ import {
 } from "@/lib/app-live-client";
 import type {
   ProjectSummary,
+  ProjectWorktreeSummary,
   WorkerSummary,
   ProjectTabLayoutSummary,
 } from "@cantrip/protocol";
@@ -21,12 +22,12 @@ import {
   getProjectTokenUsage,
   getProjectViews,
   getProjectWorktrees,
-  getProjectWorktreeStatus,
   getRemoteDesktop,
   getTerminals,
 } from "@/lib/api";
 import { clientLogger } from "@/lib/client-log-relay";
 import { getFileDocuments } from "@/lib/api/file-documents";
+import { getProtectedWorktreeStatus } from "@/lib/api/repository-operations";
 import { getProjectWorktreeWireList } from "@/lib/api/projects";
 import {
   listRunConfigurationRuntimes,
@@ -59,7 +60,6 @@ export function useProjectWorkspaceResources({
   selectedProject,
   selectedProjectId,
   selectedProjectViewId,
-  workers,
 }: {
   tabLayout: { data: ProjectTabLayoutSummary | undefined; isSuccess: boolean };
   activeProjectOverviewSection: ProjectOverviewSection;
@@ -70,7 +70,6 @@ export function useProjectWorkspaceResources({
   selectedProject: ProjectSummary | undefined;
   selectedProjectId: string | null;
   selectedProjectViewId: string | null;
-  workers: WorkerSummary[] | undefined;
 }) {
   const refreshInterval = (fallbackMs: number) =>
     appLiveFallbackIntervalMs(liveStatus, fallbackMs);
@@ -95,45 +94,11 @@ export function useProjectWorkspaceResources({
     queryFn: async () =>
       getProjectWorktrees(selectedProjectId!, {
         placements: await queryClient.fetchQuery(placementOptions),
-        onStatus: (worktreeId, result) => {
-          queryClient.setQueryData(
-            ["worktree-status", selectedProjectId!, worktreeId],
-            result.status,
-          );
-        },
+        displayOnly: true,
       }),
     queryKey: ["worktrees", selectedProjectId],
     refetchInterval: refreshInterval(15_000),
   });
-  const worktreeStatusQueries = useQueries({
-    queries: (worktrees.data ?? []).map((worktree) => ({
-      enabled:
-        worktree.rootKind === "git-worktree" &&
-        worktree.lifecycleState === "ready",
-      queryFn: () =>
-        getProjectWorktreeStatus(worktree.projectId, worktree.id).then(
-          ({ status }) => status,
-        ),
-      queryKey: ["worktree-status", worktree.projectId, worktree.id],
-      refetchInterval: !workers?.find(
-        ({ workerId }) => workerId === worktree.workerId,
-      )?.online
-        ? false
-        : refreshInterval(15_000),
-      retry: false,
-      staleTime: 15_000,
-    })),
-  });
-  const worktreeStatuses = useMemo<WorktreeStatusMap>(
-    () =>
-      Object.fromEntries(
-        (worktrees.data ?? []).map((worktree, index) => [
-          worktree.id,
-          worktreeStatusQueries[index]?.data,
-        ]),
-      ),
-    [worktreeStatusQueries, worktrees.data],
-  );
   const chats = useQuery({
     enabled: Boolean(selectedProjectId && tabLayout.isSuccess),
     queryFn: () => getChats(selectedProjectId!),
@@ -317,7 +282,6 @@ export function useProjectWorkspaceResources({
     tabLayout,
     terminals,
     worktreePlacements,
-    worktreeStatuses,
     worktrees,
   } as const;
 }
@@ -325,3 +289,54 @@ export function useProjectWorkspaceResources({
 export type ProjectWorkspaceResources = ReturnType<
   typeof useProjectWorkspaceResources
 >;
+
+export function useSelectedWorktreeStatuses({
+  detailsVisible,
+  liveStatus,
+  worktrees,
+  selectedWorktreeId,
+  workers,
+}: {
+  detailsVisible: boolean;
+  liveStatus: AppLiveClientStatus;
+  worktrees: ProjectWorktreeSummary[] | undefined;
+  selectedWorktreeId: string | null;
+  workers: WorkerSummary[] | undefined;
+}): WorktreeStatusMap {
+  const queries = useQueries({
+    queries: (worktrees ?? []).map((worktree) => {
+      const worker = workers?.find(
+        ({ workerId }) => workerId === worktree.workerId,
+      );
+      return {
+        enabled:
+          detailsVisible &&
+          worktree.id === selectedWorktreeId &&
+          worktree.rootKind === "git-worktree" &&
+          worktree.lifecycleState === "ready",
+        queryFn: () =>
+          getProtectedWorktreeStatus({
+            projectId: worktree.projectId,
+            worktreeId: worktree.id,
+            target: worker?.online ? { worktree, worker } : undefined,
+          }).then(({ status }) => status),
+        queryKey: ["worktree-status", worktree.projectId, worktree.id],
+        refetchInterval: worker?.online
+          ? appLiveFallbackIntervalMs(liveStatus, 15_000)
+          : false,
+        retry: false,
+        staleTime: 15_000,
+      };
+    }),
+  });
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        (worktrees ?? []).map((worktree, index) => [
+          worktree.id,
+          queries[index]?.data,
+        ]),
+      ),
+    [worktrees, queries],
+  );
+}

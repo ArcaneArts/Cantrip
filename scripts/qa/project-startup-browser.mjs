@@ -60,6 +60,7 @@ assert.ok(
     "slow-navigation",
     "chat-reconnect",
     "worktree-files",
+    "large-worktree",
     "offline",
   ].includes(scenario),
 );
@@ -287,6 +288,7 @@ async function configure(page) {
     fixture,
     projectCount,
     changeCount,
+    scenario === "large-worktree",
   );
   const backgroundProjects = await page.evaluate(async (inputs) => {
     const projects = [];
@@ -336,6 +338,15 @@ async function configure(page) {
   let primaryWorktreeId;
   let linkedWorktreeId;
   let externalProjectId;
+  if (scenario === "large-worktree") {
+    primaryWorktreeId = await page.evaluate(
+      async (projectId) =>
+        (await window.__qaProjectStartup.startupWorktrees(projectId)).find(
+          ({ isPrimary }) => isPrimary,
+        ).id,
+      project.id,
+    );
+  }
   if (scenario === "worktree-files") {
     const { primary, linked } = await page.evaluate(async () => {
       const primary = (await window.__qaRepositoryFixture.worktrees()).find(
@@ -445,6 +456,22 @@ async function measure(
 ) {
   const start = performance.now();
   const record = { number, scenario, serverRestartMs };
+  const worktreeSummaries = [];
+  const observeLive = (socket) => {
+    if (new URL(socket.url()).pathname !== "/api/live") return;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const event = JSON.parse(payload);
+      if (
+        event.resource === "worktree-status" &&
+        event.entityId === seeded.primaryWorktreeId &&
+        event.payload?.kind === "worktree-status-summary"
+      ) {
+        worktreeSummaries.push(event.payload.changedFileCount);
+      }
+    });
+  };
+  if (scenario === "large-worktree") page.on("websocket", observeLive);
   let unrelatedRequests = 0;
   const observeRequest = (request) => {
     const path = new URL(request.url()).pathname;
@@ -574,6 +601,100 @@ async function measure(
       })(),
     ]);
     clock("usableMs");
+    if (scenario === "large-worktree" && verifyInteraction) {
+      await writeFile(
+        join(fixture.repositorySeed.repository, "status-observer-extra.txt"),
+        "Verify Git status publication.\n",
+      );
+      const deadline = Date.now() + 15_000;
+      while (
+        !worktreeSummaries.some((count) => count >= changeCount + 1) &&
+        Date.now() < deadline
+      )
+        await delay(100);
+      assert.ok(
+        worktreeSummaries.some((count) => count >= changeCount + 1),
+        "The live stream should publish a bounded status summary for the large checkout",
+      );
+      record.worktreeSummaryChangedFiles = worktreeSummaries.at(-1);
+      const status = await page.evaluate(
+        async ({ projectId, worktreeId }) => {
+          const read = (offset, revision) =>
+            window.__qaProjectStartup.startupWorktreeStatusPage({
+              projectId,
+              worktreeId,
+              offset,
+              revision,
+            });
+          const first = await read(0, null);
+          if (!first.page)
+            throw new Error("Worker did not return a status page");
+          const paths = new Set(first.status.files.map(({ path }) => path));
+          let pages = 1;
+          let nextOffset = first.page.nextOffset;
+          while (nextOffset !== null) {
+            const next = await read(nextOffset, first.page.revision);
+            if (
+              next.page.revision !== first.page.revision ||
+              next.status.files.length > 250
+            )
+              throw new Error("Unstable worktree status page");
+            for (const file of next.status.files) paths.add(file.path);
+            pages++;
+            nextOffset = next.page.nextOffset;
+          }
+          return {
+            pages,
+            files: paths.size,
+            expected: first.page.total,
+            revision: first.page.revision,
+            observedExtra: paths.has("status-observer-extra.txt"),
+          };
+        },
+        { projectId: seeded.projectId, worktreeId: seeded.primaryWorktreeId },
+      );
+      assert.equal(status.files, status.expected);
+      assert.ok(
+        status.files >= changeCount + 1 &&
+          status.pages > 1 &&
+          status.observedExtra,
+      );
+      record.worktreeStatusPages = status.pages;
+      record.verifiedWorktreeStatusFiles = status.files;
+      await writeFile(
+        join(fixture.repositorySeed.repository, "status-new-revision.txt"),
+        "Change the page revision.\n",
+      );
+      await page.evaluate(
+        async ({ projectId, worktreeId, revision }) => {
+          try {
+            await window.__qaProjectStartup.startupWorktreeStatusPage({
+              projectId,
+              worktreeId,
+              offset: 250,
+              revision,
+            });
+          } catch (error) {
+            if (
+              error.status === 422 &&
+              error.message ===
+                "Worktree status changed while reading its pages."
+            )
+              return;
+            throw error;
+          }
+          throw new Error(
+            "The worker accepted a page from an older status revision.",
+          );
+        },
+        {
+          projectId: seeded.projectId,
+          worktreeId: seeded.primaryWorktreeId,
+          revision: status.revision,
+        },
+      );
+      record.worktreeStatusRevisionRejected = true;
+    }
     if (scenario === "slow-navigation") {
       await preview.waitFor({ state: "hidden", ...readyTimeout });
       assert.equal(
@@ -819,6 +940,7 @@ async function measure(
     await page.screenshot({ path: output + ".png" }).catch(() => {});
   } finally {
     page.off("request", observeRequest);
+    if (scenario === "large-worktree") page.off("websocket", observeLive);
     captureTraffic(record, start);
     if (testingReconnect)
       record.recoveryResponses = observations

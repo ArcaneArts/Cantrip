@@ -91,7 +91,10 @@ import {
   useProjectListOperations,
   useProjectSetupOperations,
 } from "@/components/app/project-operations";
-import { useProjectWorkspaceResources } from "@/components/app/project-workspace-resources";
+import {
+  useProjectWorkspaceResources,
+  useSelectedWorktreeStatuses,
+} from "@/components/app/project-workspace-resources";
 import {
   useProjectSurfaceCloseCoordinator,
   useProjectSurfaceViewOperations,
@@ -774,7 +777,6 @@ export function App() {
     selectedProject,
     selectedProjectId,
     selectedProjectViewId,
-    workers: workers.data,
   });
   const {
     browsers,
@@ -789,7 +791,6 @@ export function App() {
     runConfigurations,
     terminals,
     worktreePlacements,
-    worktreeStatuses,
     worktrees,
   } = projectWorkspaceResources;
   const unavailableDetachedPaneIds = useMemo(
@@ -1254,6 +1255,23 @@ export function App() {
     sidebarExplorer,
     sidebarFileDestinationError,
   } = sidebarExplorerModel;
+  const worktreeStatuses = useSelectedWorktreeStatuses({
+    detailsVisible: Boolean(
+      gitHistoryTarget ||
+      chatRelocationOpen ||
+      selectedSurface?.kind === "history" ||
+      selectedSurface?.kind === "graph" ||
+      selectedSurface?.kind === "explorer" ||
+      (projectOverviewSelected &&
+        (activeProjectOverviewSection === "history" ||
+          activeProjectOverviewSection === "graph")),
+    ),
+    liveStatus,
+    worktrees: worktreePlacements.data ?? worktrees.data,
+    selectedWorktreeId: sidebarDesiredWorktreeId ?? null,
+    workers: workers.data,
+  });
+
   const {
     getSidebarFileExplorer,
     onlineWorkerIds,

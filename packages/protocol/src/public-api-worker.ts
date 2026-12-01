@@ -408,6 +408,8 @@ export {
   worktreeRemoveResultSchema,
   worktreePruneResultSchema,
   worktreeStatusResultSchema,
+  worktreeStatusPageRequestSchema,
+  worktreeStatusPageResultSchema,
   cantripMcpWorktreeStatusResultSchema,
   worktreeObservationTargetSchema,
   worktreeObservationTargetsSchema,
