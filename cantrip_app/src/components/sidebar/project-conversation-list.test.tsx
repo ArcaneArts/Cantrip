@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -8,16 +8,21 @@ import {
   DEFAULT_ELITE_REVEAL_CONFIG,
 } from "@cantrip/protocol";
 import { EliteGlobalEffects } from "@/components/elite/elite-global-effects";
+import { CantripApiError } from "@/lib/api-client";
 import type { WorkspaceCommandClient } from "@/lib/workspace-command-client";
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
   prepare: vi.fn(),
   checkpoint: vi.fn(),
   matches: vi.fn(),
+  retryReplica: vi.fn(),
 }));
 vi.mock("@/lib/api/conversations", () => ({
   getConversationCatalog: mocks.catalog,
   prepareConversationCreation: mocks.prepare,
+}));
+vi.mock("@/lib/api/project-replicas", () => ({
+  retryProjectReplicaJob: mocks.retryReplica,
 }));
 vi.mock("@/lib/client-session", () => ({
   getClientSessionIdentitySnapshot: () => ({ userId: "owner" }),
@@ -59,7 +64,13 @@ const openConversation = vi.fn();
 const onOpened = vi.fn();
 const focusWindow = vi.fn();
 const controller = { openConversation } as unknown as WorkspaceCommandClient;
-function view(visible = true) {
+function view(
+  visible = true,
+  setup: Pick<
+    ComponentProps<typeof ProjectConversationList>,
+    "repositorySetup" | "repositorySetupJob"
+  > = {},
+) {
   return (
     <QueryClientProvider client={client}>
       <ProjectSidebarPages
@@ -76,6 +87,7 @@ function view(visible = true) {
             workers={[]}
             onOpened={onOpened}
             focusWindow={focusWindow}
+            {...setup}
           />
         )}
       />
@@ -213,6 +225,72 @@ it("reuses a prepared creation after an uncertain reply and suppresses double cl
   expect(mocks.prepare).toHaveBeenCalledTimes(1);
   expect(run).toHaveBeenCalledTimes(2);
   expect(openConversation).toHaveBeenCalledTimes(1);
+});
+it("recovers a failed repository setup and creates the first Agent chat", async () => {
+  const setupJob = {
+    id: "provision",
+    projectId: "project",
+    stateRevision: 6,
+    state: "failed",
+    error: { code: "worker-error", retryable: true },
+  } as const;
+  const run = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new CantripApiError(
+        "No online worker has a compatible chat placement for this project.",
+        409,
+        "no-compatible-placement",
+      ),
+    )
+    .mockResolvedValue(chat);
+  mocks.prepare.mockResolvedValue(run);
+  mocks.retryReplica.mockResolvedValue({ state: "queued" });
+  await act(async () =>
+    root.render(
+      view(true, {
+        repositorySetup: { setupStatus: "failed", setupError: "worker-error" },
+        repositorySetupJob: setupJob,
+      }),
+    ),
+  );
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[aria-label="New agent chat"]',
+  )!;
+  await act(async () => trigger.click());
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain("Repository setup failed.");
+  expect(host.textContent).not.toContain("No online worker");
+
+  const retry = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Retry repository setup",
+  )!;
+  await act(async () => retry.click());
+  expect(mocks.retryReplica).toHaveBeenCalledExactlyOnceWith("provision", {
+    stateRevision: 6,
+  });
+  await act(async () =>
+    root.render(
+      view(true, {
+        repositorySetup: { setupStatus: "cloning", setupError: null },
+      }),
+    ),
+  );
+  expect(host.textContent).toContain("Preparing repository for chats…");
+  await act(async () =>
+    root.render(
+      view(true, {
+        repositorySetup: { setupStatus: "ready", setupError: null },
+      }),
+    ),
+  );
+  expect(host.textContent).not.toContain("No online worker");
+  expect(host.textContent).not.toContain("Retry repository setup");
+  await act(async () => trigger.click());
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(openConversation).toHaveBeenCalledExactlyOnceWith("agent", {
+    checkpoint: mocks.checkpoint,
+  });
 });
 it("does not open or focus after a pending request outlives its sidebar", async () => {
   let resolve!: (value: typeof chat) => void;
