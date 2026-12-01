@@ -47,10 +47,11 @@ async fn execute(
         }
         let query = super::account::query(request.uri());
         let repository = ProjectRepository::new(service.repository.database.clone())?;
-        let projects = if let Some(id) = query["projectId"].as_str() {
+        let project_id = query["projectId"].as_str();
+        let projects = if query["view"] == "catalog" {
+            repository.list_catalog(owner, project_id).await?
+        } else if let Some(id) = project_id {
             repository.get(owner, id).await?.into_iter().collect()
-        } else if query["view"] == "catalog" {
-            repository.list_catalog(owner).await?
         } else {
             repository.list(owner).await?
         };

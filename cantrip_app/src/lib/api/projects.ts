@@ -5,16 +5,26 @@ import {
   projectPreferredWorkerUpdateSchema,
 } from "@cantrip/protocol";
 import { request } from "@/lib/api-client";
+import { getClientSessionIdentitySnapshot } from "@/lib/client-session";
 import type { ProjectPreferredWorkerUpdate } from "@cantrip/protocol";
 
 export async function getProjectWireList() {
   return projectWireListSchema.parse(await request("/api/projects"));
 }
 
-export async function getProjectWireCatalog() {
-  return projectWireListSchema.parse(
-    await request("/api/projects?view=catalog"),
+export async function getProjectWireCatalog(projectId?: string) {
+  const query = new URLSearchParams({ view: "catalog" });
+  if (projectId) query.set("projectId", projectId);
+  const entries = projectWireListSchema.parse(
+    await request(
+      `/api/projects?${query}`,
+      {},
+      {
+        expectedIdentity: getClientSessionIdentitySnapshot() ?? undefined,
+      },
+    ),
   );
+  return projectId ? entries.filter(({ id }) => id === projectId) : entries;
 }
 
 export async function getProjectWireDetail(projectId: string) {

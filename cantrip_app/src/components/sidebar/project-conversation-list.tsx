@@ -1,3 +1,4 @@
+import { activeConversationCatalogOptions } from "@/lib/active-conversation-catalog";
 import { useConversationChatActions } from "./use-conversation-chat-actions";
 import { ConversationVirtualList } from "./conversation-virtual-list";
 import { ConversationRowButton } from "./conversation-row-button";
@@ -32,7 +33,6 @@ import { ChatActivityStatus } from "@/components/chat/chat-activity-status";
 import { checkpointChatView } from "@/components/chat/chat-transfer-lifecycle";
 import { Button } from "@/components/ui/button";
 import {
-  getConversationCatalog,
   prepareConversationCreation,
 } from "@/lib/api/conversations";
 import { retryProjectReplicaJob } from "@/lib/api/project-replicas";
@@ -248,17 +248,9 @@ export function ProjectConversationList({
     run: Awaited<ReturnType<typeof prepareConversationCreation>>;
   } | null>(null);
   const query = useInfiniteQuery({
-    queryKey: ["chats", projectId, "conversations", "active"],
+    ...activeConversationCatalogOptions(projectId),
     enabled: visible,
     refetchInterval: visible && liveStatus !== "live" ? 10_000 : false,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      getConversationCatalog(projectId, {
-        state: "active",
-        limit: 50,
-        cursor: pageParam,
-      }),
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
   const rows = useConversationSessionOrder(projectId, [
     ...new Map(

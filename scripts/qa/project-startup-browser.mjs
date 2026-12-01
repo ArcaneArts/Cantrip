@@ -51,9 +51,14 @@ const messageCount = integer("messages", 1);
 const changeCount = integer("changes", 0);
 const { scenario } = values;
 assert.ok(
-  ["running", "restarted", "cold-cache", "slow-unrelated", "offline"].includes(
-    scenario,
-  ),
+  [
+    "running",
+    "restarted",
+    "cold-cache",
+    "slow-unrelated",
+    "slow-navigation",
+    "offline",
+  ].includes(scenario),
 );
 assert.ok(
   values.server && values.worker && values.output,
@@ -403,6 +408,20 @@ async function measure(
       transcriptReady,
       draftReady,
       (async () => {
+        if (scenario === "slow-navigation") {
+          await sidebarTab(page, "Chats").click();
+          await chatRow(page, startupChats[0]).waitFor(readyTimeout);
+          clock("firstChatMs");
+          assert.ok(
+            !observations.some(
+              ({ requestedAt, path }) =>
+                requestedAt >= start &&
+                (path === "/api/settings" ||
+                  path.includes("/workspace-layouts/")),
+            ),
+            "The first chat row should appear before settings and layout are released",
+          );
+        }
         if (scenario !== "offline") {
           if (
             (await sidebarTab(page, "Files").getAttribute("aria-selected")) !==
@@ -417,7 +436,7 @@ async function measure(
         }
         await sidebarTab(page, "Chats").click();
         await chatRow(page, startupChats[0]).waitFor(readyTimeout);
-        clock("firstChatMs");
+        if (record.firstChatMs === undefined) clock("firstChatMs");
       })(),
     ]);
     clock("usableMs");
@@ -528,6 +547,19 @@ try {
       await page.route("**/api/projects/*/worktrees*", async (route) => {
         const id = new URL(route.request().url()).pathname.split("/")[3];
         if (seeded.backgroundProjects.includes(id)) await delay(2_000);
+        await route.continue();
+      });
+    }
+    if (scenario === "slow-navigation") {
+      await page.route("**/api/**", async (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        if (
+          pathname === "/api/settings" ||
+          pathname === "/api/project-workspaces" ||
+          (pathname === "/api/projects" && !searchParams.has("projectId")) ||
+          pathname.includes("/workspace-layouts/")
+        )
+          await delay(2_500);
         await route.continue();
       });
     }

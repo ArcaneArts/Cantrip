@@ -196,6 +196,7 @@ import { useGitHistoryNavigation } from "@/lib/use-git-history-navigation";
 import { workspaceWorkerObservationDemands } from "@/lib/workspace-worker-observation";
 import { ChatTranscript } from "@/components/chat/chat-transcript";
 import { useCouncilNotifications } from "@/components/council/use-council-notifications";
+import { readStartupDestination, rememberStartupProjectChat } from "@/lib/startup-destination";
 export { ChatTranscript };
 export function App() {
   useDesktopDirectTransportTelemetry();
@@ -224,6 +225,7 @@ export function App() {
     projectRevealLabel,
     showContentTitlebar,
   } = useShellEnvironment();
+  const [startupDestination] = useState(readStartupDestination);
   const applicationInventory = useApplicationInventory({
     isPopout,
     projectResourcesLive,
@@ -714,6 +716,11 @@ export function App() {
     projectResourcesLive,
     selectedProjectId,
     selectedStandaloneChatId,
+    startupProjectId:
+      !isPopout && !gitHistoryTarget && startupDestination?.lastAppMode === "ide" &&
+        (appMode === null || selectedProjectId === startupDestination.lastIdeProjectId)
+        ? startupDestination.lastIdeProjectId
+        : null,
   });
   const {
     archivedStandaloneChats,
@@ -727,6 +734,7 @@ export function App() {
     standaloneChatCreationUnavailableReason,
     standaloneChatWorkerAvailable,
     standaloneChats,
+    startupProject,
   } = projectInventory;
   const { createWorkspaceMutation, retryLongPathSetupMutation } =
     useProjectSetupOperations({
@@ -1310,6 +1318,11 @@ export function App() {
       null);
   const selectedChat =
     selectedSurface?.kind === "chat" ? selectedSurface.entity : undefined;
+  useEffect(() => {
+    if (selectedProjectId && appMode === "ide" && !isPopout && !selectedWorkspacePaneOwnedElsewhere &&
+        selectedChat && selectedChat.projectId === selectedProjectId)
+      rememberStartupProjectChat(selectedProjectId, selectedChat.id);
+  }, [appMode, isPopout, selectedChat, selectedProjectId, selectedWorkspacePaneOwnedElsewhere]);
   const activeProjectTaskChat = activeProjectTaskChatId
     ? chats.data?.find(({ id }) => id === activeProjectTaskChatId)
     : undefined;
@@ -1901,6 +1914,8 @@ export function App() {
     setWorkspaceSelection,
     settings,
     standaloneChats,
+    startupDestination,
+    startupProject: startupProject.data,
   });
 
   useProjectSelectionReconciliation({

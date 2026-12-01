@@ -21,9 +21,21 @@ import {
   projectListRefreshInterval,
   projectSetupJobRefreshInterval,
 } from "@/lib/project-setup-progress";
-import { getProjectCatalog, getProjectDetails } from "@/lib/project-encryption";
+import {
+  getProjectCatalog,
+  getProjectCatalogEntry,
+  getProjectDetails,
+} from "@/lib/project-encryption";
 import { getProjectWorkspaces } from "@/lib/workspace-encryption";
 import { useAlertWorkerEncryption } from "@/lib/alert-worker-encryption";
+import { activeConversationCatalogOptions } from "@/lib/active-conversation-catalog";
+import { getMessagePage } from "@/lib/api/chats";
+import { chatMessagePagesQueryKey } from "@/lib/chat-message-history";
+import {
+  clientSessionIdentityMatches,
+  getClientSessionIdentitySnapshot,
+} from "@/lib/client-session";
+import { readStartupProjectChat } from "@/lib/startup-destination";
 
 export function useApplicationInventory({
   isPopout,
@@ -99,6 +111,7 @@ export function useProjectInventory({
   projectResourcesLive,
   selectedProjectId,
   selectedStandaloneChatId,
+  startupProjectId,
 }: {
   appMode: ShellAppMode | null;
   foundation: ApplicationInventory;
@@ -106,8 +119,42 @@ export function useProjectInventory({
   projectResourcesLive: boolean;
   selectedProjectId: string | null;
   selectedStandaloneChatId: string | null;
+  startupProjectId: string | null;
 }) {
   const { appResourcesLoggedRef, bootstrap, settings, workers } = foundation;
+  const queryClient = useQueryClient();
+  const startupProject = useQuery({
+    enabled: Boolean(startupProjectId),
+    queryKey: ["projects", "entry", startupProjectId],
+    queryFn: () =>
+      startupProjectId ? getProjectCatalogEntry(startupProjectId) : null,
+    retry: false,
+  });
+  const startupEntryId = startupProject.data?.id;
+  useEffect(() => {
+    if (!startupEntryId) return;
+    const identity = getClientSessionIdentitySnapshot();
+    if (!identity) return;
+    const chatId = readStartupProjectChat(startupEntryId);
+    let current = true;
+    void queryClient
+      .ensureInfiniteQueryData(activeConversationCatalogOptions(startupEntryId))
+      .then(({ pages }) => {
+        if (!current || !clientSessionIdentityMatches(identity) || !chatId)
+          return;
+        if (!pages.some(({ items }) => items.some(({ id }) => id === chatId)))
+          return;
+        return queryClient.prefetchQuery({
+          queryKey: chatMessagePagesQueryKey(chatId),
+          queryFn: ({ signal }) => getMessagePage(chatId, { signal }),
+          staleTime: 3_000,
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [queryClient, startupEntryId]);
   const projects = useQuery({
     queryFn: getProjectCatalog,
     queryKey: ["projects"],
@@ -198,9 +245,11 @@ export function useProjectInventory({
     queryFn: getProjectWorkspaces,
     queryKey: ["project-workspaces"],
   });
-  const catalogProject = projects.data?.find(
-    (project) => project.id === selectedProjectId,
-  );
+  const catalogProject =
+    projects.data?.find((project) => project.id === selectedProjectId) ??
+    (startupProject.data?.id === selectedProjectId
+      ? startupProject.data
+      : undefined);
   const detail = useQuery({
     enabled: Boolean(catalogProject) && (appMode === "ide" || isPopout),
     queryKey: ["projects", "detail", selectedProjectId],
@@ -236,6 +285,7 @@ export function useProjectInventory({
     projects,
     projectWorkspaces,
     selectedProject,
+    startupProject,
     selectedStandaloneChat,
     standaloneChatCreationAvailable:
       standaloneChatCreationUnavailableReason === null,

@@ -1,5 +1,6 @@
 import {
   settingsBundleSchema,
+  type AppDestination,
   type AppMode,
   type SettingsBundle,
   type ProjectSummary,
@@ -15,6 +16,10 @@ import TestRenderer, { act } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
 import { clearClientSession, setClientSession } from "@/lib/client-session";
+import {
+  readStartupDestination,
+  rememberStartupDestination,
+} from "@/lib/startup-destination";
 import {
   createShellNavigationCommands,
   useAppDestinationPersistence,
@@ -127,6 +132,8 @@ async function mount({
   initial,
   fetchSettings = () => Promise.resolve(bundle()),
   fetchStandaloneChats = () => Promise.resolve([]),
+  startupDestination = null,
+  startupProject,
 }: {
   persist?: boolean;
   projects?: ProjectSummary[];
@@ -134,6 +141,8 @@ async function mount({
   initial?: SettingsBundle;
   fetchSettings?: () => Promise<SettingsBundle>;
   fetchStandaloneChats?: () => Promise<StandaloneChatSummary[]>;
+  startupDestination?: AppDestination | null;
+  startupProject?: ProjectSummary | null;
 } = {}) {
   const client = new QueryClient({
     defaultOptions: {
@@ -177,6 +186,8 @@ async function mount({
       projectWorkspaces: { data: [], isSuccess: true },
       standaloneChats,
       settings,
+      startupDestination,
+      startupProject,
       selectedProjectId: navigation.selectedProjectId,
       setActiveProjectWorkspaceId: vi.fn(),
       setPendingSurfaceSelection: vi.fn(),
@@ -226,6 +237,39 @@ async function hydrated(h: Awaited<ReturnType<typeof mount>>) {
     expect(h.current.settingsReady).toBe(true);
   });
 }
+
+it("restores the authorized saved project while settings and the picker are loading", async () => {
+  const settings = deferred<SettingsBundle>();
+  const h = await mount({
+    projectsLoading: true,
+    fetchSettings: () => settings.promise,
+    startupDestination: destination("ide"),
+    startupProject: project,
+  });
+  expect(h.current.settingsReady).toBe(false);
+  expect(h.current.navigation.appMode).toBe("ide");
+  expect(h.current.navigation.selectedProjectId).toBe(project.id);
+  await act(async () => settings.resolve(bundle("chat")));
+  expect(h.current.navigation.appMode).toBe("ide");
+});
+
+it("uses current server preferences if the saved project is gone", async () => {
+  const h = await mount({
+    initial: bundle("chat"),
+    startupDestination: destination("ide"),
+    startupProject: null,
+  });
+  expect(h.current.navigation.appMode).toBe("chat");
+});
+
+it("keeps startup destinations scoped to the authenticated server and account", () => {
+  rememberStartupDestination(destination("ide"));
+  expect(readStartupDestination()).toEqual(destination("ide"));
+  session("owner-b", "server-a");
+  expect(readStartupDestination()).toBeNull();
+  session("owner-a", "server-b");
+  expect(readStartupDestination()).toBeNull();
+});
 
 it.each(["chat", "council"] as const)(
   "clears the History deep link when switching from IDE to %s",
