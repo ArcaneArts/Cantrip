@@ -21,7 +21,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, Semaphore, oneshot};
 pub struct Opened {
     pub projection: Projection,
     cleanup: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -65,12 +65,15 @@ struct Entry {
     source: Journal,
     abort: Abort,
     signal: Signal,
+    foreground: AtomicBool,
+    foreground_wake: Notify,
     job: Mutex<Job>,
 }
 struct State {
     entries: IndexMap<String, Arc<Entry>>,
     stopped: bool,
     closing: bool,
+    recovery_started: bool,
     recovery_pending: bool,
     recovery_running: bool,
     recovery_timer: Option<tokio::task::AbortHandle>,
@@ -82,22 +85,20 @@ struct Inner {
     options: Options,
     state: Mutex<State>,
     cancel_recovery: Arc<AtomicBool>,
+    recovered_slots: Semaphore,
 }
 #[derive(Clone)]
 pub struct Pump(Arc<Inner>);
 impl Pump {
     pub fn new(options: Options) -> Self {
-        let recover = options
-            .source_directory
-            .as_ref()
-            .is_some_and(|p| !p.as_os_str().is_empty());
-        let this = Self(Arc::new(Inner {
+        Self(Arc::new(Inner {
             options,
             state: Mutex::new(State {
                 entries: IndexMap::new(),
                 stopped: false,
                 closing: false,
-                recovery_pending: recover,
+                recovery_started: false,
+                recovery_pending: false,
                 recovery_running: false,
                 recovery_timer: None,
                 recovery_failures: 0,
@@ -105,9 +106,23 @@ impl Pump {
                 stoppers: Vec::new(),
             }),
             cancel_recovery: Arc::new(AtomicBool::new(false)),
-        }));
-        this.schedule_recovery(0);
-        this
+            recovered_slots: Semaphore::new(2),
+        }))
+    }
+    pub fn start_recovery(&self) {
+        let mut state = self.0.state.lock().unwrap();
+        if state.stopped || state.closing || state.recovery_started {
+            return;
+        }
+        state.recovery_started = true;
+        state.recovery_pending = self
+            .0
+            .options
+            .source_directory
+            .as_ref()
+            .is_some_and(|p| !p.as_os_str().is_empty());
+        drop(state);
+        self.schedule_recovery(0);
     }
     pub fn wake(&self, source: Journal, scope: Scope) -> Result<()> {
         {
@@ -116,9 +131,9 @@ impl Pump {
                 bail!("Native history projection is closing.");
             }
         }
-        self.accept(source, scope)
+        self.accept(source, scope, true)
     }
-    fn accept(&self, source: Journal, scope: Scope) -> Result<()> {
+    fn accept(&self, source: Journal, scope: Scope, foreground: bool) -> Result<()> {
         if self.0.state.lock().unwrap().stopped {
             bail!("Native history projection is stopped.");
         }
@@ -151,6 +166,8 @@ impl Pump {
                     source,
                     abort,
                     signal,
+                    foreground: AtomicBool::new(foreground),
+                    foreground_wake: Notify::new(),
                     job: Mutex::new(Job {
                         projection: None,
                         running: false,
@@ -165,6 +182,9 @@ impl Pump {
                 entry
             }
         };
+        if foreground && !entry.foreground.swap(true, Ordering::AcqRel) {
+            entry.foreground_wake.notify_one();
+        }
         {
             let mut job = entry.job.lock().unwrap();
             if job.unavailable.is_some() {
@@ -199,6 +219,15 @@ impl Pump {
                 }
                 job.running = true;
             }
+            let _slot = if keep.foreground.load(Ordering::Acquire) {
+                None
+            } else {
+                tokio::select! { biased;
+                    _ = keep.signal.cancelled() => None,
+                    _ = keep.foreground_wake.notified() => None,
+                    slot = this.0.recovered_slots.acquire() => slot.ok(),
+                }
+            };
             this.drain(keep).await;
         }) as futures::future::BoxFuture<'static, ()>);
         job.timer = Some(task.abort_handle());

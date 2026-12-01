@@ -29,7 +29,10 @@ import { getProjectWorkspaces } from "@/lib/workspace-encryption";
 import { useAlertWorkerEncryption } from "@/lib/alert-worker-encryption";
 import { activeConversationCatalogOptions } from "@/lib/active-conversation-catalog";
 import { getMessagePage, getProjectChat } from "@/lib/api/chats";
-import { chatMessagePagesQueryKey } from "@/lib/chat-message-history";
+import {
+  chatMessagePagesQueryKey,
+  scheduleWhenIdle,
+} from "@/lib/chat-message-history";
 import { readStartupProjectChat } from "@/lib/startup-destination";
 import { getWorkerDisplayInventory } from "@/lib/api/worker-wire";
 
@@ -55,33 +58,37 @@ export function useApplicationInventory({
     ) {
       return;
     }
-    archiveCleanupRequestedRef.current = true;
-    const startedAt = performance.now();
-    void cleanupArchivedChats()
-      .then(({ deleted }) => {
-        clientLogger.info("Archived chat cleanup completed", {
-          counts: { deleted },
-          durationMs: Math.round(performance.now() - startedAt),
-          event: "archive.cleanup.completed",
-          operation: "cleanup",
-          status: "completed",
-          subsystem: "archive",
+    return scheduleWhenIdle(() => {
+      archiveCleanupRequestedRef.current = true;
+      const startedAt = performance.now();
+      void cleanupArchivedChats()
+        .then(({ deleted }) => {
+          clientLogger.info("Archived chat cleanup completed", {
+            counts: { deleted },
+            durationMs: Math.round(performance.now() - startedAt),
+            event: "archive.cleanup.completed",
+            operation: "cleanup",
+            status: "completed",
+            subsystem: "archive",
+          });
+          if (deleted > 0) {
+            void queryClient.invalidateQueries({
+              queryKey: ["archived-chats"],
+            });
+          }
+        })
+        .catch((error) => {
+          clientLogger.warn("Archived chat cleanup failed", {
+            durationMs: Math.round(performance.now() - startedAt),
+            ...operationalErrorMetadata(error),
+            event: "archive.cleanup.failed",
+            operation: "cleanup",
+            reasonCode: "request-failed",
+            status: "failed",
+            subsystem: "archive",
+          });
         });
-        if (deleted > 0) {
-          void queryClient.invalidateQueries({ queryKey: ["archived-chats"] });
-        }
-      })
-      .catch((error) => {
-        clientLogger.warn("Archived chat cleanup failed", {
-          durationMs: Math.round(performance.now() - startedAt),
-          ...operationalErrorMetadata(error),
-          event: "archive.cleanup.failed",
-          operation: "cleanup",
-          reasonCode: "request-failed",
-          status: "failed",
-          subsystem: "archive",
-        });
-      });
+    });
   }, [bootstrap.isSuccess, isPopout, queryClient]);
   const workers = useQuery({
     queryFn: getWorkerDisplayInventory,
@@ -102,6 +109,9 @@ export type ApplicationInventory = ReturnType<typeof useApplicationInventory>;
 
 export function useProjectInventory({
   appMode,
+  archiveVisible,
+  backgroundReady,
+  detailNeeded,
   foundation,
   isPopout,
   projectResourcesLive,
@@ -110,6 +120,9 @@ export function useProjectInventory({
   startupProjectId,
 }: {
   appMode: ShellAppMode | null;
+  archiveVisible: boolean;
+  backgroundReady: boolean;
+  detailNeeded: boolean;
   foundation: ApplicationInventory;
   isPopout: boolean;
   projectResourcesLive: boolean;
@@ -172,13 +185,15 @@ export function useProjectInventory({
     enabled:
       !isPopout &&
       (appMode === "chat" ||
-        Boolean(settings.data?.preferences.lastStandaloneChatId)),
+        (appMode === null &&
+          Boolean(settings.data?.preferences.lastStandaloneChatId))),
     queryFn: getStandaloneChats,
     queryKey: ["standalone-chats"],
     refetchInterval: projectResourcesLive ? false : 10_000,
   });
   const archivedStandaloneChats = useQuery({
-    enabled: !isPopout && appMode === "chat",
+    enabled:
+      !isPopout && appMode === "chat" && (archiveVisible || backgroundReady),
     queryFn: getArchivedStandaloneChats,
     queryKey: ["archived-standalone-chats"],
     refetchInterval: projectResourcesLive ? false : 30_000,
@@ -258,7 +273,10 @@ export function useProjectInventory({
       ? startupProject.data
       : undefined);
   const detail = useQuery({
-    enabled: Boolean(catalogProject) && (appMode === "ide" || isPopout),
+    enabled:
+      Boolean(catalogProject) &&
+      detailNeeded &&
+      (appMode === "ide" || isPopout),
     queryKey: ["projects", "detail", selectedProjectId],
     queryFn: () => getProjectDetails(selectedProjectId!),
     refetchInterval: projectResourcesLive ? false : 15_000,

@@ -2,6 +2,10 @@ import { projectAlertCountsSchema } from "@cantrip/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { request } from "./api-client";
+import {
+  appLiveFallbackIntervalMs,
+  type AppLiveClientStatus,
+} from "./app-live-client";
 import { useAppLiveScope } from "./app-live-react";
 export const projectAlertCountsKey = ["project-alert-counts"] as const;
 export async function getProjectAlertCounts() {
@@ -10,16 +14,20 @@ export async function getProjectAlertCounts() {
   );
 }
 /** One owner aggregate; never opens a project, Chat, transcript or worker. */
-export function useProjectAlertCounts(): ReadonlyMap<string, number> {
+export function useProjectAlertCounts(
+  enabled = true,
+  liveStatus: AppLiveClientStatus = "stopped",
+): ReadonlyMap<string, number> {
   useAppLiveScope({ kind: "current-user" });
   const counts = useQuery({
     queryKey: projectAlertCountsKey,
     queryFn: getProjectAlertCounts,
+    enabled,
     staleTime: 5000,
-    refetchInterval: 30000,
+    refetchInterval: appLiveFallbackIntervalMs(liveStatus, 30_000),
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: "always",
-    refetchOnReconnect: "always",
+    refetchOnWindowFocus: liveStatus !== "live",
+    refetchOnReconnect: liveStatus !== "live",
     retry: 1,
   });
   return useMemo(

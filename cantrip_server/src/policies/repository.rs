@@ -168,17 +168,21 @@ impl PolicyRepository {
             result
         }
     }
-    async fn query(
-        &self,
-        sql: &str,
-        params: crate::database::Parameters<'_>,
+    fn query<'a>(
+        &'a self,
+        sql: &'a str,
+        params: crate::database::Parameters<'a>,
         reference: (String, Vec<Value>),
-    ) -> Result<Vec<Row>> {
-        query_error::context(
-            self.database.query(sql, params).await,
-            &reference.0,
-            &reference.1,
-        )
+    ) -> futures::future::BoxFuture<'a, Result<Vec<Row>>> {
+        // A policy list polls several of these at once. Keep the database
+        // futures independent of the HTTP handler's stack frame.
+        Box::pin(async move {
+            query_error::context(
+                self.database.query(sql, params).await,
+                &reference.0,
+                &reference.1,
+            )
+        })
     }
     async fn ensure_owner(&self, owner: &str) -> Result<()> {
         self.query(
@@ -300,7 +304,7 @@ impl PolicyRepository {
         }
         self.ensure_owner(owner).await?;
         let identity = owner.to_owned();
-        self.database.transaction(move|tx| Box::pin(async move {
+        Box::pin(self.database.transaction(move|tx| Box::pin(async move {
             let expected=integer(&input,"expectedBootstrapVersion")?;
             let version=assets()["bootstrapVersion"].as_i64().unwrap() as i32;
             let at=now(); let (sql,params)=query_error::bootstrap(&identity,expected,version,at);
@@ -312,7 +316,7 @@ impl PolicyRepository {
                 }
             }
             Ok(())
-        })).await?;
+        }))).await?;
         self.list(owner).await
     }
     pub async fn create(&self, owner: &str, input: &Value) -> Result<Value> {

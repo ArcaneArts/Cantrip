@@ -166,7 +166,8 @@ import { useAppLiveScope, useAppLiveStatus } from "@/lib/app-live-react";
 import { useWorkerObservationDemands } from "@/lib/worker-observation-react";
 import { type AppToastInput } from "@/components/ui/app-toast";
 import { useLegacyDocumentMigration } from "./use-legacy-document-migration";
-import { getChatRelocations } from "@/lib/api";
+import { getChatRelocations, getTerminals } from "@/lib/api";
+import { scheduleWhenIdle } from "@/lib/chat-message-history";
 import {
   projectBuiltInDefinitionForSection,
   projectBuiltInSurfaceAvailable,
@@ -300,7 +301,14 @@ export function App() {
     },
   );
   const workspaceSelection = workspaceConnection.workspaceSelection;
-  const projectAlertCounts = useProjectAlertCounts();
+  const [accountBackgroundReady, setAccountBackgroundReady] = useState(false);
+  useEffect(() => {
+    if (appMode) return scheduleWhenIdle(() => setAccountBackgroundReady(true));
+  }, [appMode]);
+  const projectAlertCounts = useProjectAlertCounts(
+    accountBackgroundReady,
+    liveStatus,
+  );
   const [conversationArchiveRequest, setConversationArchiveRequest] = useState<{
     projectId: string;
     id: string;
@@ -463,6 +471,17 @@ export function App() {
     string | "new" | null
   >(null);
   useEffect(() => setRunConfigurationEditorId(null), [selectedProjectId]);
+  const [runPickerProject, setRunPickerProject] = useState<string | null>(null);
+  const [backgroundProject, setBackgroundProject] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedProjectId || !tabLayout.isSuccess) return;
+    return scheduleWhenIdle(() => setBackgroundProject(selectedProjectId));
+  }, [selectedProjectId, tabLayout.isSuccess]);
+  const runControlsReady =
+    Boolean(runConfigurationEditorId || selectedTerminalId) ||
+    (selectedProjectId !== null &&
+      (runPickerProject === selectedProjectId ||
+        backgroundProject === selectedProjectId));
   const [showProjectOverview, setShowProjectOverview] = useState(false);
   useEffect(
     () => setShowProjectOverview(false),
@@ -722,6 +741,14 @@ export function App() {
   const saveSidebarWidth = useSidebarWidthPersistence(queryClient);
   const projectInventory = useProjectInventory({
     appMode,
+    archiveVisible: showArchivedStandaloneChats,
+    backgroundReady: accountBackgroundReady,
+    detailNeeded:
+      showProjectSettings ||
+      showProjectOverview ||
+      projectOverviewSelected ||
+      Boolean(selectedProjectViewId || explorerFileTarget) ||
+      (selectedProjectId !== null && backgroundProject === selectedProjectId),
     foundation: applicationInventory,
     isPopout,
     projectResourcesLive,
@@ -771,6 +798,17 @@ export function App() {
       ? "overview"
       : activeProjectOverviewSection,
     projectOverviewSelected: projectOverviewSelected || showProjectOverview,
+    needsExplorer:
+      Boolean(explorerFileTarget) ||
+      (bootstrap.isSuccess &&
+        bootstrap.data.capabilities.projectDirectoryReads !== true &&
+        projectSidebarPage === "files"),
+    needsProjectViews:
+      Boolean(selectedProjectViewId) ||
+      (workspaceSelection.destination === "overview" &&
+        !["overview", "tasks", "alerts"].includes(projectOverviewSection)),
+    needsTerminal: chatConsoleOpenChats.size > 0,
+    runControlsReady,
     liveStatus,
     projects: projects.data,
     queryClient,
@@ -1917,8 +1955,13 @@ export function App() {
     sidebarWidthRef,
   });
 
-  const showChatConsole = (chat: ChatSummary) => {
-    const existing = terminals.data?.find(
+  const showChatConsole = async (chat: ChatSummary) => {
+    const inventory = await queryClient.fetchQuery({
+      queryKey: ["terminals", chat.projectId],
+      queryFn: () => getTerminals(chat.projectId),
+      staleTime: 3_000,
+    }).catch(() => undefined);
+    const existing = inventory?.find(
       (terminal) => terminal.linkedChatId === chat.id,
     );
     if (existing) {
@@ -2106,7 +2149,10 @@ export function App() {
     showAppToast,
   });
   useCouncilNotifications({
-    enabled: councilAvailable && !isPopout,
+    enabled:
+      councilAvailable &&
+      !isPopout &&
+      (appMode === "council" || accountBackgroundReady),
     live: liveStatus === "live",
     onToast: showAppToast,
   });
@@ -2376,7 +2422,7 @@ export function App() {
     requestBindWorktree, requestDeleteExplorer, resizeSidebarWithKeyboard, resolvedProjectOverviewWorktreeId, restoreStandaloneChat,
     retryFolderSetupMutation, retryLongPathSetupMutation, retrySidebarFileTree, returnToCompactProjectOverview, revealWorkspace,
     showProjectOverview, setShowProjectOverview,
-    runConfigurationEditorId, runConfigurationRuntimes, runConfigurations, runProjectScriptCommand, scriptCommandWorktreeId,
+    runConfigurationEditorId, runConfigurationRuntimes, runConfigurations, runControlsReady, setRunPickerProject, runProjectScriptCommand, scriptCommandWorktreeId,
     selectPaneFromSidebar, selectProjectFromCommandBar,
     selectProjectFromSidebar, selectProjectWorkspace, selectStandaloneChat, selectTopTab, selectedBrowser,
     selectedBuiltInSurface, selectedChat, selectedCodeTab, selectedExplorer, selectedFileDocument, selectedFolderSetupJob, selectedFolderSetupNeedsAttention,

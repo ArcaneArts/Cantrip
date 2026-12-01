@@ -187,7 +187,14 @@ fn main() -> Result<()> {
         cantrip_server::profile::upgrade::watch_operation_owner()?;
     }
     let probe = arguments.upgrade_source_probe;
-    let result = tokio::runtime::Runtime::new()?.block_on(async {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.enable_all();
+    // Unoptimized builds retain nested polling frames for HTTP and turn
+    // continuations. Keep the development server usable under real reconnects.
+    if cfg!(debug_assertions) {
+        runtime.thread_stack_size(8 * 1024 * 1024);
+    }
+    let result = runtime.build()?.block_on(async {
         let mut profile_lease = None;
         let result = run(arguments, &mut profile_lease).await;
         log_runtime::finish(result.as_ref().err()).await;

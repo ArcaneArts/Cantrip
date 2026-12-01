@@ -104,7 +104,7 @@ impl Repository {
             Ok(row)
         })).await
     }
-    pub async fn for_worker(&self, owner: &str, worker: &str) -> Result<Vec<String>> {
-        self.database.query("SELECT p.chat_id FROM managed_chat_preparations p INNER JOIN chats c ON c.id=p.chat_id WHERE p.owner_id=$1 AND p.worker_id=$2 AND c.archived_at IS NULL", &[&owner,&worker]).await?.iter().map(|r|r.get::<String>(0)).collect()
+    pub async fn for_worker(&self, owner: &str, worker: &str) -> Result<Vec<(String, bool)>> {
+        self.database.query("SELECT p.chat_id, p.phase IN ('pending','thread','console') FROM managed_chat_preparations p INNER JOIN chats c ON c.id=p.chat_id WHERE p.owner_id=$1 AND p.worker_id=$2 AND c.archived_at IS NULL ORDER BY p.updated_at DESC", &[&owner,&worker]).await?.iter().map(|r|Ok((r.get(0)?,r.get(1)?))).collect()
     }
 }

@@ -66,7 +66,12 @@ impl Pump {
                     job.failures = job.failures.saturating_add(1);
                 }
             }
-            self.report(error, entry.scope.value(), false);
+            let mut context = entry.scope.value();
+            if let Some(request) = error.error().downcast_ref::<ServerRequestError>() {
+                context["serverCode"] = request.code.clone().map_or(Value::Null, s);
+            }
+            context["retired"] = Value::Bool(unavailable);
+            self.report(error, context, false);
         }
         drop(initialization);
         entry.job.lock().unwrap().running = false;
@@ -109,6 +114,7 @@ impl Pump {
                             thread_id: scope["threadId"].as_js_string().unwrap().clone(),
                             binding_id: scope["bindingId"].as_js_string().unwrap().clone(),
                         },
+                        false,
                     )
                 });
                 if let Err(error) = result {

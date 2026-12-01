@@ -41,6 +41,7 @@ impl Service {
         owner: String,
         worker: String,
         recoveries: futures::future::BoxFuture<'static, Result<HashMap<String, Recovery>>>,
+        is_current: impl Fn() -> bool + Send + Sync + 'static,
     ) {
         let Ok(admission) = self.admission(false) else {
             return;
@@ -50,7 +51,9 @@ impl Service {
             let _admission = admission;
             let result = async {
                 let recoveries = recoveries.await?;
-                service.worker_connected(&owner, &worker, &recoveries).await
+                service
+                    .worker_connected(&owner, &worker, &recoveries, is_current)
+                    .await
             }
             .await;
             if result.is_err() {

@@ -53,6 +53,10 @@ export function useProjectWorkspaceLayout(
 export function useProjectWorkspaceResources({
   tabLayout,
   activeProjectOverviewSection,
+  needsExplorer,
+  needsProjectViews,
+  needsTerminal,
+  runControlsReady,
   projectOverviewSelected,
   liveStatus,
   projects,
@@ -63,6 +67,10 @@ export function useProjectWorkspaceResources({
 }: {
   tabLayout: { data: ProjectTabLayoutSummary | undefined; isSuccess: boolean };
   activeProjectOverviewSection: ProjectOverviewSection;
+  needsExplorer: boolean;
+  needsProjectViews: boolean;
+  needsTerminal: boolean;
+  runControlsReady: boolean;
   projectOverviewSelected: boolean;
   liveStatus: AppLiveClientStatus;
   projects: ProjectSummary[] | undefined;
@@ -105,21 +113,43 @@ export function useProjectWorkspaceResources({
     queryKey: ["chats", selectedProjectId],
     ...displayInventory,
   });
+  const tabKinds = new Set(
+    tabLayout.data?.panes.flatMap(({ members }) =>
+      members.map(({ tabKind }) => tabKind),
+    ),
+  );
+  const terminalsNeeded = needsTerminal || tabKinds.has("terminal");
+  const explorersNeeded = needsExplorer || tabKinds.has("explorer");
+  const viewsNeeded =
+    needsProjectViews ||
+    [...tabKinds].some((kind) =>
+      [
+        "history",
+        "graph",
+        "issues",
+        "prs",
+        "actions",
+        "remote-desktop",
+      ].includes(kind),
+    );
+  const browsersNeeded = tabKinds.has("browser");
+  const codeNeeded = tabKinds.has("code");
   const terminals = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && terminalsNeeded,
     queryFn: () => getTerminals(selectedProjectId!),
     queryKey: ["terminals", selectedProjectId],
     ...displayInventory,
   });
   const runConfigurations = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && runControlsReady,
     queryFn: () => listRunConfigurations(selectedProjectId!),
     queryKey: ["run-configurations", selectedProjectId],
     refetchInterval: refreshInterval(10_000),
     retry: false,
   });
   const runConfigurationRuntimes = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled:
+      Boolean(selectedProjectId) && (runControlsReady || terminalsNeeded),
     queryFn: () => listRunConfigurationRuntimes(selectedProjectId!),
     queryKey: ["run-configuration-runtimes", selectedProjectId],
     refetchInterval: (query) =>
@@ -135,39 +165,39 @@ export function useProjectWorkspaceResources({
     retry: false,
   });
   useEffect(() => {
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || !runControlsReady) return;
     return installRunConfigurationFocusRecovery(
       queryClient,
       selectedProjectId,
       { document, window },
     );
-  }, [queryClient, selectedProjectId]);
+  }, [queryClient, runControlsReady, selectedProjectId]);
   const explorers = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && explorersNeeded,
     queryFn: () => getExplorers(selectedProjectId!),
     queryKey: ["explorers", selectedProjectId],
     refetchInterval: refreshInterval(10_000),
   });
   const fileDocuments = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && tabKinds.has("explorer"),
     queryFn: () => getFileDocuments(selectedProjectId!),
     queryKey: ["file-documents", selectedProjectId],
     ...displayInventory,
   });
   const browsers = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && browsersNeeded,
     queryFn: () => getBrowsers(selectedProjectId!),
     queryKey: ["browsers", selectedProjectId],
     ...displayInventory,
   });
   const codeTabs = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && codeNeeded,
     queryFn: () => getCodeTabs(selectedProjectId!),
     queryKey: ["code-tabs", selectedProjectId],
     ...displayInventory,
   });
   const projectViews = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId) && viewsNeeded,
     queryFn: () => getProjectViews(selectedProjectId!),
     queryKey: ["project-views", selectedProjectId],
     ...displayInventory,
@@ -183,24 +213,24 @@ export function useProjectWorkspaceResources({
       !tabLayout.data ||
       (selectedProject?.capabilities.worktrees && !worktrees.isSuccess) ||
       !chats.isSuccess ||
-      !terminals.isSuccess ||
-      !explorers.isSuccess ||
-      !browsers.isSuccess ||
-      !codeTabs.isSuccess ||
-      !projectViews.isSuccess
+      (terminalsNeeded && !terminals.isSuccess) ||
+      (explorersNeeded && !explorers.isSuccess) ||
+      (browsersNeeded && !browsers.isSuccess) ||
+      (codeNeeded && !codeTabs.isSuccess) ||
+      (viewsNeeded && !projectViews.isSuccess)
     ) {
       return;
     }
     projectResourcesLoggedRef.current = selectedProjectId;
     clientLogger.info("Project surfaces loaded", {
       counts: {
-        browsers: browsers.data.length,
+        ...(browsers.data && { browsers: browsers.data.length }),
         chats: chats.data.length,
-        codeTabs: codeTabs.data.length,
-        explorers: explorers.data.length,
+        ...(codeTabs.data && { codeTabs: codeTabs.data.length }),
+        ...(explorers.data && { explorers: explorers.data.length }),
         panes: tabLayout.data.panes.length,
-        terminals: terminals.data.length,
-        views: projectViews.data.length,
+        ...(terminals.data && { terminals: terminals.data.length }),
+        ...(projectViews.data && { views: projectViews.data.length }),
         worktrees: (worktrees.data ?? []).length,
       },
       event: "project.resources.loaded",
@@ -210,6 +240,11 @@ export function useProjectWorkspaceResources({
       subsystem: "projects",
     });
   }, [
+    browsersNeeded,
+    codeNeeded,
+    explorersNeeded,
+    terminalsNeeded,
+    viewsNeeded,
     browsers.data,
     browsers.isSuccess,
     chats.data,

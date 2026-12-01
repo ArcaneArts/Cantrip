@@ -541,6 +541,7 @@ async fn cycle(
             managed_web.clone(),
             codegraph.clone(),
             desktop_inventory.effect_updates(),
+            history.clone(),
         ),
     ));
     let connection = Connection {
@@ -1864,12 +1865,13 @@ async fn publish(
     logs: Arc<Logs>,
     mut stop: watch::Receiver<bool>,
     registered: watch::Sender<bool>,
-    (encryption, worker_link, managed_web, codegraph, effects): (
+    (encryption, worker_link, managed_web, codegraph, effects, history): (
         Arc<Service>,
         Arc<crate::worker_link::Coordinator>,
         Arc<crate::managed_web::Runtimes>,
         Arc<crate::codegraph::Supervisor>,
         crate::desktop_inventory::EffectUpdates,
+        crate::history::managed::coordinator::History,
     ),
 ) {
     let mut connected = false;
@@ -1887,6 +1889,9 @@ async fn publish(
         let refresh =
             tokio::select! {_=stop.changed()=>break,result=encryption.refresh(token,None)=>result};
         worker_link.reconcile();
+        if encryption.bound_identity().is_ok() {
+            history.start_recovery();
+        }
         if let Err(error) = refresh {
             let worker = config.lock().unwrap().worker_id.clone();
             logs.repeated(format!("worker-encryption-refresh-failed:{}",worker.lossy()),"warn","Worker protected server connection is not ready",json!({"event":"worker.encryption.refresh-failed","subsystem":"worker-encryption","operation":"refresh-grants","reasonCode":"request-failed","status":"retrying","workerId":worker,"error":logging::error(&anyhow!(error))}));

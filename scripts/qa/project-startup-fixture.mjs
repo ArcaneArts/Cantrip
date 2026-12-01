@@ -45,6 +45,22 @@ globalThis.__qaProjectStartup = {
     });
     await updateSettings({ defaultModelId: model.id, autoNameChats: false });
   },
+  async consolePreparation(chatId) {
+    const path = "/api/chats/" + encodeURIComponent(chatId) + "/preparation";
+    return (await startupRequest(path, { signal: AbortSignal.timeout(2_000) })).preparation;
+  },
+  async prepareConsole(chatId) {
+    const path = "/api/chats/" + encodeURIComponent(chatId) + "/preparation";
+    await startupRequest(path, { method: "POST", body: "{}" });
+    const deadline = performance.now() + 30_000;
+    for (;;) {
+      const { preparation } = await startupRequest(path);
+      if (preparation?.phase === "ready") return preparation;
+      if (["failed", "needs-model"].includes(preparation?.phase) || performance.now() >= deadline)
+        throw new Error("Fixture console preparation did not finish: " + JSON.stringify(preparation));
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  },
   async append(chatId, text) {
     const messageId = crypto.randomUUID();
     const { message } = await createEncryptedChatTurn({
