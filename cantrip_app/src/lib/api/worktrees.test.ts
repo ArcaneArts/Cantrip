@@ -78,3 +78,50 @@ it("preserves existing plain labels without a metadata lookup", async () => {
   ]);
   expect(mocks.resolve).not.toHaveBeenCalled();
 });
+
+it("hydrates labels by worker without reading Git status for the display list", async () => {
+  const linked = { ...worktree, id: "linked", branch: null, name: "Linked" };
+  const remote = {
+    ...worktree,
+    id: "remote",
+    workerId: "remote-worker",
+    isPrimary: true,
+  };
+  mocks.resolve.mockImplementation(async ({ workerId, values }) => ({
+    values: {
+      ...values,
+      path: values.path.map(
+        (_: string, index: number) => `/repos/${workerId}/${index}`,
+      ),
+      displayPath: values.path.map(
+        (_: string, index: number) => `/repos/${workerId}/${index}`,
+      ),
+      name: workerId === "worker" ? ["Local", "Linked"] : ["Remote"],
+      branch: ["main"],
+    },
+  }));
+  await expect(
+    getProjectWorktrees("project", {
+      displayOnly: true,
+      placements: [worktree, remote, linked],
+    }),
+  ).resolves.toMatchObject([
+    { id: "worktree", branch: "main", path: "/repos/worker/0", name: "Local" },
+    {
+      id: "remote",
+      branch: "main",
+      path: "/repos/remote-worker/0",
+      name: "Primary",
+    },
+    { id: "linked", branch: null, path: "/repos/worker/1", name: "Linked" },
+  ]);
+  expect(mocks.resolve).toHaveBeenCalledTimes(2);
+  expect(mocks.resolve).toHaveBeenCalledWith(
+    expect.objectContaining({
+      scopeId: "project",
+      workerId: "worker",
+      values: expect.objectContaining({ name: [handle, "Linked"] }),
+    }),
+  );
+  expect(mocks.status).not.toHaveBeenCalled();
+});

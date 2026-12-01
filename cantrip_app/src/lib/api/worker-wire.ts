@@ -18,9 +18,25 @@ let pendingInventory: {
   identity: ClientSessionIdentitySnapshot;
   result: Promise<WorkerSummary[]>;
 } | null = null;
+let recentInventory: {
+  identity: ClientSessionIdentitySnapshot;
+  workers: WorkerSummary[];
+  expiresAt: number;
+} | null = null;
 
 export function invalidatePendingWorkerInventory(): void {
   pendingInventory = null;
+  recentInventory = null;
+}
+
+export async function getWorkerDisplayInventory(): Promise<WorkerSummary[]> {
+  if (
+    recentInventory &&
+    recentInventory.expiresAt > Date.now() &&
+    clientSessionIdentityMatches(recentInventory.identity)
+  )
+    return recentInventory.workers;
+  return getWorkers();
 }
 
 export async function getWorkers(): Promise<WorkerSummary[]> {
@@ -36,6 +52,14 @@ export async function getWorkers(): Promise<WorkerSummary[]> {
     expectedIdentity: identity,
   })
     .then((data) => workerListSchema.parse(data))
+    .then((workers) => {
+      if (
+        pendingInventory?.result === result &&
+        clientSessionIdentityMatches(identity)
+      )
+        recentInventory = { identity, workers, expiresAt: Date.now() + 1_500 };
+      return workers;
+    })
     .finally(() => {
       if (pendingInventory?.result === result) pendingInventory = null;
     });

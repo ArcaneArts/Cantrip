@@ -159,8 +159,12 @@ impl Service {
                     &recorded["status"]["status"],
                 )
                 .map_err(crate::settings::response_error)?;
-                let payload =
-                    crate::settings::parse_response("appLiveEventPayloadSchema", Some(&payload))?;
+                let payload = crate::settings::parse_response("appLiveEventPayloadSchema", Some(&payload))
+                    .unwrap_or_else(|_| json!({
+                        "kind": "worktree-status-summary",
+                        "head": payload["head"].as_str().filter(|head| head.len() <= 128),
+                        "changedFileCount": payload["files"].as_array().map_or(0, |files| files.len()),
+                    }));
                 live.publish_event(json!({"ownerId":owner,"scope":json!({"kind":"project","projectId":project}),"resource":"worktree-status","action":"updated","entityId":worktree,"revision":Value::Null,"payload":payload}))?;
                 Ok(())
             };

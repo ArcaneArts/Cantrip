@@ -29,10 +29,12 @@ import { createModelProfile, createModelProvider } from "@/lib/api/models";
 import { updateSettings } from "@/lib/api/settings";
 import { createEncryptedChatTurn } from "@/lib/chat-message-encryption";
 import { getWorkers as startupWorkers } from "@/lib/api/worker-wire";
+import { getProjectWorktreeWireList as startupWorktrees } from "@/lib/api/projects";
+import { getProtectedWorktreeStatusPage as startupWorktreeStatusPage } from "@/lib/api/repository-operations";
 import { createGithubProject as createStartupProject, createManagedFolderProject, getProjectCatalogEntry } from "@/lib/project-encryption";
 
 globalThis.__qaProjectStartup = {
-  createStartupChat, createStartupProject, startupWorkers, createManagedFolderProject, getProjectCatalogEntry,
+  createStartupChat, createStartupProject, startupWorkers, createManagedFolderProject, getProjectCatalogEntry, startupWorktrees, startupWorktreeStatusPage,
   async configureModel({ baseUrl, modelName }) {
     const provider = await createModelProvider({
       name: "Disposable startup provider", kind: "openai-compatible", baseUrl, apiKey: null,
@@ -66,6 +68,7 @@ export async function populateStartupRepositories(
   fixture,
   projectCount,
   changeCount,
+  activeCheckout = false,
 ) {
   const { directory, workerId, repositorySeed } = fixture;
   const backgroundDirectory = join(directory, "startup-background");
@@ -80,7 +83,9 @@ export async function populateStartupRepositories(
     );
   }
 
-  const checkout = background.at(-1)?.repository ?? repositorySeed.repository;
+  const checkout = activeCheckout
+    ? repositorySeed.repository
+    : (background.at(-1)?.repository ?? repositorySeed.repository);
   const changed = join(checkout, "changes");
   await mkdir(changed, { recursive: true });
   for (let index = 0; index < changeCount; index += 100) {

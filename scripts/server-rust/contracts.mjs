@@ -1110,6 +1110,8 @@ export const contractRoots = [
   "councilHistorySourceRangeSchema",
   "councilHistorySourceRequestSchema",
   "councilHistoryWorkerSourceSchema",
+  "worktreeStatusPageRequestSchema",
+  "worktreeStatusPageResultSchema",
 ];
 
 export const projectExportContractRoots = [

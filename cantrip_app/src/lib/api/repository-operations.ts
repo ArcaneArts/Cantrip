@@ -5,7 +5,7 @@ import type {
   WorktreeStatusResult,
 } from "@cantrip/protocol";
 import { ShortLivedRequestCache } from "@/lib/short-lived-request-cache";
-import { getClientSession } from "@/lib/client-session";
+import { getClientSessionIdentitySnapshot } from "@/lib/client-session";
 import { getActiveServerUrl } from "@/lib/server-connections";
 import { CantripApiError, request, post } from "@/lib/api-client";
 import { clientEncryption } from "@/lib/client-encryption";
@@ -22,9 +22,16 @@ import {
   protectRepositoryOperationContent,
   openRepositoryOperationContent,
 } from "@/lib/repository-operation-encryption";
-import { worktreeStatusResultSchema } from "@cantrip/protocol";
+import {
+  worktreeStatusPageRequestSchema,
+  worktreeStatusPageResultSchema,
+} from "@cantrip/protocol";
 import { getProjectWorktreeWireList } from "./projects";
-import { getWorkers, refreshWorkerEncryption } from "./worker-wire";
+import {
+  getWorkerDisplayInventory,
+  getWorkers,
+  refreshWorkerEncryption,
+} from "./worker-wire";
 
 type RepositoryResultSchema<T> = { parse(value: unknown): T };
 
@@ -45,9 +52,17 @@ const runWorkerReadinessCache =
 const repositoryWorktreeStatusCache =
   new ShortLivedRequestCache<WorktreeStatusResult>(1_000);
 
+export function invalidateProtectedWorktreeStatus(
+  projectId: string,
+  worktreeId: string,
+): void {
+  repositoryWorktreeStatusCache.delete(
+    `${repositoryOperationCacheNamespace()}\0${projectId}\0${worktreeId}`,
+  );
+}
+
 export function repositoryOperationCacheNamespace(): string {
-  const session = getClientSession();
-  return `${getActiveServerUrl()}\0${session?.user.id ?? "anonymous"}`;
+  return `${getActiveServerUrl()}\0${JSON.stringify(getClientSessionIdentitySnapshot())}`;
 }
 
 function repositoryOperationTargetKey(input: {
@@ -86,7 +101,7 @@ export async function ensureRepositoryOperationWorker(
     .filter(({ component }) => component === "repository-content")
     .map(({ keyRevision }) => keyRevision)
     .join(",");
-  const key = `${repositoryOperationCacheNamespace()}\0${worker?.workerId ?? "missing"}\0${worker?.encryption.principalId ?? "none"}\0${worker?.encryption.state ?? "missing"}\0${repositoryGrants ?? "none"}\0${snapshot.masterKeyRevision ?? "locked"}`;
+  const key = `${repositoryOperationCacheNamespace()}\0${worker?.workerId ?? "missing"}\0${worker?.startedAt ?? "none"}\0${worker?.online ?? false}\0${worker?.encryption.principalId ?? "none"}\0${worker?.encryption.state ?? "missing"}\0${repositoryGrants ?? "none"}\0${snapshot.masterKeyRevision ?? "locked"}`;
   return repositoryWorkerReadinessCache.get(key, () =>
     ensureRepositoryWorkerEncryption({
       refresh: refreshWorkerEncryption,
@@ -197,16 +212,72 @@ export function getProtectedWorktreeStatus(input: {
   worktreeId: string;
 }): Promise<WorktreeStatusResult> {
   const key = `${repositoryOperationCacheNamespace()}\0${input.projectId}\0${input.worktreeId}`;
+  const read = async (): Promise<WorktreeStatusResult> => {
+    const { worktree, status, page } = await getProtectedWorktreeStatusPage({
+      ...input,
+      offset: 0,
+      revision: null,
+    });
+    if (!page || page.nextOffset === null) return { worktree, status };
+    const files = [...status.files];
+    let nextOffset: number | null = page.nextOffset;
+    while (nextOffset !== null) {
+      const next = await getProtectedWorktreeStatusPage({
+        ...input,
+        offset: nextOffset,
+        revision: page.revision,
+      });
+      if (
+        !next.page ||
+        next.page.revision !== page.revision ||
+        next.page.total !== page.total ||
+        nextOffset !== files.length ||
+        (next.page.nextOffset !== null && next.page.nextOffset <= nextOffset)
+      ) {
+        throw new Error("Worktree status returned inconsistent pages.");
+      }
+      files.push(...next.status.files);
+      nextOffset = next.page.nextOffset;
+    }
+    if (files.length !== page.total)
+      throw new Error("Worktree status returned an incomplete file list.");
+    return { worktree, status: { ...status, files } };
+  };
   return repositoryWorktreeStatusCache.get(key, () =>
-    runProtectedRepositoryOperation({
-      projectId: input.projectId,
-      worktreeId: input.worktreeId,
-      target: input.target,
-      type: "worktree.status",
-      arguments: {},
-      resultSchema: worktreeStatusResultSchema,
+    read().catch((error: unknown) => {
+      if (
+        error instanceof CantripApiError &&
+        error.status === 422 &&
+        error.message === "Worktree status changed while reading its pages."
+      )
+        return read();
+      throw error;
     }),
   );
+}
+
+export async function getProtectedWorktreeStatusPage(input: {
+  projectId: string;
+  target?: RepositoryOperationTarget;
+  worktreeId: string;
+  offset: number;
+  revision: string | null;
+  limit?: number;
+}) {
+  return runProtectedRepositoryOperation({
+    projectId: input.projectId,
+    worktreeId: input.worktreeId,
+    target: input.target,
+    type: "worktree.status",
+    arguments: {
+      page: worktreeStatusPageRequestSchema.parse({
+        offset: input.offset,
+        limit: input.limit ?? 250,
+        revision: input.revision,
+      }),
+    },
+    resultSchema: worktreeStatusPageResultSchema,
+  });
 }
 
 export async function runProtectedWorkerRepositoryOperation<T>(input: {
@@ -216,13 +287,17 @@ export async function runProtectedWorkerRepositoryOperation<T>(input: {
   type: RepositoryOperationType;
   workerId: string;
 }): Promise<T> {
-  const worker = (await getWorkers()).find(
-    ({ workerId }) => workerId === input.workerId,
-  );
-  await ensureRepositoryWorkerEncryption({
-    refresh: refreshWorkerEncryption,
-    worker,
-  });
+  const findWorker = (workers: WorkerSummary[]) =>
+    workers.find(({ workerId }) => workerId === input.workerId);
+  const observed =
+    input.type === "repository.metadata.resolve"
+      ? findWorker(await getWorkerDisplayInventory())
+      : undefined;
+  const worker =
+    observed?.online && observed.encryption.state === "ready"
+      ? observed
+      : findWorker(await getWorkers());
+  await ensureRepositoryOperationWorker(worker);
   const operationId = crypto.randomUUID();
   const protectedRequest = await protectRepositoryOperationContent({
     context: {

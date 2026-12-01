@@ -7,6 +7,7 @@ const ports = vi.hoisted(() => ({
   runGrant: vi.fn(),
   server: "http://first.invalid",
   owner: "first-owner",
+  generation: 1,
 }));
 vi.mock("./api/worker-wire", async (original) => ({
   ...(await original<typeof import("./api/worker-wire")>()),
@@ -28,7 +29,11 @@ vi.mock("./server-connections", async (original) => ({
 }));
 vi.mock("./client-session", async (original) => ({
   ...(await original<typeof import("./client-session")>()),
-  getClientSession: () => ({ user: { id: ports.owner } }),
+  getClientSessionIdentitySnapshot: () => ({
+    userId: ports.owner,
+    serverId: ports.server,
+    generation: ports.generation,
+  }),
 }));
 
 import {
@@ -68,6 +73,7 @@ beforeEach(() => {
   ports.runGrant.mockReset().mockResolvedValue(undefined);
   ports.server = "http://first.invalid";
   ports.owner = "first-owner";
+  ports.generation = 1;
 });
 
 describe("API domain shared target ownership", () => {
@@ -128,6 +134,11 @@ describe("API domain shared target ownership", () => {
     expect(ports.worktrees).toHaveBeenCalledTimes(3);
     expect(ports.workers).toHaveBeenCalledTimes(3);
     expect(ports.runGrant).toHaveBeenCalledTimes(3);
+    ports.generation += 1;
+    await ensureRunDirect(input);
+    expect(ports.worktrees).toHaveBeenCalledTimes(4);
+    expect(ports.workers).toHaveBeenCalledTimes(4);
+    expect(ports.runGrant).toHaveBeenCalledTimes(4);
   });
 
   it("preserves compatible API errors and evicts failed target discovery before another domain retries", async () => {

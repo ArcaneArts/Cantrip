@@ -131,6 +131,27 @@ export const worktreeStatusResultSchema = z.object({
   status: gitStatusSchema,
 });
 
+const worktreeStatusRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+export const worktreeStatusPageRequestSchema = z
+  .object({
+    offset: z.number().int().nonnegative().safe(),
+    limit: z.number().int().min(1).max(250),
+    revision: worktreeStatusRevisionSchema.nullable(),
+  })
+  .strict();
+export const worktreeStatusPageResultSchema = worktreeStatusResultSchema.extend(
+  {
+    page: z
+      .object({
+        revision: worktreeStatusRevisionSchema,
+        total: z.number().int().nonnegative().safe(),
+        nextOffset: z.number().int().nonnegative().safe().nullable(),
+      })
+      .strict()
+      .optional(),
+  },
+);
+
 const cantripMcpWorkerWorktreeSummarySchema = workerWorktreeSummarySchema
   .omit({ path: true })
   .strict();

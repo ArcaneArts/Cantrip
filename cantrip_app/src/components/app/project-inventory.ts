@@ -13,7 +13,6 @@ import {
   getServerBootstrap,
   getSettings,
   getStandaloneChats,
-  getWorkers,
 } from "@/lib/api";
 import { clientLogger, operationalErrorMetadata } from "@/lib/client-log-relay";
 import {
@@ -32,6 +31,7 @@ import { activeConversationCatalogOptions } from "@/lib/active-conversation-cata
 import { getMessagePage, getProjectChat } from "@/lib/api/chats";
 import { chatMessagePagesQueryKey } from "@/lib/chat-message-history";
 import { readStartupProjectChat } from "@/lib/startup-destination";
+import { getWorkerDisplayInventory } from "@/lib/api/worker-wire";
 
 export function useApplicationInventory({
   isPopout,
@@ -84,7 +84,7 @@ export function useApplicationInventory({
       });
   }, [bootstrap.isSuccess, isPopout, queryClient]);
   const workers = useQuery({
-    queryFn: getWorkers,
+    queryFn: getWorkerDisplayInventory,
     queryKey: ["workers"],
     refetchInterval: projectResourcesLive ? false : 10_000,
   });

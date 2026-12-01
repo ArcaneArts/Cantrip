@@ -7,7 +7,10 @@ import {
   projectWorktreeSummarySchema,
   projectWorktreeCreateSchema,
 } from "@cantrip/protocol";
-import { repositoryRoutingHandleSchema } from "@cantrip/protocol/repository-operation";
+import {
+  repositoryRoutingHandleSchema,
+  type RepositoryMetadataValues,
+} from "@cantrip/protocol/repository-operation";
 import { CantripApiError, post, request } from "@/lib/api-client";
 import { getProjectWorktreeWireList } from "./projects";
 import { getWorkers } from "./worker-wire";
@@ -16,6 +19,115 @@ import {
   registerWorkerRepositoryMetadata,
 } from "./repository-identity";
 import { getProtectedWorktreeStatus } from "./repository-operations";
+
+const worktreeDisplayFields = [
+  "path",
+  "displayPath",
+  "name",
+  "branch",
+  "lockReason",
+] as const;
+
+function unavailableWorktreeMetadata(
+  worktree: ProjectWorktreeSummary,
+): ProjectWorktreeSummary {
+  return {
+    ...worktree,
+    name: worktree.isPrimary ? "Primary" : "Protected worktree",
+    path: "Protected path unavailable",
+    displayPath: "Protected path unavailable",
+    branch: null,
+    lockReason: null,
+  };
+}
+
+async function resolveWorktreeBatch(
+  projectId: string,
+  workerId: string,
+  worktrees: ProjectWorktreeSummary[],
+): Promise<ProjectWorktreeSummary[]> {
+  const values: RepositoryMetadataValues = {};
+  for (const field of worktreeDisplayFields) {
+    values[field] = worktrees.flatMap((worktree) =>
+      worktree[field] === null ? [] : [worktree[field]],
+    );
+  }
+  try {
+    const resolved = (
+      await resolveWorkerRepositoryMetadata({
+        workerId,
+        scopeId: projectId,
+        values,
+      })
+    ).values;
+    const indices = new Map<string, number>();
+    return worktrees.map((worktree) => {
+      const result = { ...worktree };
+      for (const field of worktreeDisplayFields) {
+        if (worktree[field] === null) continue;
+        const index = indices.get(field) ?? 0;
+        const column = resolved[field];
+        const value = Array.isArray(column) ? column[index] : undefined;
+        if (typeof value !== "string")
+          throw new Error("A worktree metadata result was incomplete.");
+        result[field] = value;
+        indices.set(field, index + 1);
+      }
+      if (worktree.isPrimary) result.name = "Primary";
+      return result;
+    });
+  } catch (error) {
+    // A retired routing handle should not make the other checkouts disappear.
+    if (
+      worktrees.length > 1 &&
+      error instanceof CantripApiError &&
+      error.status === 422 &&
+      error.message.includes("routing metadata is unavailable")
+    ) {
+      const split = Math.floor(worktrees.length / 2);
+      const halves = await Promise.all([
+        resolveWorktreeBatch(projectId, workerId, worktrees.slice(0, split)),
+        resolveWorktreeBatch(projectId, workerId, worktrees.slice(split)),
+      ]);
+      return halves.flat();
+    }
+    return worktrees.map(unavailableWorktreeMetadata);
+  }
+}
+
+async function getProjectWorktreeDisplayMetadata(
+  projectId: string,
+  placements: ProjectWorktreeSummary[],
+) {
+  const groups = new Map<string, ProjectWorktreeSummary[]>();
+  for (const worktree of placements) {
+    if (worktree.lifecycleState !== "ready") continue;
+    const group = groups.get(worktree.workerId) ?? [];
+    group.push(worktree);
+    groups.set(worktree.workerId, group);
+  }
+  const requests: Promise<ProjectWorktreeSummary[]>[] = [];
+  for (const [workerId, worktrees] of groups) {
+    for (let index = 0; index < worktrees.length; index += 50) {
+      requests.push(
+        resolveWorktreeBatch(
+          projectId,
+          workerId,
+          worktrees.slice(index, index + 50),
+        ),
+      );
+    }
+  }
+  const resolved = new Map(
+    (await Promise.all(requests))
+      .flat()
+      .map((worktree) => [worktree.id, worktree]),
+  );
+  return placements.map(
+    (worktree) =>
+      resolved.get(worktree.id) ?? unavailableWorktreeMetadata(worktree),
+  );
+}
 
 async function worktreeDisplayName(worktree: ProjectWorktreeSummary) {
   if (worktree.isPrimary) return "Primary";
@@ -32,12 +144,15 @@ async function worktreeDisplayName(worktree: ProjectWorktreeSummary) {
 export async function getProjectWorktrees(
   projectId: string,
   options: {
+    displayOnly?: boolean;
     onStatus?: (worktreeId: string, status: WorktreeStatusResult) => void;
     placements?: ProjectWorktreeSummary[];
   } = {},
 ) {
   const worktrees =
     options.placements ?? (await getProjectWorktreeWireList(projectId));
+  if (options.displayOnly)
+    return getProjectWorktreeDisplayMetadata(projectId, worktrees);
   const workers = await getWorkers();
   return Promise.all(
     worktrees.map(async (worktree) => {

@@ -7,7 +7,7 @@ use crate::{
     filesystem::{Scope, explorer::io_error, paths, storage},
     routing::Registry,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use cantrip_crypto::checked;
 use cantrip_wire::{JsString, Value, value::json};
 use futures::future::BoxFuture;
@@ -181,4 +181,24 @@ fn digest(value: &JsString) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub(crate) fn page_status(mut result: Value, page: &Value) -> Result<Value> {
+    let page = checked("worktreeStatusPageRequestSchema", page)?;
+    let revision = digest(&result["status"].stringify().into());
+    if !page["revision"].is_null() && page["revision"].as_str() != Some(revision.as_str()) {
+        bail!("Worktree status changed while reading its pages.");
+    }
+    let files = result["status"]["files"]
+        .as_array()
+        .context("Worktree status files")?;
+    let count = files.len();
+    let offset = usize::try_from(page["offset"].as_u64().unwrap())?.min(count);
+    let end = offset
+        .saturating_add(page["limit"].as_u64().unwrap() as usize)
+        .min(count);
+    result["status"]["files"] = Value::Array(files[offset..end].to_vec());
+    result["page"] =
+        json!({"revision":revision,"total":count,"nextOffset":(end < count).then_some(end)});
+    checked("worktreeStatusPageResultSchema", &result)
 }

@@ -328,7 +328,12 @@ impl RepositoryOperations {
                     }
                     let trusted = checked("workerCommandSchema", &trusted)?;
                     let result = if kind == "worktree.status" {
-                        self.worktrees()?.execute(&trusted, scope, None).await?
+                        let result = self.worktrees()?.execute(&trusted, scope, None).await?;
+                        if let Some(page) = request["arguments"].get("page") {
+                            crate::git::worktrees::page_status(result, page)?
+                        } else {
+                            result
+                        }
                     } else {
                         crate::git::execute(&trusted, scope).await?
                     };

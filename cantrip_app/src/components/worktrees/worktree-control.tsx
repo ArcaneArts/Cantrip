@@ -57,6 +57,9 @@ import {
   previewProjectWorktreeBranchAction,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { getProtectedWorktreeStatusPage } from "@/lib/api/repository-operations";
+import { useAppLiveStatus } from "@/lib/app-live-react";
+import { appLiveFallbackIntervalMs } from "@/lib/app-live-client";
 
 import {
   ReviewedOperationDialog,
@@ -66,6 +69,7 @@ import {
 export type WorktreeStatusMap = Record<string, GitStatus | undefined>;
 
 export interface WorktreeDetails {
+  changedFileCount?: number;
   leaseOwner?: string | null;
   online: boolean;
   status?: GitStatus;
@@ -84,22 +88,24 @@ export function worktreeHasConflicts(status?: GitStatus): boolean {
 }
 
 export function worktreeTooltip({
+  changedFileCount,
   leaseOwner,
   online,
   status,
   workerName,
   worktree,
 }: WorktreeDetails): string {
+  const count = changedFileCount ?? status?.files.length;
   const state = !online
     ? "Worker offline"
     : worktree.lifecycleState !== "ready"
       ? worktree.lifecycleState
-      : !status
+      : count === undefined
         ? "Status unavailable"
         : worktreeHasConflicts(status)
           ? "Conflicts"
-          : status.files.length
-            ? `${status.files.length} changed file${status.files.length === 1 ? "" : "s"}`
+          : count
+            ? `${count} changed file${count === 1 ? "" : "s"}`
             : "Clean";
   return [
     worktree.name,
@@ -441,6 +447,35 @@ export function WorktreeControl({
   const queryClient = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
   const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const liveStatus = useAppLiveStatus();
+  const current = worktrees.find(({ id }) => id === currentWorktreeId);
+  const currentStatus = statuses[currentWorktreeId];
+  const worker = workers.find(({ workerId }) => workerId === current?.workerId);
+  const summary = useQuery({
+    enabled:
+      (menuOpen || branchPickerOpen) &&
+      !currentStatus &&
+      current?.rootKind === "git-worktree" &&
+      current.lifecycleState === "ready",
+    queryKey: ["worktree-status-summary", projectId, currentWorktreeId],
+    queryFn: async () => {
+      const result = await getProtectedWorktreeStatusPage({
+        projectId,
+        worktreeId: currentWorktreeId,
+        offset: 0,
+        revision: null,
+        limit: 1,
+        target:
+          current && worker?.online ? { worktree: current, worker } : undefined,
+      });
+      return result.page?.total ?? result.status.files.length;
+    },
+    staleTime: 15_000,
+    retry: false,
+    refetchInterval: worker?.online
+      ? appLiveFallbackIntervalMs(liveStatus, 15_000)
+      : false,
+  });
   const branchInventory = useQuery({
     enabled: menuOpen || branchPickerOpen,
     queryFn: () => getProjectWorktreeBranches(projectId, currentWorktreeId),
@@ -486,13 +521,12 @@ export function WorktreeControl({
       });
     },
   });
-  const current = worktrees.find(({ id }) => id === currentWorktreeId);
   if (!current) return null;
-  const worker = workerFor(current, workers);
   const details = {
-    ...worker,
+    ...workerFor(current, workers),
     leaseOwner,
-    status: statuses[current.id],
+    status: currentStatus,
+    changedFileCount: summary.data,
     worktree: current,
   };
   const branchOptions = worktreeSwitchBranchOptions(
@@ -540,7 +574,7 @@ export function WorktreeControl({
               disabled={
                 branchDisabled ||
                 branchOperation.busy ||
-                !worker.online ||
+                !details.online ||
                 current.lifecycleState !== "ready"
               }
               onSelect={() => setBranchPickerOpen(true)}
