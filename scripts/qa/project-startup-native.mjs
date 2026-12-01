@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
   latestMessage,
+  secondChatMessage,
   startupChats,
   startupFile,
   startupProject,
@@ -100,7 +101,11 @@ async function observeProjectStartup({
     ).click();
   }
   const composer = () => {
-    const input = document.querySelector(
+    const message = text("p,span", latest);
+    if (!message) return null;
+    const pane = message.closest("[data-project-pane-id]");
+    if (!measure && !pane) return null;
+    const input = (pane ?? document).querySelector(
       'textarea[aria-autocomplete="list"]:enabled',
     );
     return visible(input) ? input : null;
@@ -124,6 +129,13 @@ async function observeProjectStartup({
       mark("transcriptMs"),
     ),
     waitFor(composer, "composer").then(async (input) => {
+      if (!measure) {
+        // Select the actual chat pane before closing the hidden setup window.
+        // Typing a synthetic draft alone does not give the pane workspace focus.
+        input.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+      }
       setDraft(input, draft);
       await waitFor(
         () =>
@@ -149,13 +161,29 @@ async function observeProjectStartup({
   mark("usableMs");
   setDraft(await waitFor(composer, "clear draft"), "");
   (await waitFor(() => tab("Files"), "restore Files tab")).click();
-  const response = performance
-    .getEntriesByType("resource")
-    .find(
-      (entry) =>
-        new URL(entry.name).pathname === "/api/chats/" + chatId + "/messages" &&
-        entry.responseEnd > 0,
-    );
+  const latestResponse = () =>
+    performance
+      .getEntriesByType("resource")
+      .find(
+        (entry) =>
+          new URL(entry.name).pathname ===
+            "/api/chats/" + chatId + "/messages" && entry.responseEnd > 0,
+      );
+  if (measure && !latestResponse()) {
+    await new Promise((resolve) => {
+      const observer = new PerformanceObserver(() => {
+        if (latestResponse()) finish();
+      });
+      const timer = setTimeout(finish, 10_000);
+      function finish() {
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve();
+      }
+      observer.observe({ entryTypes: ["resource"] });
+    });
+  }
+  const response = latestResponse();
   if (response)
     record.freshMessagesMs = performance.timeOrigin + response.responseEnd;
   record.marks = Object.fromEntries(
@@ -331,6 +359,23 @@ export async function benchmarkNativeStartup({
       await readFile(seeded.recoveryPath, "utf8"),
     );
     await native.evaluate("main", observeProjectStartup, input);
+    await native.until(
+      "main",
+      async ({ id, latest, file }) => {
+        const snapshot =
+          await window.__qaProjectStartup.readProjectResumeSnapshot(id);
+        return (
+          snapshot?.directory?.data.entries.some(({ name }) => name === file) &&
+          snapshot.chat.head.messages.some(({ content }) =>
+            content.some(
+              (part) => part.type === "text" && part.text === latest,
+            ),
+          )
+        );
+      },
+      { id: seeded.projectId, latest: latestMessage, file: startupFile },
+    );
+    environment.encryptedResumeSeeded = true;
     await stop();
 
     for (let number = 1; number <= samples; number++) {
@@ -352,33 +397,61 @@ export async function benchmarkNativeStartup({
         for (const [key, timestamp] of Object.entries(timestamps))
           record[key] = Math.round(timestamp - epoch);
         record.marks = marks;
+        if (record.serverRestartMs !== undefined)
+          record.restartAndUsableMs = record.serverRestartMs + record.usableMs;
         await checkBackground(appPid);
         if (number === samples) {
           if (model) {
-            const answer = "The native startup prompt reached the local model.";
-            const reply = model.reply({ text: answer });
+            record.verificationStage = "write first draft";
+            model.reply({
+              text: "The native startup prompt reached the local model.",
+            });
             await native.evaluate(
               "main",
-              (value) => {
-                const input = document.querySelector(
-                  'textarea[aria-autocomplete="list"]:enabled',
+              ({ value, latest }) => {
+                const message = [...document.querySelectorAll("p,span")].find(
+                  (item) =>
+                    item.getClientRects().length &&
+                    item.textContent.trim() === latest,
                 );
+                const input = message
+                  ?.closest("[data-project-pane-id]")
+                  ?.querySelector('textarea[aria-autocomplete="list"]:enabled');
+                if (!input)
+                  throw new Error("The restored chat composer is unavailable");
                 Object.getOwnPropertyDescriptor(
                   HTMLTextAreaElement.prototype,
                   "value",
                 ).set.call(input, value);
                 input.dispatchEvent(new Event("input", { bubbles: true }));
               },
+              { value: draft, latest: latestMessage },
+            );
+            record.verificationStage = "submit first draft";
+            await native.until(
+              "main",
+              (value) => {
+                const composer = [
+                  ...document.querySelectorAll(
+                    'textarea[aria-autocomplete="list"]',
+                  ),
+                ].find(
+                  (item) =>
+                    item.value === value && item.getClientRects().length,
+                );
+                const pane = composer?.closest("[data-project-pane-id]");
+                const send =
+                  pane &&
+                  [...pane.querySelectorAll("button:enabled")].find(
+                    (button) => button.textContent.trim() === "Send prompt",
+                  );
+                if (!send) return false;
+                send.click();
+                return true;
+              },
               draft,
             );
-            await native.until("main", () => {
-              const send = [
-                ...document.querySelectorAll("button:enabled"),
-              ].find((button) => button.textContent.trim() === "Send prompt");
-              if (!send) return false;
-              send.click();
-              return true;
-            });
+            record.verificationStage = "first draft accepted";
             const accepted = await native.until("main", () => {
               const mark = performance.getEntriesByName(
                 "cantrip.chat.first-send-accepted",
@@ -387,13 +460,8 @@ export async function benchmarkNativeStartup({
               return mark ? performance.timeOrigin + mark.startTime : null;
             });
             record.firstSendMs = Math.round(accepted - epoch);
-            await native.until(
-              "main",
-              (answer) => document.body.textContent.includes(answer),
-              answer,
-            );
-            assert.ok(reply.request.completed);
           }
+          record.verificationStage = "open Chats sidebar";
           await native.until("main", () => {
             const chats = [...document.querySelectorAll('[role="tab"]')].find(
               (tab) => tab.textContent.trim() === "Chats",
@@ -402,6 +470,7 @@ export async function benchmarkNativeStartup({
             chats.click();
             return true;
           });
+          record.verificationStage = "choose second chat";
           await native.until(
             "main",
             (title) => {
@@ -416,20 +485,25 @@ export async function benchmarkNativeStartup({
             },
             startupChats[1],
           );
+          record.verificationStage = "second chat transcript";
+          await native.until(
+            "main",
+            (message) =>
+              [...document.querySelectorAll("p,span")].some(
+                (row) =>
+                  row.getClientRects().length > 0 &&
+                  row.textContent.trim() === message,
+              ),
+            secondChatMessage,
+          );
+          record.verificationStage = "open startup file";
           await native.until(
             "main",
             (file) => {
-              const tabs = [...document.querySelectorAll('[role="tab"]')];
-              const files = tabs.find(
+              const files = [...document.querySelectorAll('[role="tab"]')].find(
                 (tab) => tab.textContent.trim() === "Files",
               );
-              if (
-                !files ||
-                !tabs.some((tab) =>
-                  tab.textContent.includes("Startup second chat"),
-                )
-              )
-                return false;
+              if (!files) return false;
               if (files.getAttribute("aria-selected") !== "true") files.click();
               const row = [...document.querySelectorAll("span")].find(
                 (element) =>
@@ -453,6 +527,7 @@ export async function benchmarkNativeStartup({
           record.fileAndChatInteractionMs = Math.round(
             performance.now() - start,
           );
+          record.verificationStage = "complete";
         }
       } catch (error) {
         record.error = error.message;

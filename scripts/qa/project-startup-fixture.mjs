@@ -11,6 +11,7 @@ export const startupChats = ["Startup saved chat", "Startup second chat"];
 export const startupFile = "qa.txt";
 export const startupFileText = "Cantrip editor recovery baseline";
 export const latestMessage = "Project startup retained message";
+export const secondChatMessage = "Second saved chat startup check";
 
 export function startupFixturePlugin() {
   return {
@@ -26,9 +27,11 @@ export function startupFixturePlugin() {
 import { request as startupRequest } from "@/lib/api-client";
 import { readProjectResumeSnapshot } from "@/lib/project-resume-snapshot";
 import { createChat as createStartupChat } from "@/lib/api/chats";
+import { prepareConversationCreation } from "@/lib/api/conversations";
 import { createModelProfile, createModelProvider } from "@/lib/api/models";
 import { updateSettings } from "@/lib/api/settings";
 import { createEncryptedChatTurn } from "@/lib/chat-message-encryption";
+import { ensureChatWorkerEncryption } from "@/lib/chat-worker-encryption";
 import { getWorkers as startupWorkers } from "@/lib/api/worker-wire";
 import { getProjectWorktreeWireList as startupWorktrees } from "@/lib/api/projects";
 import { getProtectedWorktreeStatusPage as startupWorktreeStatusPage } from "@/lib/api/repository-operations";
@@ -37,7 +40,11 @@ import { createGithubProject as createStartupProject, createManagedFolderProject
 globalThis.__qaProjectStartup = {
   readProjectResumeSnapshot,
   createStartupChat, createStartupProject, startupWorkers, createManagedFolderProject, getProjectCatalogEntry, startupWorktrees, startupWorktreeStatusPage,
-  async configureModel({ baseUrl, modelName }) {
+  async configureModel({ baseUrl, modelName, workerId }) {
+    // Existing conversations with prepared consoles have already admitted the
+    // worker for chat encryption. Seed those grants through the real client.
+    const worker = (await startupWorkers()).find((entry) => entry.workerId === workerId);
+    await ensureChatWorkerEncryption({ worker });
     const provider = await createModelProvider({
       name: "Disposable startup provider", kind: "openai-compatible", baseUrl, apiKey: null,
     });
@@ -50,6 +57,11 @@ globalThis.__qaProjectStartup = {
   async consolePreparation(chatId) {
     const path = "/api/chats/" + encodeURIComponent(chatId) + "/preparation";
     return (await startupRequest(path, { signal: AbortSignal.timeout(2_000) })).preparation;
+  },
+  async prepareRetainedConsole(projectId, title) {
+    const create = await prepareConversationCreation(projectId, title, false);
+    const chat = await create();
+    return this.prepareConsole(chat.id);
   },
   async prepareConsole(chatId) {
     const path = "/api/chats/" + encodeURIComponent(chatId) + "/preparation";
