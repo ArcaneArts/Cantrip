@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { projectPaneViews } from "@cantrip/protocol";
-import type { ProjectTabLayoutSummary } from "@cantrip/protocol";
+import type { ChatSummary, ProjectTabLayoutSummary } from "@cantrip/protocol";
 import {
   useEffect,
   useMemo,
@@ -200,6 +200,7 @@ export function useProjectSurfaceSelection({
   ownership,
   resources,
   selectedTabKey,
+  startupChat,
 }: {
   omittedTabKeys?: ReadonlySet<string>;
   ownership?: Parameters<typeof buildProjectSurfaceIndex>[2];
@@ -217,6 +218,7 @@ export function useProjectSurfaceSelection({
     | "worktrees"
   >;
   selectedTabKey: string | null;
+  startupChat?: ChatSummary | null;
 }) {
   const capturedRunTitles = useQuery({
     queryKey: [
@@ -245,11 +247,18 @@ export function useProjectSurfaceSelection({
     ],
   );
   const projectSurfaceIndex = useMemo(() => {
+    const listedChats = resources.chats.data ?? [];
+    const chats =
+      startupChat &&
+      resources.tabLayout.data?.projectId === startupChat.projectId &&
+      resources.chats.data === undefined
+        ? [startupChat]
+        : listedChats;
     const index = buildProjectSurfaceIndex(
       resources.tabLayout.data,
       {
         browsers: resources.browsers.data ?? [],
-        chats: resources.chats.data ?? [],
+        chats,
         codeTabs: resources.codeTabs.data ?? [],
         explorers: resources.explorers.data ?? [],
         fileDocuments: resources.fileDocuments.data ?? [],
@@ -271,6 +280,7 @@ export function useProjectSurfaceSelection({
     resources.projectViews.data,
     resources.tabLayout.data,
     displayTerminals,
+    startupChat,
   ]);
   return {
     displayTerminals,

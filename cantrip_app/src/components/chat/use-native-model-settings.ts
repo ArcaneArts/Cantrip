@@ -25,6 +25,7 @@ export function useNativeModelSettings(input: {
   projectId: string | null;
   placementId: string | null;
   contextKind: "project" | "standalone";
+  loadInventory?: boolean;
 }) {
   const session = useNativeSettingsController(input);
   const {
@@ -42,7 +43,9 @@ export function useNativeModelSettings(input: {
       binding?.bindingId ?? "",
       identity,
     ),
-    enabled: Boolean(input.enabled && binding && identity),
+    enabled: Boolean(
+      input.enabled && input.loadInventory !== false && binding && identity,
+    ),
     queryFn: ({ signal }) => {
       if (!identity || !binding)
         throw new Error("A bound native session is required.");

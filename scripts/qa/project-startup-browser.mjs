@@ -57,6 +57,7 @@ assert.ok(
     "cold-cache",
     "slow-unrelated",
     "slow-navigation",
+    "chat-reconnect",
     "offline",
   ].includes(scenario),
 );
@@ -82,6 +83,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const observations = [];
 const setupStartedAt = performance.now();
 const model = values.codex ? await taskModelProvider() : null;
+const testingReconnect = scenario === "chat-reconnect";
+const startsOffline = scenario === "offline" || testingReconnect;
+assert.ok(!testingReconnect || model, "chat-reconnect needs --codex and --cli");
 const native = values.native ? await nativeDesktopBridge() : null;
 let fixture;
 try {
@@ -138,6 +142,7 @@ const chatRow = (page, title) =>
     .getByRole("button")
     .filter({ has: page.getByText(title, { exact: true }) });
 const readyTimeout = { timeout: 30_000 };
+const secondChatMessage = "Second saved chat startup check";
 const percentile = (sorted, p) => sorted[Math.ceil(p * sorted.length) - 1];
 const summary = () => {
   const metrics = [
@@ -318,7 +323,7 @@ async function configure(page) {
         modelName: model.model,
       },
     );
-  const [savedChat] = await page.evaluate(
+  const [savedChat, secondChat] = await page.evaluate(
     ({ projectId, titles }) =>
       Promise.all(
         titles.map((title) =>
@@ -326,6 +331,10 @@ async function configure(page) {
         ),
       ),
     { projectId: project.id, titles: startupChats },
+  );
+  await page.evaluate(
+    ({ id, text }) => window.__qaProjectStartup.append(id, text),
+    { id: secondChat.id, text: secondChatMessage },
   );
   await sidebarTab(page, "Chats").click();
   await chatRow(page, startupChats[0]).click();
@@ -394,12 +403,46 @@ async function measure(
     const transcriptReady = transcript
       .waitFor(readyTimeout)
       .then(() => clock("transcriptMs"));
-    const draftReady = composer(page)
-      .fill("Startup QA draft", readyTimeout)
-      .then(async () => {
-        assert.equal(await composer(page).inputValue(), "Startup QA draft");
-        clock("composerMs");
-      });
+    const retainedDraft = "Startup QA draft";
+    const preview = page.locator('[data-slot="startup-chat"]');
+    const draftReady = (async () => {
+      if (scenario === "slow-navigation") {
+        await preview.waitFor(readyTimeout);
+        assert.equal(
+          await preview.getByRole("button", { name: "Send prompt" }).count(),
+          0,
+        );
+      }
+      await composer(page).fill(retainedDraft, readyTimeout);
+      assert.equal(await composer(page).inputValue(), retainedDraft);
+      clock("composerMs");
+    })();
+    const incoming = "Message received while restoring the workspace";
+    const incomingReady =
+      scenario === "slow-navigation" && verifyInteraction
+        ? draftReady.then(async () => {
+            await page.evaluate(
+              ({ chatId, message }) =>
+                window.__qaProjectStartup.append(chatId, message),
+              { chatId: seeded.chatId, message: incoming },
+            );
+            await preview
+              .getByText(incoming, { exact: true })
+              .waitFor(readyTimeout);
+            clock("incomingMessageMs");
+            if (messageCount > 150) {
+              await preview
+                .locator("[data-slot=startup-chat-messages]")
+                .evaluate((element) => {
+                  element.scrollTop = 0;
+                });
+              await preview
+                .getByText(/^Retained fixture message 1 history /)
+                .waitFor(readyTimeout);
+              clock("olderMessagesMs");
+            }
+          })
+        : undefined;
     await Promise.all([
       projectButton(page)
         .filter({ hasText: startupProject })
@@ -407,6 +450,7 @@ async function measure(
         .then(() => clock("projectMs")),
       transcriptReady,
       draftReady,
+      incomingReady,
       (async () => {
         if (scenario === "slow-navigation") {
           await sidebarTab(page, "Chats").click();
@@ -422,7 +466,7 @@ async function measure(
             "The first chat row should appear before settings and layout are released",
           );
         }
-        if (scenario !== "offline") {
+        if (!startsOffline) {
           if (
             (await sidebarTab(page, "Files").getAttribute("aria-selected")) !==
             "true"
@@ -440,6 +484,16 @@ async function measure(
       })(),
     ]);
     clock("usableMs");
+    if (scenario === "slow-navigation") {
+      await preview.waitFor({ state: "hidden", ...readyTimeout });
+      assert.equal(
+        await composer(page).inputValue(readyTimeout),
+        retainedDraft,
+      );
+      if (incomingReady)
+        await page.getByText(incoming, { exact: true }).waitFor(readyTimeout);
+      clock("draftHandoffMs");
+    }
     record.marks = await page.evaluate(() =>
       Object.fromEntries(
         performance
@@ -449,26 +503,84 @@ async function measure(
       ),
     );
     if (model && verifyInteraction) {
+      if (testingReconnect) {
+        const offlineNotice = page.getByText(
+          "Worker is offline. You can keep drafting.",
+          { exact: true },
+        );
+        await offlineNotice.waitFor(readyTimeout);
+        await fixture.inject({ type: "restart", process: "worker" });
+        await page.waitForFunction(
+          async (id) =>
+            (await window.__qaProjectStartup.startupWorkers()).some(
+              ({ workerId, online }) => workerId === id && online,
+            ),
+          fixture.workerId,
+          { polling: 300, ...readyTimeout },
+        );
+        clock("workerReconnectedMs");
+        await offlineNotice.waitFor({ state: "hidden", ...readyTimeout });
+        clock("composerReconnectedMs");
+      }
       const answer = "The local startup fixture accepted the first prompt.";
-      const reply = model.reply({ text: answer });
+      const reply = model.reply({ text: answer, hold: testingReconnect });
       await button(page, "Send prompt").click();
-      await page.waitForFunction(
-        () =>
-          performance.getEntriesByName(
+      const sendOutcome = await page.waitForFunction(
+        () => {
+          const toast = Array.from(
+            document.querySelectorAll("[data-sonner-toast], [role='alert']"),
+          ).find((element) =>
+            element.textContent.includes("Chat action failed"),
+          );
+          if (toast) return { failure: toast.textContent };
+          return performance.getEntriesByName(
             "cantrip.chat.first-send-accepted",
             "mark",
-          ).length > 0,
+          ).length > 0
+            ? { accepted: true }
+            : false;
+        },
         undefined,
         readyTimeout,
       );
+      const sent = await sendOutcome.jsonValue();
+      assert.ok(sent.accepted, sent.failure);
       clock("firstSendMs");
+      if (testingReconnect) {
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector("textarea[aria-autocomplete=list]")
+              ?.closest("form")
+              ?.getAttribute("aria-busy") === "false",
+          undefined,
+          readyTimeout,
+        );
+        await chatRow(page, startupChats[1]).click();
+        await page
+          .getByText(secondChatMessage, { exact: true })
+          .waitFor(readyTimeout);
+        reply.release();
+        const unread = chatRow(page, startupChats[0]).getByLabel(
+          "Agent turn finished; open to dismiss",
+        );
+        await unread.waitFor(readyTimeout);
+        await chatRow(page, startupChats[0]).click();
+        await unread.waitFor({ state: "hidden", ...readyTimeout });
+        clock("unreadCompletionAcknowledgedMs");
+      }
       await page.getByText(answer, { exact: true }).waitFor(readyTimeout);
       assert.ok(reply.request.completed);
     } else {
       await composer(page).fill("");
     }
-    if (verifyInteraction) {
+    if (verifyInteraction && !startsOffline) {
+      if (scenario === "slow-navigation")
+        await page.unrouteAll({ behavior: "wait" });
       await chatRow(page, startupChats[1]).click();
+      await page
+        .getByText(secondChatMessage, { exact: true })
+        .waitFor(readyTimeout);
       await sidebarTab(page, "Files").click();
       await page.getByText(startupFile, { exact: true }).first().click();
       await page
@@ -485,6 +597,14 @@ async function measure(
   } finally {
     page.off("request", observeRequest);
     captureTraffic(record, start);
+    if (testingReconnect)
+      record.recoveryResponses = observations
+        .filter(
+          ({ requestedAt, path, status }) =>
+            requestedAt >= start + record.usableMs &&
+            (path.endsWith("/turns") || status >= 400),
+        )
+        .map(({ status, method, path }) => ({ status, method, path }));
     record.unrelatedWorktreeRequests = unrelatedRequests;
     records.push(record);
     await save();
@@ -542,7 +662,7 @@ try {
       scenario === "cold-cache" ? await context.newCDPSession(page) : null;
     if (cdp)
       await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
-    if (scenario === "offline") await fixture.inject({ type: "stop-worker" });
+    if (startsOffline) await fixture.inject({ type: "stop-worker" });
     if (scenario === "slow-unrelated") {
       await page.route("**/api/projects/*/worktrees*", async (route) => {
         const id = new URL(route.request().url()).pathname.split("/")[3];

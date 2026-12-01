@@ -133,7 +133,11 @@ import {
   chatResourceRefreshIntervalMs,
   chatTranscriptNeedsFastRefresh,
 } from "@/lib/chat-resource-refresh";
-import { scopedChatComposerDraftPersistence } from "@/lib/chat-composer-draft-persistence";
+import {
+  chatComposerDraftQueryKey,
+  scopedChatComposerDraftPersistence,
+  startupChatDraftQueryKey,
+} from "@/lib/chat-composer-draft-persistence";
 import { scheduleWhenIdle } from "@/lib/chat-message-history";
 import {
   inferenceProgressHistoryQueryKey,
@@ -245,12 +249,13 @@ export function useChatTranscriptController({
     [capabilities.context, capabilities.council, chat.id, projectId],
   );
   const composerDraftQueryKey = useMemo(
-    () => ["chat-composer-draft", chat.id] as const,
+    () => chatComposerDraftQueryKey(chat.id),
     [chat.id],
   );
   const initialComposerDraftRef = useRef<{
     cached: boolean;
     draft: ChatComposerDraft | null;
+    startupText: string | undefined;
   } | null>(null);
   if (!initialComposerDraftRef.current) {
     const cached = queryClient.getQueryData<ChatComposerDraft | null>(
@@ -259,6 +264,9 @@ export function useChatTranscriptController({
     initialComposerDraftRef.current = {
       cached: cached !== undefined,
       draft: cached ?? null,
+      startupText: queryClient.getQueryData<string>(
+        startupChatDraftQueryKey(chat.id),
+      ),
     };
   }
   const initialComposerDraft = initialComposerDraftRef.current;
@@ -280,7 +288,9 @@ export function useChatTranscriptController({
     chat.status,
     chatResourcesLive,
   );
-  const [draft, setDraft] = useState(initialComposerDraft.draft?.text ?? "");
+  const [draft, setDraft] = useState(
+    initialComposerDraft.startupText ?? initialComposerDraft.draft?.text ?? "",
+  );
   const [composerMode, setComposerMode] = useState<ChatTurnMode>(
     capabilities.modes === "default-only"
       ? "default"
@@ -580,6 +590,7 @@ export function useChatTranscriptController({
     chat,
     fallbackModelId,
   );
+  const [modelInventoryRequested, setModelInventoryRequested] = useState(false);
   const nativeModelSettings = useNativeModelSettings({
     chatId: chat.id,
     enabled: capabilities.linkedConsole,
@@ -587,6 +598,7 @@ export function useChatTranscriptController({
     projectId: chat.projectId,
     placementId: chat.activeWorktreeId ?? chat.activeScratchRootId,
     contextKind: chat.contextKind ?? "project",
+    loadInventory: modelInventoryRequested,
   });
   const effectiveComposerMode =
     nativeModelSettings.binding && !editingPrompt && composerMode !== "goal"
@@ -597,6 +609,7 @@ export function useChatTranscriptController({
   const activeChatWorker = workers.data?.find(
     ({ workerId }) => workerId === chat.activeWorkerId,
   );
+  const chatWorkerOffline = activeChatWorker?.online === false;
   const providerResetWorkerId =
     workers.data?.find(({ online }) => online)?.workerId ?? null;
   const chatGptAvailableResetCredits = useChatGptAvailableResetCredits({
@@ -832,7 +845,7 @@ export function useChatTranscriptController({
   useQuery({
     enabled: shouldSyncChatWithExternalConsole(
       capabilities.context,
-      syncEnabled && !transferLocked,
+      syncEnabled && !transferLocked && !chatWorkerOffline,
     ),
     queryFn: async () => {
       const result = await syncChat(chat.id);
@@ -929,7 +942,7 @@ export function useChatTranscriptController({
     if (!composerDraftEditedRef.current) {
       composerDraftPersistence.markPersisted(restored);
       if (restored) {
-        setDraft(restored.text);
+        setDraft(initialComposerDraft.startupText ?? restored.text);
         setDraftAttachments(
           restoreComposerDraftAttachments(
             chat.id,
@@ -951,6 +964,7 @@ export function useChatTranscriptController({
     composerDraftState.data,
     composerDraftState.isSuccess,
     capabilities.modes,
+    initialComposerDraft.startupText,
   ]);
 
   const stagePersistedComposerDraft = useCallback(
@@ -958,8 +972,12 @@ export function useChatTranscriptController({
       void queryClient.cancelQueries({ queryKey: composerDraftQueryKey });
       queryClient.setQueryData(composerDraftQueryKey, nextDraft);
       composerDraftPersistence.schedule(nextDraft);
+      queryClient.removeQueries({
+        queryKey: startupChatDraftQueryKey(chat.id),
+        exact: true,
+      });
     },
-    [composerDraftPersistence, composerDraftQueryKey, queryClient],
+    [chat.id, composerDraftPersistence, composerDraftQueryKey, queryClient],
   );
 
   useEffect(() => {
@@ -1342,9 +1360,21 @@ export function useChatTranscriptController({
         projectId: chat.projectId,
         subsystem: "chat",
       });
-      const worker = workers.data?.find(
+      let worker = workers.data?.find(
         ({ workerId }) => workerId === chat.activeWorkerId,
       );
+      // An offline catalog entry can outlive a reconnect. Resolve current
+      // authority before taking the encryption admission decision.
+      if (!capabilities.council && chat.activeWorkerId && !worker?.online) {
+        const available = await queryClient.fetchQuery({
+          queryKey: ["workers"],
+          queryFn: getWorkers,
+          staleTime: 0,
+        });
+        worker = available.find(
+          ({ workerId }) => workerId === chat.activeWorkerId,
+        );
+      }
       if (!capabilities.council || worker?.online) {
         await ensureChatWorkerEncryption({ worker });
       }
@@ -1847,6 +1877,9 @@ export function useChatTranscriptController({
     dismissMenu: () => setSlashMenuDismissed(true),
     notice: setCommandNotice,
   });
+  useEffect(() => {
+    if (settingsPicker === "model") setModelInventoryRequested(true);
+  }, [settingsPicker]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -2090,6 +2123,8 @@ export function useChatTranscriptController({
     };
   } else if (commandNotice) {
     composerNotice = { message: commandNotice };
+  } else if (chatWorkerOffline && !capabilities.council) {
+    composerNotice = { message: "Worker is offline. You can keep drafting." };
   }
   return {
     transferLocked,

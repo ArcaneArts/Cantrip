@@ -19,15 +19,16 @@ export const MessageContent = memo(function MessageContent({
 }: {
   buttonTooltips?: boolean;
   message: Pick<ChatMessage, "chatId" | "id" | "worktreeId" | "content">;
-  onOpenFile(path: string, worktreeId?: string | null): void;
+  onOpenFile?(path: string, worktreeId?: string | null): void;
   trackGlobalKey?: boolean;
 }) {
   const [viewingAttachment, setViewingAttachment] =
     useState<ChatAttachmentSummary | null>(null);
   const openMessageFile = useCallback(
-    (path: string) => onOpenFile(path, message.worktreeId),
+    (path: string) => onOpenFile?.(path, message.worktreeId),
     [onOpenFile, message.worktreeId],
   );
+  const openFile = onOpenFile ? openMessageFile : undefined;
   return (
     <>
       <div
@@ -44,7 +45,7 @@ export const MessageContent = memo(function MessageContent({
               <div key={"text:" + index} className="space-y-2">
                 <AutomationRunLink source={item.automation} />
                 {item.automation.targetKind === "project" ? (
-                  <Markdown onOpenFile={openMessageFile}>{item.text}</Markdown>
+                  <Markdown onOpenFile={openFile}>{item.text}</Markdown>
                 ) : null}
               </div>
             ) : item.councilPeerMessage ? (
@@ -55,10 +56,10 @@ export const MessageContent = memo(function MessageContent({
               />
             ) : item.phase === "commentary" ? (
               <div key={"text:" + index} className="text-muted-foreground">
-                <Markdown onOpenFile={openMessageFile}>{item.text}</Markdown>
+                <Markdown onOpenFile={openFile}>{item.text}</Markdown>
               </div>
             ) : (
-              <Markdown key={"text:" + index} onOpenFile={openMessageFile}>
+              <Markdown key={"text:" + index} onOpenFile={openFile}>
                 {item.text}
               </Markdown>
             )

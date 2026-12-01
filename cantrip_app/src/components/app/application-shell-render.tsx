@@ -1,4 +1,5 @@
 import { AgentPanelActions } from "@/components/chat/agent-panel-actions";
+import { StartupChat } from "@/components/chat/startup-chat";
 import { WorkspaceRecoveryBanner } from "./workspace-recovery-banner";
 import type { ChatSummary, TerminalSummary } from "@cantrip/protocol";
 import { DEFAULT_ELITE_REVEAL_CONFIG } from "@cantrip/glitch";
@@ -64,6 +65,20 @@ function ShellContent({
     showServerAdmin,
     showSettings,
   });
+  const startupChat: ChatSummary | null | undefined = bindings.startupChat;
+  const restoreChat =
+    appMode === "ide" &&
+    !isPopout &&
+    !mobileProjectSelectorOpen &&
+    !showArchivedStandaloneChats &&
+    !showImporter &&
+    !showProjectSettings &&
+    !showServerAdmin &&
+    !showSettings &&
+    bindings.workspaceConnection?.loading &&
+    startupChat?.projectId === selectedProject?.id
+      ? startupChat
+      : null;
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <ShellHeader bindings={bindings} />
@@ -83,7 +98,9 @@ function ShellContent({
           )}
         />
       ) : null}
-      {desktopProjectFrame ? (
+      {restoreChat ? (
+        <StartupChat key={restoreChat.id} chat={restoreChat} />
+      ) : desktopProjectFrame ? (
         <ProjectWorkspaceFrame bindings={bindings} docked={docked} />
       ) : (
         <>

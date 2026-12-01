@@ -136,6 +136,7 @@ async fn project_list(
     Extension(context): Extension<Arc<Context>>,
     Path(project): Path<String>,
     route: MatchedPath,
+    request: Request,
 ) -> Response {
     let owner = &context
         .principal
@@ -146,6 +147,11 @@ async fn project_list(
     let repository = Repository::new(service.repository.database.clone());
     let result = if route.as_str().ends_with("/archived-chats") {
         repository.list_archived_project(owner, &project).await
+    } else if let Some(chat) = super::account::query(request.uri())["chatId"].as_str() {
+        repository
+            .project_chat(owner, &project, chat)
+            .await
+            .map(|chat| chat.into_iter().collect())
     } else {
         repository.list_project(owner, &project).await
     };

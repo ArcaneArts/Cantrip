@@ -29,12 +29,8 @@ import {
 import { getProjectWorkspaces } from "@/lib/workspace-encryption";
 import { useAlertWorkerEncryption } from "@/lib/alert-worker-encryption";
 import { activeConversationCatalogOptions } from "@/lib/active-conversation-catalog";
-import { getMessagePage } from "@/lib/api/chats";
+import { getMessagePage, getProjectChat } from "@/lib/api/chats";
 import { chatMessagePagesQueryKey } from "@/lib/chat-message-history";
-import {
-  clientSessionIdentityMatches,
-  getClientSessionIdentitySnapshot,
-} from "@/lib/client-session";
 import { readStartupProjectChat } from "@/lib/startup-destination";
 
 export function useApplicationInventory({
@@ -131,30 +127,41 @@ export function useProjectInventory({
     retry: false,
   });
   const startupEntryId = startupProject.data?.id;
+  const startupChatId = startupEntryId
+    ? readStartupProjectChat(startupEntryId)
+    : null;
+  const startupChat = useQuery({
+    enabled: Boolean(startupEntryId && startupChatId),
+    queryKey: ["chats", startupEntryId, "detail", startupChatId],
+    queryFn: async () => {
+      if (!startupEntryId || !startupChatId) return null;
+      const catalog = await queryClient
+        .fetchInfiniteQuery(activeConversationCatalogOptions(startupEntryId))
+        .catch(() => undefined);
+      for (const page of catalog?.pages ?? []) {
+        if (page.state !== "active") continue;
+        const chat = page.items.find(({ id }) => id === startupChatId);
+        if (chat) return chat;
+      }
+      return getProjectChat(startupEntryId, startupChatId);
+    },
+    retry: false,
+  });
   useEffect(() => {
-    if (!startupEntryId) return;
-    const identity = getClientSessionIdentitySnapshot();
-    if (!identity) return;
-    const chatId = readStartupProjectChat(startupEntryId);
-    let current = true;
-    void queryClient
-      .ensureInfiniteQueryData(activeConversationCatalogOptions(startupEntryId))
-      .then(({ pages }) => {
-        if (!current || !clientSessionIdentityMatches(identity) || !chatId)
-          return;
-        if (!pages.some(({ items }) => items.some(({ id }) => id === chatId)))
-          return;
-        return queryClient.prefetchQuery({
-          queryKey: chatMessagePagesQueryKey(chatId),
-          queryFn: ({ signal }) => getMessagePage(chatId, { signal }),
-          staleTime: 3_000,
-        });
-      })
-      .catch(() => undefined);
-    return () => {
-      current = false;
-    };
-  }, [queryClient, startupEntryId]);
+    if (startupEntryId && !startupChatId)
+      void queryClient.prefetchInfiniteQuery(
+        activeConversationCatalogOptions(startupEntryId),
+      );
+  }, [queryClient, startupChatId, startupEntryId]);
+  const verifiedChatId = startupChat.data?.id;
+  useEffect(() => {
+    if (verifiedChatId)
+      void queryClient.prefetchQuery({
+        queryKey: chatMessagePagesQueryKey(verifiedChatId),
+        queryFn: ({ signal }) => getMessagePage(verifiedChatId, { signal }),
+        staleTime: 3_000,
+      });
+  }, [queryClient, verifiedChatId]);
   const projects = useQuery({
     queryFn: getProjectCatalog,
     queryKey: ["projects"],
@@ -285,6 +292,7 @@ export function useProjectInventory({
     projects,
     projectWorkspaces,
     selectedProject,
+    startupChat: startupChat.data,
     startupProject,
     selectedStandaloneChat,
     standaloneChatCreationAvailable:
