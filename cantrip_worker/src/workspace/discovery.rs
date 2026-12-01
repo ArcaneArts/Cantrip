@@ -1,12 +1,15 @@
 use super::{ProcessError, Scope, classify_origin, error, paths, string};
 use anyhow::{Result, anyhow};
 use cantrip_wire::{JsString, Value, value::json};
+use futures::stream::{FuturesOrdered, StreamExt};
 use icu_collator::{Collator, options::CollatorOptions};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     time::Instant,
 };
+
+const PARALLEL_INSPECTIONS: usize = 6;
 
 #[derive(Clone)]
 pub struct Limits {
@@ -184,6 +187,46 @@ impl Counts {
     fn progress(&self, candidates: usize) -> Value {
         json!({"counts":json!({"candidates":candidates,"collapsedRepositories":self.collapsed,"rejectedRepositories":self.rejected,"scannedDirectories":self.directories,"scannedEntries":self.entries,"skippedSymlinks":self.symlinks,"unreadableDirectories":self.unreadable}),"diagnosticCode":if self.truncated{json!("scan-truncated")}else{Value::Null},"truncated":self.truncated})
     }
+
+    fn record_inspection(
+        &mut self,
+        result: Result<Option<Value>>,
+        candidates: &mut Vec<Value>,
+        fingerprint_index: &mut HashMap<String, usize>,
+        inspection: &Inspection<'_>,
+    ) -> bool {
+        match result {
+            Ok(Some(candidate)) => {
+                if candidate["classification"] == "unsupported" {
+                    self.rejected += 1;
+                }
+                let fingerprint = candidate["repositoryFingerprint"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                if let Some(&index) = fingerprint_index.get(&fingerprint) {
+                    self.collapsed += 1;
+                    if candidates[index]["classification"] == "unsupported"
+                        && candidate["classification"] != "unsupported"
+                    {
+                        candidates[index] = candidate;
+                    }
+                } else if candidates.len() as f64 >= inspection.limits.max_candidates {
+                    self.truncated = true;
+                    return false;
+                } else {
+                    fingerprint_index.insert(fingerprint, candidates.len());
+                    candidates.push(candidate);
+                }
+            }
+            Ok(None) | Err(_) => self.rejected += 1,
+        }
+        if inspection.remaining() <= 0. {
+            self.truncated = true;
+            return false;
+        }
+        true
+    }
 }
 struct Entry {
     name: JsString,
@@ -240,6 +283,13 @@ pub async fn discover(
         scope,
         started: Instant::now(),
     };
+    // Bounded scans keep the traversal cutoff at the same candidate and time.
+    let parallelism = if limits.max_candidates.is_finite() || limits.duration_ms.is_finite() {
+        1
+    } else {
+        PARALLEL_INSPECTIONS
+    };
+    let mut pending_inspections = FuturesOrdered::new();
     let locale: icu_locale_core::Locale = cantrip_wire::environment::locale()
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| "en-US".parse().unwrap());
@@ -261,7 +311,9 @@ pub async fn discover(
         };
     }
     'scan: while queue_index < queue.len() {
-        scope.check()?;
+        if scope.check().is_err() {
+            break;
+        }
         if inspection.remaining() <= 0. {
             counts.truncated = true;
             break;
@@ -294,43 +346,18 @@ pub async fn discover(
                 counts.symlinks += 1;
                 counts.rejected += 1;
             } else if marker.is_some_and(|e| e.directory || e.file) || possible_bare {
-                match inspection.inspect(&directory, &root).await {
-                    Ok(None) => counts.rejected += 1,
-                    Ok(Some(candidate)) => {
-                        if candidate["classification"] == "unsupported" {
-                            counts.rejected += 1;
-                        }
-                        let fingerprint = candidate["repositoryFingerprint"]
-                            .as_str()
-                            .unwrap()
-                            .to_owned();
-                        if let Some(&index) = fingerprint_index.get(&fingerprint) {
-                            counts.collapsed += 1;
-                            if candidates[index]["classification"] == "unsupported"
-                                && candidate["classification"] != "unsupported"
-                            {
-                                candidates[index] = candidate;
-                            }
-                        } else if candidates.len() as f64 >= limits.max_candidates {
-                            counts.truncated = true;
-                            break 'scan;
-                        } else {
-                            fingerprint_index.insert(fingerprint, candidates.len());
-                            candidates.push(candidate);
-                        }
-                        if inspection.remaining() <= 0. {
-                            counts.truncated = true;
-                            break 'scan;
-                        }
-                    }
-                    Err(_) => {
-                        scope.check()?;
-                        counts.rejected += 1;
-                        if inspection.remaining() <= 0. {
-                            counts.truncated = true;
-                            break 'scan;
-                        }
-                    }
+                let (inspection, root) = (&inspection, &root);
+                pending_inspections
+                    .push_back(async move { inspection.inspect(&directory, root).await });
+                if pending_inspections.len() == parallelism
+                    && !counts.record_inspection(
+                        pending_inspections.next().await.unwrap(),
+                        &mut candidates,
+                        &mut fingerprint_index,
+                        inspection,
+                    )
+                {
+                    break 'scan;
                 }
             } else {
                 counts.rejected += 1;
@@ -339,7 +366,9 @@ pub async fn discover(
             continue;
         }
         for entry in entries {
-            scope.check()?;
+            if scope.check().is_err() {
+                break 'scan;
+            }
             counts.entries += 1;
             if counts.entries as f64 > limits.max_entries {
                 counts.truncated = true;
@@ -381,6 +410,14 @@ pub async fn discover(
         }
         progress!();
     }
+    // Pending subprocesses observe the stop signal and reap their children.
+    while let Some(result) = pending_inspections.next().await {
+        if !counts.record_inspection(result, &mut candidates, &mut fingerprint_index, &inspection) {
+            break;
+        }
+        progress!();
+    }
+    scope.check()?;
     candidates.sort_by(|a, b| {
         collator.compare_utf16_icu4c(
             a["relativePath"].as_js_string().unwrap().units(),

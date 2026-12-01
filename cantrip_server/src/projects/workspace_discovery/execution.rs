@@ -12,12 +12,12 @@ impl DiscoveryService {
     pub(super) async fn execute(self: &Arc<Self>, claimed: &Value, import: bool) -> Result<()> {
         let owner = text(&claimed["ownerId"])?;
         if import {
-            if let Some(snapshot) = self
+            if let Some(job) = self
                 .repository
-                .snapshot(&owner, &text(&claimed["workspaceId"])?)
+                .import_progress_job(&owner, &text(&claimed["workspaceId"])?)
                 .await?
             {
-                self.publish(&owner, &snapshot["job"], None);
+                self.publish(&owner, &job, None);
             }
         } else {
             self.publish(&owner, &claimed["job"], None);

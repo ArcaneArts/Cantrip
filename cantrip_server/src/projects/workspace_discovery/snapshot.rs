@@ -1,12 +1,25 @@
 use super::*;
 use std::collections::HashMap;
 impl DiscoveryRepository {
-    pub async fn snapshot(&self, owner: &str, workspace: &str) -> Result<Option<Value>> {
+    async fn job_row(&self, owner: &str, workspace: &str) -> Result<Option<Value>> {
         let rows=self.database.query("SELECT to_jsonb(j)::text FROM workspace_repository_discovery_jobs j WHERE owner_id=$1 AND workspace_id=$2 LIMIT 1", &[&owner,&workspace]).await?;
-        let Some(row) = rows.first() else {
+        rows.first().map(raw).transpose()
+    }
+    pub(super) async fn import_progress_job(
+        &self,
+        owner: &str,
+        workspace: &str,
+    ) -> Result<Option<Value>> {
+        self.job_row(owner, workspace)
+            .await?
+            .as_ref()
+            .map(job)
+            .transpose()
+    }
+    pub async fn snapshot(&self, owner: &str, workspace: &str) -> Result<Option<Value>> {
+        let Some(job_row) = self.job_row(owner, workspace).await? else {
             return Ok(None);
         };
-        let job_row = raw(row)?;
         let candidates=self.database.query("SELECT to_jsonb(c)::text FROM workspace_repository_candidates c WHERE owner_id=$1 AND workspace_id=$2 ORDER BY created_at ASC", &[&owner,&workspace]).await?.iter().map(raw).collect::<Result<Vec<_>>>()?;
         let fingerprints = json!(
             candidates

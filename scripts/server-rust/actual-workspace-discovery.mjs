@@ -100,14 +100,13 @@ export async function actualWorkspaceDiscovery({
       "existing encrypted browser attaches an actual private root and the full worker discovers its local Git checkout through opaque routing handles",
     );
     const prepared = await page.evaluate(
-      ({ candidateId, workerId }) =>
+      (candidateId) =>
         window.folderCrypto.prepareWorkspaceRepositoryImport({
           candidateId,
-          workerId,
           name: "Private discovered repository 🌌",
-          repository: null,
+          repositoryId: null,
         }),
-      { candidateId: candidate.id, workerId },
+      candidate.id,
     );
     await discoveries("startWorkspaceRepositoryImports", [
       workspace.id,
