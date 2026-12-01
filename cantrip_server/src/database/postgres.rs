@@ -212,7 +212,7 @@ impl Postgres {
         let admission = self.admission.clone().read_owned().await;
         ensure!(!self.closing.load(Ordering::Acquire), "database is closed");
         Ok(Lease {
-            object: Some(self.pool.get().await?),
+            object: Some(crate::operations::request_timing::database(self.pool.get()).await?),
             factory: self.factory.clone(),
             reusable: false,
             admission: Some(admission),

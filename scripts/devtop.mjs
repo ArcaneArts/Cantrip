@@ -24,6 +24,21 @@ import { cantripCliBinaryPath } from "./cantrip-cli/build.mjs";
 import { developmentWorkerEnvironment } from "./cantrip-cua/development-launch.mjs";
 import { buildRustWorker } from "./worker-rust/cargo.mjs";
 
+const startupTimings = process.env.CANTRIP_DEV_STARTUP_TIMINGS === "1";
+const startedAt = performance.now();
+function reportStartup(stage, start = startedAt) {
+  if (startupTimings)
+    console.log(
+      "CANTRIP_STARTUP " +
+        JSON.stringify({
+          stage,
+          elapsedMs: Math.round(performance.now() - startedAt),
+          durationMs: Math.round(performance.now() - start),
+        }),
+    );
+}
+reportStartup("devtop.entry");
+
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -146,13 +161,17 @@ state = createDevtopState(repositoryRoot, repositoryCommonDirectory);
 await writeDevtopState(stateFile, state);
 
 try {
+  const prepareStarted = performance.now();
   let exitCode = await runPnpm(["run", "dev:prepare"]);
+  reportStartup("devtop.prepare", prepareStarted);
   if (exitCode !== 0 || shuttingDown) {
     process.exitCode = exitCode;
   } else {
+    const workerStarted = performance.now();
     process.env.CANTRIP_DEV_WORKER_BIN ??= await buildRustWorker({
       signal: workerBuild.signal,
     });
+    reportStartup("devtop.worker-artifact", workerStarted);
     process.env.CANTRIP_CLI_BIN ??= cantripCliBinaryPath(repositoryRoot);
     exitCode = await runStage(process.execPath, [
       path.join(repositoryRoot, "scripts", "prepare-dev-logs.mjs"),
@@ -169,6 +188,7 @@ try {
       // Tauri build uses src-tauri/target and may be compiled for
       // tauri://localhost, so reusing that binary would still change the
       // WebView origin used by the legacy migration reader.
+      reportStartup("devtop.launch-services");
       process.exitCode = await runPnpm([
         "exec",
         "concurrently",

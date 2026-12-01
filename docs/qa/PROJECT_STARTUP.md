@@ -1,0 +1,26 @@
+# Measure startup into a project chat
+
+Build the workspace packages, Rust server, and Rust worker from the checkout under test. Pass the executables reported by the builds. Install the Playwright Chromium used by the repository.
+
+```sh
+node scripts/qa/project-startup-browser.mjs \
+  --server "$CANTRIP_BENCH_SERVER" --worker "$CANTRIP_BENCH_WORKER" \
+  --output /tmp/cantrip-startup-browser.json
+```
+
+Add `--native` on macOS to measure a new Tauri process with a hidden WKWebView. The fixture builds the desktop app once, seeds a disposable local account, imports its recovery file, and reopens the saved project in further processes. The benchmark checks that the fixture app stays in the background. The native development binary loads compiled frontend assets from the fixture's loopback origin. The browser run measures a headless Chromium reload.
+
+Pass `--codex` and `--cli` with local executable paths to measure the first accepted prompt in the final sample. The normal Cantrip worker and Codex runtime send that prompt to a disposable loopback model endpoint, and the harness checks the reply in the chat. This uses no subscription account.
+
+The default fixture contains eight projects, a 140-message encrypted transcript, and 1,100 uncommitted changes in an unrelated checkout. Use the same `--projects`, `--messages`, `--changes`, and `--samples` values when comparing changes. The default is 20 samples, with 4.5 seconds between launches to limit load from the benchmark itself. Use `--interval-ms 0` for back-to-back launch stress. The final connected sample opens another chat and a repository file.
+
+Use `--scenario restarted` to restart the same fixture server before each measured launch. The report includes the server restart time and begins measuring the next startup after the bootstrap route responds. Chromium also supports `cold-cache`, `slow-unrelated`, and `offline`. The cold-cache case bypasses the HTTP cache and retains the account keys and saved layout. The slow case delays worktree reads for unrelated projects by two seconds. The offline case stops the fixture worker and measures restored chat and drafting.
+
+## Read the report
+
+- `usableMs` ends when the selected project, saved transcript, draft input, and real sidebar rows have been exercised. Files and Chats use separate sidebar tabs. The harness switches between them as part of the measurement.
+- `firstFileMs`, `firstChatMs`, `transcriptMs`, `composerMs`, `freshMessagesMs`, and `firstSendMs` show when each operation completed. The first-send sample starts sending after the other checks pass.
+- Webview marks start at document navigation. Browser frame marks depend on the runtime scheduling animation frames. The native runner's launch times start before spawning the desktop process.
+- API traces include time to finish the response and response body bytes observed at the fixture proxy. Server-Timing values measure database connection acquisition and awaited worker commands inside the request task. Parallel waits can overlap. Detached work has its own logs.
+- The JSON report stores host, fixture, scenario, individual requests and samples, and p50 and p95 estimates. The fixture keeps worker and server logs under the printed `.qa/editor-*` directory.
+- For developer setup timings, set `CANTRIP_DEV_STARTUP_TIMINGS=1` when running `pnpm devtop`. The log records preparation and the handoff to the services. The native benchmark reports its desktop preparation separately.
