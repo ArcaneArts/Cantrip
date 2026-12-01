@@ -22,6 +22,7 @@ import { sendHeartbeat } from "../../tests/reference-node-worker/src/heartbeat.t
 import { discoveryLifecycleCases } from "./discovery-lifecycle-cases.mjs";
 import { discoveryExpiryCases } from "./discovery-expiry-cases.mjs";
 import { discoveryLifetimeCases } from "./discovery-lifetime-cases.mjs";
+import { discoveryParallelImportCases } from "./discovery-parallel-import-cases.mjs";
 import { traceHttpConnections } from "./http-connection-trace.mjs";
 const option = (name) => {
   const i = process.argv.indexOf(name);
@@ -816,6 +817,24 @@ try {
               worker?.close();
               worker = undefined;
               connected = false;
+            },
+          });
+        }
+        if (kind === "rust" && process.argv.includes("--parallel-imports")) {
+          result.parallelImports = await discoveryParallelImportCases({
+            attachedInput,
+            counts,
+            handle,
+            nameProtection: projectLabel,
+            read,
+            setHandler: (handler) => (lifecycleHandler = handler),
+            until,
+            visit: async (label, method, route, options) => {
+              await fixture.observe(label, method, route, {
+                csrf: !!fixture.client().csrf,
+                ...options,
+              });
+              return fixture.records.get(label);
             },
           });
         }

@@ -1,8 +1,10 @@
 import type { WorkspaceRepositoryCandidateSummary } from "@cantrip/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as api from "@/lib/api";
 
 import {
   defaultWorkspaceRepositorySelection,
+  resolveWorkspaceRepositoryCandidates,
   workspaceRepositoryCandidateCanImport,
   workspaceRepositoryCandidateClassificationLabel,
   workspaceRepositoryCandidateDiagnosticLabel,
@@ -46,6 +48,53 @@ function resolved(
 }
 
 describe("workspace repository import review", () => {
+  it("resolves sparse repository metadata in one request per worker batch", async () => {
+    const resolve = vi
+      .spyOn(api, "resolveWorkerRepositoryMetadata")
+      .mockImplementation(async ({ values }) => ({
+        values: Object.fromEntries(
+          Object.entries(values).map(([field, handles]) => [
+            field,
+            (handles as string[]).map((handle) => `${field}:${handle}`),
+          ]),
+        ),
+      }));
+    try {
+      const candidates = Array.from(
+        { length: 18 },
+        (_, index) =>
+          resolved({
+            id: `repo-${index}`,
+            displayHandle: `display-${index}`,
+            workerId: index === 2 ? "worker-two" : "worker-one",
+            originUrlHandle: index === 1 ? "origin" : null,
+            github:
+              index === 1
+                ? { repositoryId: "id", nameWithOwner: "owner", url: "url" }
+                : null,
+          }).candidate,
+      );
+
+      const items = await resolveWorkspaceRepositoryCandidates(candidates);
+      expect(resolve).toHaveBeenCalledTimes(3);
+      expect(items.map((item) => item.displayPath)).toEqual(
+        candidates.map((candidate) => `displayPath:${candidate.displayHandle}`),
+      );
+      expect(items[0]).toMatchObject({ originUrl: null, github: null });
+      expect(items[1]).toMatchObject({
+        originUrl: "originUrl:origin",
+        github: {
+          repositoryId: "repositoryId:id",
+          nameWithOwner: "nameWithOwner:owner",
+          url: "url:url",
+        },
+      });
+      expect(items[3]).toMatchObject({ originUrl: null, github: null });
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
   it("selects all 76 accessible GitHub repositories by default", () => {
     const candidates = Array.from({ length: 76 }, (_, index) => ({
       ...resolved({

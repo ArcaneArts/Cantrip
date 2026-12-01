@@ -45,9 +45,12 @@ export async function resolveWorkerRepositoryMetadata(input: {
   });
 }
 
-function repositoryIdentityBlindIndex(repositoryId: string): string {
-  const session = getClientSession();
-  const snapshot = clientEncryption.getSnapshot();
+export function repositoryIdentityBlindIndex(
+  repositoryId: string,
+  service = clientEncryption,
+  session = getClientSession(),
+): string {
+  const snapshot = service.getSnapshot();
   if (
     !session ||
     snapshot.status !== "ready" ||
@@ -57,7 +60,7 @@ function repositoryIdentityBlindIndex(repositoryId: string): string {
   ) {
     throw new Error("Encryption must be unlocked for this account.");
   }
-  const componentKey = clientEncryption.componentKey({
+  const componentKey = service.componentKey({
     component: "repository-content",
     identity: snapshot.identity,
     keyRevision: snapshot.masterKeyRevision,

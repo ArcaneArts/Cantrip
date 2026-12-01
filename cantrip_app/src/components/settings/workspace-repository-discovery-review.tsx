@@ -92,48 +92,91 @@ export interface ResolvedWorkspaceRepositoryCandidate {
   } | null;
 }
 
-function resolvedString(
-  values: Record<string, string | string[] | null>,
-  key: string,
-): string | null {
-  const value = values[key];
-  return typeof value === "string" ? value : null;
-}
+const repositoryMetadataBatchSize = 16;
 
-export async function resolveWorkspaceRepositoryCandidate(
-  candidate: WorkspaceRepositoryCandidateSummary,
-): Promise<ResolvedWorkspaceRepositoryCandidate> {
-  const github = candidate.github;
-  const values = {
-    displayPath: candidate.displayHandle,
-    ...(candidate.originUrlHandle
-      ? { originUrl: candidate.originUrlHandle }
-      : {}),
-    ...(github
-      ? {
-          repositoryId: github.repositoryId,
-          nameWithOwner: github.nameWithOwner,
-          url: github.url,
-        }
-      : {}),
+async function resolveRepositoryCandidateBatch(
+  candidates: WorkspaceRepositoryCandidateSummary[],
+) {
+  const handles = {
+    displayPath: candidates.map(({ displayHandle }) => displayHandle),
+    originUrl: candidates
+      .map(({ originUrlHandle }) => originUrlHandle)
+      .filter((handle) => handle !== null),
+    repositoryId: candidates.flatMap(({ github }) =>
+      github ? [github.repositoryId] : [],
+    ),
+    nameWithOwner: candidates.flatMap(({ github }) =>
+      github ? [github.nameWithOwner] : [],
+    ),
+    url: candidates.flatMap(({ github }) => (github ? [github.url] : [])),
   };
-  const resolved = await resolveWorkerRepositoryMetadata({
-    scopeId: candidate.workspaceId,
-    workerId: candidate.workerId,
-    values,
+  const first = candidates[0]!;
+  const { values } = await resolveWorkerRepositoryMetadata({
+    scopeId: first.workspaceId,
+    workerId: first.workerId,
+    values: handles,
   });
-  return {
+  const resolved = new Map(
+    Object.entries(handles).map(([field, column]) => {
+      const valuesForField = values[field];
+      return [
+        field,
+        new Map(
+          column.map(
+            (handle, index) =>
+              [
+                handle,
+                Array.isArray(valuesForField)
+                  ? (valuesForField[index] ?? null)
+                  : null,
+              ] as const,
+          ),
+        ),
+      ] as const;
+    }),
+  );
+  const read = (field: keyof typeof handles, handle: string | null) =>
+    handle === null ? null : (resolved.get(field)?.get(handle) ?? null);
+
+  return candidates.map((candidate): ResolvedWorkspaceRepositoryCandidate => ({
     candidate,
-    displayPath: resolvedString(resolved.values, "displayPath"),
-    originUrl: resolvedString(resolved.values, "originUrl"),
-    github: github
+    displayPath: read("displayPath", candidate.displayHandle),
+    originUrl: read("originUrl", candidate.originUrlHandle),
+    github: candidate.github
       ? {
-          repositoryId: resolvedString(resolved.values, "repositoryId"),
-          nameWithOwner: resolvedString(resolved.values, "nameWithOwner"),
-          url: resolvedString(resolved.values, "url"),
+          repositoryId: read("repositoryId", candidate.github.repositoryId),
+          nameWithOwner: read("nameWithOwner", candidate.github.nameWithOwner),
+          url: read("url", candidate.github.url),
         }
       : null,
-  };
+  }));
+}
+
+export async function resolveWorkspaceRepositoryCandidates(
+  candidates: WorkspaceRepositoryCandidateSummary[],
+): Promise<ResolvedWorkspaceRepositoryCandidate[]> {
+  const byWorker = new Map<string, WorkspaceRepositoryCandidateSummary[]>();
+  for (const candidate of candidates) {
+    const group = byWorker.get(candidate.workerId) ?? [];
+    group.push(candidate);
+    byWorker.set(candidate.workerId, group);
+  }
+  const batches = [...byWorker.values()].flatMap((group) =>
+    Array.from(
+      { length: Math.ceil(group.length / repositoryMetadataBatchSize) },
+      (_, index) =>
+        group.slice(
+          index * repositoryMetadataBatchSize,
+          (index + 1) * repositoryMetadataBatchSize,
+        ),
+    ),
+  );
+  const resolved = new Map(
+    (await Promise.all(batches.map(resolveRepositoryCandidateBatch)))
+      .flat()
+      .map((item) => [item.candidate.id, item]),
+  );
+  return candidates.map((candidate) => resolved.get(candidate.id)!);
 }
 
 export function workspaceRepositoryCandidateClassificationLabel(
@@ -429,10 +472,7 @@ export function WorkspaceRepositoryDiscoveryReview({
       workerOnline &&
       snapshot?.job.state === "succeeded" &&
       snapshot.candidates.length > 0,
-    queryFn: () =>
-      Promise.all(
-        snapshot!.candidates.map(resolveWorkspaceRepositoryCandidate),
-      ),
+    queryFn: () => resolveWorkspaceRepositoryCandidates(snapshot!.candidates),
     queryKey: metadataKey,
     retry: false,
     staleTime: Infinity,
@@ -528,8 +568,9 @@ export function WorkspaceRepositoryDiscoveryReview({
           prepareWorkspaceRepositoryImport({
             candidateId: resolved.candidate.id,
             name: workspaceRepositoryCandidateName(resolved),
-            repository: workspaceRepositoryCandidateGithub(resolved),
-            workerId: resolved.candidate.workerId,
+            repositoryId:
+              workspaceRepositoryCandidateGithub(resolved)?.repositoryId ??
+              null,
           }),
         ),
       );

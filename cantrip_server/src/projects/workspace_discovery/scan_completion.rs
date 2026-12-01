@@ -62,7 +62,7 @@ impl DiscoveryRepository {
                         && s.units().iter().all(|u| matches!(*u,48..=57|97..=102))),
                 DiscoveryError::Invariant("Repository discovery fingerprint is invalid.")
             );
-            candidates.push(json!({"classification":class,"diagnosticCode":diagnostic,"displayHandle":display,"originUrlHandle":origin,"github":github,"pathHandle":path,"repositoryFingerprint":item["repositoryFingerprint"]}));
+            candidates.push(json!({"id":uuid::Uuid::new_v4().to_string(),"classification":class,"diagnosticCode":diagnostic,"displayHandle":display,"originUrlHandle":origin,"github":github,"pathHandle":path,"repositoryFingerprint":item["repositoryFingerprint"]}));
         }
         for candidate in &candidates {
             anyhow::ensure!(
@@ -89,15 +89,33 @@ impl DiscoveryRepository {
             let row=rows.first().map(raw).transpose()?.unwrap_or(Value::Null);
             anyhow::ensure!(!row.is_null()&&row["state"]=="running"&&row["command_id"]==command&&row["attempt"]==input["attempt"], DiscoveryError::Stale("The repository discovery completion is no longer current."));
             let owner=text(&row["owner_id"])?;let workspace=text(&row["workspace_id"])?;let worker=text(&row["worker_id"])?;
-            for candidate in &candidates {
-                let candidate_id=uuid::Uuid::new_v4().to_string();let path=text(&candidate["pathHandle"])?;let display=text(&candidate["displayHandle"])?;let origin=optional(&candidate["originUrlHandle"])?;
-                let github=&candidate["github"];let repository_id=optional(&github["repositoryId"])?;let name=optional(&github["nameWithOwner"])?;let url=optional(&github["url"])?;let fingerprint=text(&candidate["repositoryFingerprint"])?;let class=text(&candidate["classification"])?;let diagnostic=optional(&candidate["diagnosticCode"])?;
-                tx.query("INSERT INTO workspace_repository_candidates(id,owner_id,job_id,workspace_id,worker_id,protected_path_handle,protected_display_handle,protected_origin_url_handle,protected_github_repository_id_handle,protected_github_name_with_owner_handle,protected_github_url_handle,repository_fingerprint,classification,diagnostic_code,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(workspace_id,repository_fingerprint) DO UPDATE SET job_id=excluded.job_id,worker_id=excluded.worker_id,protected_path_handle=excluded.protected_path_handle,protected_display_handle=excluded.protected_display_handle,protected_origin_url_handle=excluded.protected_origin_url_handle,protected_github_repository_id_handle=excluded.protected_github_repository_id_handle,protected_github_name_with_owner_handle=excluded.protected_github_name_with_owner_handle,protected_github_url_handle=excluded.protected_github_url_handle,classification=excluded.classification,diagnostic_code=excluded.diagnostic_code,updated_at=excluded.updated_at", &[&candidate_id,&owner,&id,&workspace,&worker,&path,&display,&origin,&repository_id,&name,&url,&fingerprint,&class,&diagnostic,&at]).await?;
-            }
-            let fingerprints=json!(candidates.iter().map(|c|c["repositoryFingerprint"].clone()).collect::<Vec<_>>());
             if candidates.is_empty() {
                 tx.query("DELETE FROM workspace_repository_candidates WHERE workspace_id=$1 AND import_state IN ('pending','failed','skipped')", &[&workspace]).await?;
-            }else{
+            } else {
+                let fingerprints=json!(candidates.iter().map(|c|c["repositoryFingerprint"].clone()).collect::<Vec<_>>());
+                tx.query("INSERT INTO workspace_repository_candidates (
+                            id,owner_id,job_id,workspace_id,worker_id,
+                            protected_path_handle,protected_display_handle,protected_origin_url_handle,
+                            protected_github_repository_id_handle,protected_github_name_with_owner_handle,
+                            protected_github_url_handle,repository_fingerprint,classification,diagnostic_code,updated_at
+                          )
+                          SELECT item->>'id',$2,$3,$4,$5,item->>'pathHandle',item->>'displayHandle',
+                                 item->>'originUrlHandle',item#>>'{github,repositoryId}',
+                                 item#>>'{github,nameWithOwner}',item#>>'{github,url}',item->>'repositoryFingerprint',
+                                 item->>'classification',item->>'diagnosticCode',$6
+                          FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS batch(item, ordinal)
+                          ORDER BY ordinal
+                          ON CONFLICT(workspace_id,repository_fingerprint) DO UPDATE SET
+                              job_id=excluded.job_id,worker_id=excluded.worker_id,
+                              protected_path_handle=excluded.protected_path_handle,
+                              protected_display_handle=excluded.protected_display_handle,
+                              protected_origin_url_handle=excluded.protected_origin_url_handle,
+                              protected_github_repository_id_handle=excluded.protected_github_repository_id_handle,
+                              protected_github_name_with_owner_handle=excluded.protected_github_name_with_owner_handle,
+                              protected_github_url_handle=excluded.protected_github_url_handle,
+                              classification=excluded.classification,diagnostic_code=excluded.diagnostic_code,
+                              updated_at=excluded.updated_at",
+                         &[&postgres_types::Json(Value::Array(candidates)),&owner,&id,&workspace,&worker,&at]).await?;
                 tx.query("DELETE FROM workspace_repository_candidates WHERE workspace_id=$1 AND import_state IN ('pending','failed','skipped') AND repository_fingerprint NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", &[&workspace,&postgres_types::Json(fingerprints)]).await?;
             }
             let values=COUNTS.iter().map(|(field,_)|counts[*field].stringify()).collect::<Vec<_>>();

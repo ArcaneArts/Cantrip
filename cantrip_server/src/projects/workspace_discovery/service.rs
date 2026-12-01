@@ -3,6 +3,9 @@ use crate::workers::transport::WorkerTransport;
 use crate::{live::LiveService, workers::command_bus::LimitedCommandBus};
 use std::{sync::Mutex, time::Duration};
 use tokio::sync::{Notify, watch};
+use tokio::task::JoinSet;
+
+const PARALLEL_IMPORTS: usize = 4;
 
 #[derive(Default)]
 struct State {
@@ -149,20 +152,44 @@ impl DiscoveryService {
         });
     }
     async fn dispatch(self: &Arc<Self>) -> Result<()> {
-        // Scans and imports share the reference executor's single slot. A scan
-        // always gets the next slot before a queued import.
         while !self.state.lock().unwrap().stopping {
-            let scan = self.repository.claim_scan().await?;
-            let (claimed, import) = if let Some(scan) = scan {
-                (scan, false)
-            } else if let Some(import) = self.repository.claim_import().await? {
-                (import, true)
-            } else {
+            if let Some(scan) = self.repository.claim_scan().await? {
+                if self.execute(&scan, false).await.is_err() {
+                    Self::diagnostic("workspace.repository-discovery.transition-failed");
+                }
+                continue;
+            }
+            let mut imports = JoinSet::new();
+            let result = self.start_import_batch(&mut imports).await;
+            let dispatched = !imports.is_empty();
+            // Finish this batch before claiming another scan. Already admitted
+            // imports own their leases through shutdown or a later claim error.
+            while let Some(result) = imports.join_next().await {
+                if result.is_err() {
+                    Self::diagnostic("workspace.repository-discovery.transition-failed");
+                }
+            }
+            result?;
+            if !dispatched {
+                break;
+            }
+        }
+        Ok(())
+    }
+    async fn start_import_batch(self: &Arc<Self>, imports: &mut JoinSet<()>) -> Result<()> {
+        for _ in 0..PARALLEL_IMPORTS {
+            if self.state.lock().unwrap().stopping {
+                break;
+            }
+            let Some(import) = self.repository.claim_import().await? else {
                 break;
             };
-            if self.execute(&claimed, import).await.is_err() {
-                Self::diagnostic("workspace.repository-discovery.transition-failed");
-            }
+            let service = self.clone();
+            imports.spawn(async move {
+                if service.execute(&import, true).await.is_err() {
+                    Self::diagnostic("workspace.repository-discovery.transition-failed");
+                }
+            });
         }
         Ok(())
     }

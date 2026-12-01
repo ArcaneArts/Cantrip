@@ -32,6 +32,7 @@ import {
   updateProjectPreferredWorkerWire,
   updateProjectWorktreePolicyWire,
 } from "./api";
+import { repositoryIdentityBlindIndex } from "./api/repository-identity";
 import type { ClientEncryptionService } from "./client-encryption";
 import { clientEncryption } from "./client-encryption";
 import { getClientSession } from "./client-session";
@@ -477,23 +478,16 @@ export class ProjectEncryptionAdapter {
   async prepareWorkspaceRepositoryImport(input: {
     candidateId: string;
     name: string;
-    repository: ProjectGithubConversionRepository | null;
-    workerId: string;
+    repositoryId: string | null;
   }): Promise<WorkspaceRepositoryImportCandidateCreate> {
     const projectId = globalThis.crypto.randomUUID();
-    let repositoryBlindIndex: string | null = null;
-    if (input.repository) {
-      if (!this.api.protectRepositoryIdentity) {
-        throw new Error("Protected repository identity is unavailable.");
-      }
-      repositoryBlindIndex = (
-        await this.api.protectRepositoryIdentity({
-          projectId,
-          repository: input.repository,
-          workerId: input.workerId,
-        })
-      ).repositoryBlindIndex;
-    }
+    const repositoryBlindIndex = input.repositoryId
+      ? repositoryIdentityBlindIndex(
+          input.repositoryId,
+          this.service,
+          (this.options.session ?? getClientSession)(),
+        )
+      : null;
     return workspaceRepositoryImportCandidateCreateSchema.parse({
       candidateId: input.candidateId,
       projectId,
@@ -532,8 +526,7 @@ export const createManagedFolderProject = (input: ManagedFolderProjectCreate) =>
 export const prepareWorkspaceRepositoryImport = (input: {
   candidateId: string;
   name: string;
-  repository: ProjectGithubConversionRepository | null;
-  workerId: string;
+  repositoryId: string | null;
 }) => projectEncryption.prepareWorkspaceRepositoryImport(input);
 export const updateProjectPreferredWorker = (
   projectId: string,

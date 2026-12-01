@@ -12,6 +12,7 @@ import type { PrivateDisplayLabelOpaque } from "@cantrip/protocol/private-labels
 import { describe, expect, it } from "vitest";
 
 import { ClientEncryptionService } from "./client-encryption";
+import { repositoryIdentityBlindIndex } from "./api/repository-identity";
 import type { ClientSessionContext } from "./client-session";
 import {
   ProjectEncryptionAdapter,
@@ -275,31 +276,25 @@ describe("encrypted project display names", () => {
   });
 
   it("prepares import candidates with encrypted names and blind GitHub identities", async () => {
-    const { adapter, api } = fixture();
+    const { adapter, api, service } = fixture();
     const prepared = await adapter.prepareWorkspaceRepositoryImport({
       candidateId: "fe47e031-8924-44c0-9b51-677fc23397ca",
       name: "Sentinel Repository",
-      repository: {
-        repositoryId: "repository-1",
-        nameWithOwner: "ArcaneArts/SentinelRepository",
-        url: "https://github.com/ArcaneArts/SentinelRepository",
-      },
-      workerId: "worker-a",
+      repositoryId: "repository-1",
     });
 
     expect(prepared).toMatchObject({
       candidateId: "fe47e031-8924-44c0-9b51-677fc23397ca",
       projectId: expect.any(String),
-      repositoryBlindIndex,
+      repositoryBlindIndex: repositoryIdentityBlindIndex(
+        "repository-1",
+        service,
+        session(),
+      ),
       nameProtection: { classification: { recordKind: "project" } },
     });
     expect(JSON.stringify(prepared)).not.toContain("Sentinel Repository");
-    expect(api.repositoryProtections).toEqual([
-      expect.objectContaining({
-        projectId: prepared.projectId,
-        workerId: "worker-a",
-      }),
-    ]);
+    expect(api.repositoryProtections).toEqual([]);
   });
 
   it("blocks locked writes and rejects row swaps and tampering", async () => {
