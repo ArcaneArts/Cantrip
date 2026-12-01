@@ -204,10 +204,10 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
   } = bindings;
   const projectNavigationLoading = Boolean(
     appMode === null ||
-    bootstrap.isPending ||
-    projects?.isPending ||
-    projectWorkspaces?.isPending ||
-    workspaceConnection?.loading,
+    (!selectedProject &&
+      (bootstrap.isPending ||
+        projects?.isPending ||
+        projectWorkspaces?.isPending)),
   );
   return (
     <>
@@ -400,7 +400,10 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                     <ProjectSwitcher
                       activeWorkspaceId={activeProjectWorkspace?.id ?? null}
                       alertCounts={bindings.projectAlertCounts}
-                      projects={projects.data ?? []}
+                      projects={
+                        projects.data ??
+                        (selectedProject ? [selectedProject] : [])
+                      }
                       selectedProjectId={selectedProjectId}
                       workspaces={projectWorkspaces.data ?? []}
                       onSelectWorkspace={selectProjectWorkspace}

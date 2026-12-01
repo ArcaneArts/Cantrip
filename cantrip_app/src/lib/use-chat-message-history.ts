@@ -116,6 +116,7 @@ export function useChatMessageHistory({
       return retained;
     },
     queryKey: chatMessagePagesQueryKey(chatId),
+    staleTime: 3_000,
     refetchInterval:
       typeof refetchInterval === "function"
         ? (query) => refetchInterval(query.state.data?.messages ?? [])

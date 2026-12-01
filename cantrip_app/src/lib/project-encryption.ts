@@ -53,7 +53,7 @@ export interface ProjectWireApi {
     input: EncryptedManagedFolderProjectCreate,
   ): Promise<ProjectWireSummary>;
   list(): Promise<ProjectWireSummary[]>;
-  catalog?(): Promise<ProjectWireSummary[]>;
+  catalog?(projectId?: string): Promise<ProjectWireSummary[]>;
   detail?(projectId: string): Promise<ProjectWireSummary | null>;
   listWorktrees?(projectId: string): Promise<ProjectWorktreeSummary[]>;
   protectRepositoryIdentity?(input: {
@@ -407,43 +407,45 @@ export class ProjectEncryptionAdapter {
     );
   }
 
-  async catalog(): Promise<ProjectSummary[]> {
+  async catalog(projectId?: string): Promise<ProjectSummary[]> {
     const projects = this.api.catalog
-      ? await this.api.catalog()
+      ? await this.api.catalog(projectId)
       : await this.api.list();
     return this.sort(
       await Promise.all(
-        projects.map((project) =>
-          this.openLabel({
-            ...project,
-            github: null,
-            setupError:
-              project.setupError &&
-              repositoryRoutingHandleSchema.safeParse(project.setupError)
-                .success
-                ? "Protected setup error unavailable"
-                : project.setupError,
-            source: project.source && {
-              ...project.source,
-              path: unresolvedProjectPath,
-              displayPath: unresolvedProjectPath,
-              requestedPath: null,
-              linkPath: null,
-            },
-            replicas: project.replicas.map((replica) => ({
-              ...replica,
-              path: unresolvedProjectPath,
-              displayPath: unresolvedProjectPath,
-              requestedPath: null,
-              linkPath: null,
-              repositoryFingerprint: null,
-              branch: null,
-              head: null,
-              dirty: null,
-              lastObservedAt: null,
-            })),
-          }),
-        ),
+        projects
+          .filter((project) => !projectId || project.id === projectId)
+          .map((project) =>
+            this.openLabel({
+              ...project,
+              github: null,
+              setupError:
+                project.setupError &&
+                repositoryRoutingHandleSchema.safeParse(project.setupError)
+                  .success
+                  ? "Protected setup error unavailable"
+                  : project.setupError,
+              source: project.source && {
+                ...project.source,
+                path: unresolvedProjectPath,
+                displayPath: unresolvedProjectPath,
+                requestedPath: null,
+                linkPath: null,
+              },
+              replicas: project.replicas.map((replica) => ({
+                ...replica,
+                path: unresolvedProjectPath,
+                displayPath: unresolvedProjectPath,
+                requestedPath: null,
+                linkPath: null,
+                repositoryFingerprint: null,
+                branch: null,
+                head: null,
+                dirty: null,
+                lastObservedAt: null,
+              })),
+            }),
+          ),
       ),
     );
   }
@@ -586,6 +588,8 @@ const projectEncryption = new ProjectEncryptionAdapter();
 
 export const getProjects = () => projectEncryption.list();
 export const getProjectCatalog = () => projectEncryption.catalog();
+export const getProjectCatalogEntry = async (projectId: string) =>
+  (await projectEncryption.catalog(projectId))[0] ?? null;
 export const getProjectDetails = (projectId: string) =>
   projectEncryption.detail(projectId);
 export const createGithubProject = (input: GithubProjectCreate) =>

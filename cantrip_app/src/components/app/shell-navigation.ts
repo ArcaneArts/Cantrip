@@ -1,5 +1,6 @@
 import { workspacePaneViews } from "@cantrip/protocol";
 import type {
+  AppDestination,
   AppDestinationUpdate,
   ChatSummary,
   ClientControlCommand,
@@ -59,6 +60,7 @@ import { projectSurfaceTabKey } from "@/lib/project-surface";
 import { projectSurfaceResourceRefForTab } from "@/lib/project-surface-registry";
 import { resolveProjectWorkspaceForSelection } from "@/lib/project-workspaces";
 import { recordProjectAccess } from "@/lib/project-recency";
+import { rememberStartupDestination } from "@/lib/startup-destination";
 import {
   emptyWorkspaceSelection,
   selectWorkspaceTab,
@@ -496,6 +498,7 @@ export function useAppDestinationPersistence({
           destination = await save(bundle.preferences.destinationRevision);
         }
         if (!isCurrent()) return;
+        rememberStartupDestination(destination);
         queryClient.setQueryData<SettingsBundle>(["settings"], (current) =>
           current
             ? {
@@ -541,6 +544,8 @@ export function useShellStartupNavigation({
   setWorkspaceSelection,
   settings,
   standaloneChats,
+  startupDestination,
+  startupProject,
 }: {
   activeProjectWorkspaceStorageKey: string;
   isPopout: boolean;
@@ -569,6 +574,8 @@ export function useShellStartupNavigation({
     isError: boolean;
     isSuccess: boolean;
   };
+  startupDestination: AppDestination | null;
+  startupProject: ProjectSummary | null | undefined;
 }) {
   const {
     setAppMode,
@@ -580,8 +587,22 @@ export function useShellStartupNavigation({
   const standaloneChatsSettled =
     standaloneChats.isSuccess || standaloneChats.isError;
   useEffect(() => {
+    if (startupNavigationResolvedRef.current) return;
     if (
-      startupNavigationResolvedRef.current ||
+      startupDestination?.lastAppMode === "ide" &&
+      startupProject &&
+      startupProject.id === startupDestination.lastIdeProjectId
+    ) {
+      startupNavigationResolvedRef.current = true;
+      setAppMode("ide");
+      setSelectedProjectId(startupProject.id);
+      setWorkspaceSelection(emptyWorkspaceSelection(startupProject.id));
+      setPendingSurfaceSelection(null);
+      if (startupDestination.lastIdeWorkspaceId)
+        setActiveProjectWorkspaceId(startupDestination.lastIdeWorkspaceId);
+      return;
+    }
+    if (
       !settings.isSuccess ||
       !projects.isSuccess ||
       !projectWorkspaces.isSuccess
@@ -619,6 +640,13 @@ export function useShellStartupNavigation({
     if (destination.mode === "chat" && pendingStandaloneChatId) return;
     deferredStandaloneChatId.current = pendingStandaloneChatId;
     startupNavigationResolvedRef.current = true;
+    rememberStartupDestination({
+      lastAppMode: destination.mode,
+      lastIdeProjectId: destination.projectId,
+      lastIdeWorkspaceId: savedWorkspace?.id ?? null,
+      lastStandaloneChatId: preferences.lastStandaloneChatId,
+      revision: preferences.destinationRevision,
+    });
     setAppMode(destination.mode);
     setSelectedStandaloneChatId(destination.standaloneChatId);
     if (savedWorkspace) {
@@ -652,6 +680,8 @@ export function useShellStartupNavigation({
     settings.isSuccess,
     standaloneChats.data,
     standaloneChatsSettled,
+    startupDestination,
+    startupProject,
     startupNavigationResolvedRef,
   ]);
 

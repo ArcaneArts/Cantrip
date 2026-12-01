@@ -16,6 +16,8 @@ The default fixture contains eight projects, a 140-message encrypted transcript,
 
 Use `--scenario restarted` to restart the same fixture server before each measured launch. The report includes the server restart time and begins measuring the next startup after the bootstrap route responds. Chromium also supports `cold-cache`, `slow-unrelated`, and `offline`. The cold-cache case bypasses the HTTP cache and retains the account keys and saved layout. The slow case delays worktree reads for unrelated projects by two seconds. The offline case stops the fixture worker and measures restored chat and drafting.
 
+Use `--scenario slow-navigation` in Chromium to hold settings, the full picker catalog, and pane layout by 2.5 seconds. The first Chats row must appear while those requests are held. The run also records when Files and the composer become usable.
+
 ## Read the report
 
 - `usableMs` ends when the selected project, saved transcript, draft input, and real sidebar rows have been exercised. Files and Chats use separate sidebar tabs. The harness switches between them as part of the measurement.

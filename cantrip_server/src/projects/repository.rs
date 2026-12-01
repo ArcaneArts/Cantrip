@@ -239,13 +239,22 @@ impl ProjectRepository {
         })
     }
     pub async fn list(&self, owner: &str) -> Result<Vec<Value>> {
-        self.list_with_view(owner, ProjectRead::Full).await
+        self.list_with_view(owner, None, ProjectRead::Full).await
     }
-    pub async fn list_catalog(&self, owner: &str) -> Result<Vec<Value>> {
-        self.list_with_view(owner, ProjectRead::Catalog).await
+    pub async fn list_catalog(&self, owner: &str, project: Option<&str>) -> Result<Vec<Value>> {
+        self.list_with_view(owner, project, ProjectRead::Catalog)
+            .await
     }
-    async fn list_with_view(&self, owner: &str, view: ProjectRead) -> Result<Vec<Value>> {
-        let projects=self.database.query("SELECT to_jsonb(p)::text,p.created_at,p.updated_at FROM projects p WHERE owner_id=$1 ORDER BY position ASC,created_at ASC",&[&owner]).await?;
+    async fn list_with_view(
+        &self,
+        owner: &str,
+        id: Option<&str>,
+        view: ProjectRead,
+    ) -> Result<Vec<Value>> {
+        let projects = match id {
+            Some(id) => self.database.query("SELECT to_jsonb(p)::text,p.created_at,p.updated_at FROM projects p WHERE owner_id=$1 AND id=$2", &[&owner, &id]).await?,
+            None => self.database.query("SELECT to_jsonb(p)::text,p.created_at,p.updated_at FROM projects p WHERE owner_id=$1 ORDER BY position ASC,created_at ASC", &[&owner]).await?,
+        };
         let parsed = projects
             .iter()
             .map(|row| {
