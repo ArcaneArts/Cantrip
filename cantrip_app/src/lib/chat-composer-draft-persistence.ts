@@ -1,5 +1,10 @@
 import type { ChatComposerDraft } from "@cantrip/protocol";
 
+export const chatComposerDraftQueryKey = (chatId: string) =>
+  ["chat-composer-draft", chatId] as const;
+export const startupChatDraftQueryKey = (chatId: string) =>
+  ["startup-chat-draft", chatId] as const;
+
 const unset = Symbol("unset-chat-composer-draft");
 const scopedPersistence = new WeakMap<
   object,

@@ -116,6 +116,23 @@ export async function getChats(projectId: string) {
   );
 }
 
+export async function getProjectChat(projectId: string, chatId: string) {
+  const expectedIdentity = getClientSessionIdentitySnapshot() ?? undefined;
+  const rows = chatWireListSchema.parse(
+    await request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/chats`, {
+        chatId,
+      }),
+      {},
+      { expectedIdentity },
+    ),
+  );
+  const chat = rows.find(
+    (row) => row.id === chatId && row.projectId === projectId,
+  );
+  return chat ? chatTitleEncryption.open(chat) : null;
+}
+
 export async function getStandaloneChats() {
   return Promise.all(
     standaloneChatWireSummarySchema

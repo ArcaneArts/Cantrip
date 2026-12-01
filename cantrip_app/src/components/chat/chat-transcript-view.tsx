@@ -479,6 +479,7 @@ export function ChatTranscriptView({
       />
       <form
         ref={composerContainerRef}
+        aria-busy={send.isPending}
         onSubmit={submit}
         className={cn(
           "pointer-events-none absolute bottom-0 left-0 z-20 px-4 pb-3 transition-[right] duration-150 ease-out motion-reduce:transition-none sm:px-8 sm:pb-4 md:px-10",

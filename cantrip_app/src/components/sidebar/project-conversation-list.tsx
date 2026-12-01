@@ -32,9 +32,7 @@ import { newAgentChatTitle } from "@/components/chat/agent-chat-name";
 import { ChatActivityStatus } from "@/components/chat/chat-activity-status";
 import { checkpointChatView } from "@/components/chat/chat-transfer-lifecycle";
 import { Button } from "@/components/ui/button";
-import {
-  prepareConversationCreation,
-} from "@/lib/api/conversations";
+import { prepareConversationCreation } from "@/lib/api/conversations";
 import { retryProjectReplicaJob } from "@/lib/api/project-replicas";
 import type { WorkspaceCommandClient } from "@/lib/workspace-command-client";
 import { errorMessage } from "@/lib/error-message";
@@ -523,7 +521,9 @@ export function ProjectConversationList({
         ) : null}
         <ConversationArchivedSection
           projectId={projectId}
-          visible={visible}
+          visible={
+            visible && (!query.isPending || Boolean(archiveFocusRequest))
+          }
           pending={lifecycle.pending}
           errors={lifecycle.errors}
           onRestore={(chat) => {

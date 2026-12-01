@@ -7,7 +7,7 @@ import {
   Paperclip,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   formatAttachmentBytes,
@@ -109,10 +109,28 @@ export function AttachmentPreview({
   uploading?: boolean;
 }) {
   const [restoring, setRestoring] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || attachment.kind !== "image" || nearViewport) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setNearViewport(true);
+      },
+      { rootMargin: "160px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [attachment.kind, nearViewport]);
   const resolvedContentUrl = useAttachmentContentUrl(
     attachment,
     contentUrl,
-    attachment.kind === "image" && !uploading,
+    attachment.kind === "image" && !uploading && nearViewport,
   );
 
   if (attachment.source === "paste" && onRestoreText) {
@@ -205,6 +223,7 @@ export function AttachmentPreview({
 
   return (
     <div
+      ref={card}
       className={cn(
         "group/attachment relative min-w-0 overflow-hidden rounded-xl border bg-muted/30",
         attachment.kind === "image" ? "w-40" : "w-56",

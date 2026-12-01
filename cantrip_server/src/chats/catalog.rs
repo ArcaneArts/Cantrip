@@ -116,6 +116,19 @@ pub(super) async fn compatible_scratch_worker(
     Ok(worker)
 }
 impl Repository {
+    pub(crate) async fn project_chat(
+        &self,
+        owner: &str,
+        project: &str,
+        chat: &str,
+    ) -> Result<Option<Value>> {
+        let rows = self.database.query(
+            "SELECT to_jsonb(c)::text FROM chats c INNER JOIN projects p ON p.id=c.project_id AND p.owner_id=$1 WHERE c.project_id=$2 AND c.id=$3 AND c.archived_at IS NULL",
+            &[&owner, &project, &chat],
+        ).await?;
+        rows.first().map(|row| wire_summary(&raw(row)?)).transpose()
+    }
+
     pub async fn list_project(&self, owner: &str, project: &str) -> Result<Vec<Value>> {
         self.list_project_with_query_context(owner, project, None)
             .await

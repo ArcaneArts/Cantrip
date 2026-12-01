@@ -120,7 +120,7 @@ export function useProjectWorkspaceResources({
     [worktreeStatusQueries, worktrees.data],
   );
   const chats = useQuery({
-    enabled: Boolean(selectedProjectId),
+    enabled: Boolean(selectedProjectId && tabLayout.isSuccess),
     queryFn: () => getChats(selectedProjectId!),
     queryKey: ["chats", selectedProjectId],
     ...displayInventory,

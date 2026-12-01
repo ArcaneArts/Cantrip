@@ -196,7 +196,10 @@ import { useGitHistoryNavigation } from "@/lib/use-git-history-navigation";
 import { workspaceWorkerObservationDemands } from "@/lib/workspace-worker-observation";
 import { ChatTranscript } from "@/components/chat/chat-transcript";
 import { useCouncilNotifications } from "@/components/council/use-council-notifications";
-import { readStartupDestination, rememberStartupProjectChat } from "@/lib/startup-destination";
+import {
+  readStartupDestination,
+  rememberStartupProjectChat,
+} from "@/lib/startup-destination";
 export { ChatTranscript };
 export function App() {
   useDesktopDirectTransportTelemetry();
@@ -286,7 +289,9 @@ export function App() {
     // ownership. Absence before that import does not mean a retired window.
     explorerFileTarget ? null : selectedProjectId,
     seedWorkspaceSelection,
-    { supportsLiveUpdates: bootstrap.data?.capabilities.workspaceOwnershipLive },
+    {
+      supportsLiveUpdates: bootstrap.data?.capabilities.workspaceOwnershipLive,
+    },
   );
   const workspaceSelection = workspaceConnection.workspaceSelection;
   const projectAlertCounts = useProjectAlertCounts();
@@ -717,8 +722,11 @@ export function App() {
     selectedProjectId,
     selectedStandaloneChatId,
     startupProjectId:
-      !isPopout && !gitHistoryTarget && startupDestination?.lastAppMode === "ide" &&
-        (appMode === null || selectedProjectId === startupDestination.lastIdeProjectId)
+      !isPopout &&
+      !gitHistoryTarget &&
+      startupDestination?.lastAppMode === "ide" &&
+      (appMode === null ||
+        selectedProjectId === startupDestination.lastIdeProjectId)
         ? startupDestination.lastIdeProjectId
         : null,
   });
@@ -734,6 +742,7 @@ export function App() {
     standaloneChatCreationUnavailableReason,
     standaloneChatWorkerAvailable,
     standaloneChats,
+    startupChat,
     startupProject,
   } = projectInventory;
   const { createWorkspaceMutation, retryLongPathSetupMutation } =
@@ -1189,6 +1198,7 @@ export function App() {
           : undefined,
       omittedTabKeys: projectSurfaceClose.pendingTabKeys,
       resources: projectWorkspaceResources,
+      startupChat,
       selectedTabKey,
     });
   const legacyDocumentMigration = useLegacyDocumentMigration({
@@ -1319,10 +1329,22 @@ export function App() {
   const selectedChat =
     selectedSurface?.kind === "chat" ? selectedSurface.entity : undefined;
   useEffect(() => {
-    if (selectedProjectId && appMode === "ide" && !isPopout && !selectedWorkspacePaneOwnedElsewhere &&
-        selectedChat && selectedChat.projectId === selectedProjectId)
+    if (
+      selectedProjectId &&
+      appMode === "ide" &&
+      !isPopout &&
+      !selectedWorkspacePaneOwnedElsewhere &&
+      selectedChat &&
+      selectedChat.projectId === selectedProjectId
+    )
       rememberStartupProjectChat(selectedProjectId, selectedChat.id);
-  }, [appMode, isPopout, selectedChat, selectedProjectId, selectedWorkspacePaneOwnedElsewhere]);
+  }, [
+    appMode,
+    isPopout,
+    selectedChat,
+    selectedProjectId,
+    selectedWorkspacePaneOwnedElsewhere,
+  ]);
   const activeProjectTaskChat = activeProjectTaskChatId
     ? chats.data?.find(({ id }) => id === activeProjectTaskChatId)
     : undefined;
@@ -2346,7 +2368,7 @@ export function App() {
     standaloneFilesOpen, stopAndDeleteRunTerminalMutation, surfaceCreationFailure, switchToChat, switchToCouncil, switchToIde,
     tabLayout, tabLayoutMutation, terminals, terminalCommandPaletteTerminalId, terminalServiceTerminalId, updateBrowserMutation, updateCodeTabMutation,
     placeConversation, conversationArchiveRequest, setConversationArchiveRequest, sidebarFileReveal, projectSidebarPage, setProjectSidebarPage,
-    visibleProjects, workers, workspaceConnection, legacyDocumentMigration, workspaceDragError, workspaceSelection, worktreeActionError,
+    visibleProjects, workers, workspaceConnection, legacyDocumentMigration, workspaceDragError, workspaceSelection, worktreeActionError, startupChat,
     worktreeCreateTarget, worktreeStatuses, worktrees,
   };
   return (
