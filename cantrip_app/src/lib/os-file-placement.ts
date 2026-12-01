@@ -1,9 +1,17 @@
 import type { ProjectSurface } from "./project-surface";
-import type { RemoteDesktopSummary } from "@cantrip/protocol";
+import type { ExplorerSummary, RemoteDesktopSummary } from "@cantrip/protocol";
 export interface OsFilePlacement {
   cantripOsBindingId?: string;
   cantripOsRuntimeGeneration?: string;
 }
+export type SidebarFileLocation = Pick<
+  ExplorerSummary,
+  | "projectId"
+  | "worktreeId"
+  | "activeWorkerId"
+  | "cantripOsBindingId"
+  | "cantripOsRuntimeGeneration"
+>;
 export function surfaceOsFilePlacement(
   surface: ProjectSurface | undefined,
   remoteDesktop?: RemoteDesktopSummary,

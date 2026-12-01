@@ -281,6 +281,7 @@ export const serverBootstrapSchema = z.object({
     gitSync: z.boolean(),
     worktrees: z.boolean(),
     workspaceOwnershipLive: z.boolean().optional(),
+    projectDirectoryReads: z.boolean().optional(),
     standaloneChat: z
       .object({
         available: z.boolean(),

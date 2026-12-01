@@ -5,6 +5,7 @@ use crate::http::{
 };
 use crate::{
     auth::service::AuthService,
+    database::Executor,
     wire::{Value, value::json},
     workers::command_bus::CommandFailure,
 };
@@ -97,8 +98,101 @@ pub(super) async fn operation(
             "This Explorer moved to another checkout. Reopen the file there; your draft has not been saved.",
         ));
     }
+    dispatch_explorer_operation(&service, "explorer.operation", &context, input).await
+}
+
+pub(super) async fn directory(
+    service: &Arc<AuthService>,
+    owner: &str,
+    project: &str,
+    worktree: &str,
+    query: &Value,
+    input: &Value,
+) -> Result<Response> {
+    let binding = &input["binding"];
+    if binding["projectId"].as_str() != Some(project)
+        || binding["worktreeId"].as_str() != Some(worktree)
+    {
+        return Ok(error(
+            400,
+            "Pass the selected project and worktree in the directory binding.",
+        ));
+    }
+    let database = &service.repository.database;
+    let placements = database
+        .query(
+            "SELECT t.worker_id FROM project_worktrees t
+         JOIN project_source_identities s ON s.id=t.project_source_id AND s.project_id=$2
+         JOIN projects p ON p.id=s.project_id AND p.owner_id=$1
+         LEFT JOIN project_sources host ON host.id=s.id AND host.removed_at IS NULL
+         LEFT JOIN cantrip_os_project_sources guest ON guest.id=s.id AND guest.removed_at IS NULL
+         WHERE t.id=$3 AND t.lifecycle_state='ready'
+           AND ((s.location_kind='worker-local' AND host.id IS NOT NULL)
+             OR (s.location_kind='cantrip-os' AND guest.id IS NOT NULL))",
+            &[&owner, &project, &worktree],
+        )
+        .await?;
+    let Some(placement) = placements.first() else {
+        return Ok(error(404, "Worktree not found."));
+    };
+    let worker = placement.get::<String>(0)?;
+    let worker = worker.as_str();
+    if binding["workerId"].as_str() != Some(worker) {
+        return Ok(error(409, "The worktree moved to another worker."));
+    }
+    let executor = Executor::Database(database);
+    let captured = match (
+        query["cantripOsBindingId"].as_str(),
+        query["cantripOsRuntimeGeneration"].as_str(),
+    ) {
+        (None, None)
+            if query["cantripOsBindingId"].is_null()
+                && query["cantripOsRuntimeGeneration"].is_null() =>
+        {
+            serde_json::Value::Null
+        }
+        (Some(binding), Some(generation)) => {
+            match crate::cantrip_os::files::capture(
+                executor, owner, project, worktree, binding, generation,
+            )
+            .await
+            {
+                Ok(captured) => captured,
+                Err(_) => {
+                    return Ok(error(
+                        409,
+                        "The selected CantripOS file source is unavailable.",
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Ok(error(
+                400,
+                "Pass both the CantripOS binding and runtime generation.",
+            ));
+        }
+    };
+    let root =
+        match crate::cantrip_os::files::root(executor, owner, project, worktree, worker, &captured)
+            .await
+        {
+            Ok(root) => root,
+            Err(_) => return Ok(error(409, "The selected file checkout is unavailable.")),
+        };
+    let context =
+        json!({"explorerId":format!("worktree:{worktree}"), "root":root, "workerId":worker});
+    dispatch_explorer_operation(service, "explorer.directory", &context, input).await
+}
+
+async fn dispatch_explorer_operation(
+    service: &Arc<AuthService>,
+    kind: &str,
+    context: &Value,
+    input: &Value,
+) -> Result<Response> {
     let result: Result<Response> = async {
-        let command = json!({"type":"explorer.operation","explorerId":context["explorerId"],"serverId":service.server_id,"root":context["root"],"operationId":input["operationId"],"sequence":input["sequence"],"protectedRequest":input["protectedRequest"]});
+        let command = json!({"type":kind,"explorerId":context["explorerId"],"serverId":service.server_id,"root":context["root"],"operationId":input["operationId"],"sequence":input["sequence"],"protectedRequest":input["protectedRequest"]});
         let value=service.workers.commands.request(context["workerId"].as_str().context("Explorer worker")?,command,None,None).await?;
         let value=crate::settings::parse_response("surfaceStreamWireResponseSchema",value.as_ref())?;
         output(200,"surfaceStreamWireResponseSchema",&value)

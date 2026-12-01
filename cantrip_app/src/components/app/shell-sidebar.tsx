@@ -550,11 +550,20 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                           sidebarExpanded
                         }
                         folderSetupJobs={folderSetupJobs}
-                        projects={projects.data ?? []}
+                        projects={selectedProject ? [selectedProject] : []}
                         projectSetupJobs={projectSetupJobs}
                         overviewSelected={projectOverviewSelected}
                         selectedProjectId={selectedProjectId}
                         fileExplorer={sidebarExplorer}
+                        fileDirectoryTarget={bindings.sidebarDirectoryTarget}
+                        getFileExplorer={bindings.getSidebarFileExplorer}
+                        onFileActionError={(error) =>
+                          bindings.showAppToast({
+                            title: "File action failed",
+                            message: errorText(error),
+                            tone: "error",
+                          })
+                        }
                         fileGraphAvailable={explorerRepositoryGraphAvailable(
                           selectedProject?.capabilities,
                         )}
@@ -566,13 +575,18 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                         fileTreeError={
                           sidebarFileDestinationError ??
                           (!sidebarExplorer &&
+                          !bindings.sidebarDirectoryTarget &&
                           createSidebarExplorerMutation.isError
                             ? errorText(createSidebarExplorerMutation.error)
                             : null)
                         }
                         fileTreeLoading={
-                          explorers.isLoading ||
+                          (bindings.directDirectoryReads
+                            ? !bindings.sidebarDirectoryTarget &&
+                              bindings.worktreePlacements?.isLoading
+                            : explorers.isLoading) ||
                           (!sidebarExplorer &&
+                            !bindings.sidebarDirectoryTarget &&
                             (createSidebarExplorerMutation.isPending ||
                               selectedProject?.setupStatus === "cloning" ||
                               selectedProject?.setupStatus === "preparing"))

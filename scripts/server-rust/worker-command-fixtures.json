@@ -3604,6 +3604,32 @@
       }
     },
     {
+      "type": "explorer.directory",
+      "input": {
+        "kind": "request",
+        "requestId": "fixture-command",
+        "command": {
+          "type": "explorer.directory",
+          "explorerId": "worktree:fixture",
+          "serverId": "fixture",
+          "root": "fixture",
+          "operationId": "fixture",
+          "sequence": 0,
+          "protectedRequest": {
+            "formatVersion": 1,
+            "keyRevision": 1,
+            "envelope": {
+              "version": 1,
+              "algorithm": "AES-256-GCM",
+              "keyRevision": 1,
+              "nonce": "AAAAAAAAAAAAAAAA",
+              "ciphertext": "00000000-0000-4000-8000-000000000001"
+            }
+          }
+        }
+      }
+    },
+    {
       "type": "skills.list",
       "input": {
         "kind": "request",

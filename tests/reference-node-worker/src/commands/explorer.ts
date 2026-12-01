@@ -27,7 +27,10 @@ import type { ExplorerFileImports } from "../explorer-file-imports.js";
 
 export type ExplorerCommand = Extract<
   WorkerCommand,
-  { type: "explorer.operation" | "file-document.operation" }
+  {
+    type:
+      "explorer.operation" | "explorer.directory" | "file-document.operation";
+  }
 >;
 export interface ExplorerCommandDependencies {
   osFiles?: {
@@ -51,15 +54,16 @@ export async function handleExplorerCommand(
   const { surfaceStreamReplay, workerEncryption } = dependencies;
   switch (command.type) {
     case "explorer.operation":
+    case "explorer.directory":
     case "file-document.operation": {
       const streamContext = {
         serverId: command.serverId,
         surfaceKind:
-          command.type === "explorer.operation"
+          command.type !== "file-document.operation"
             ? ("explorer" as const)
             : ("file-document" as const),
         surfaceId:
-          command.type === "explorer.operation"
+          command.type !== "file-document.operation"
             ? command.explorerId
             : command.documentId,
         operationId: command.operationId,
@@ -76,6 +80,12 @@ export async function handleExplorerCommand(
       let outcome: SurfaceOperationOutcomeContent;
       let complete = true;
       try {
+        if (
+          command.type === "explorer.directory" &&
+          request.type !== "explorer.directory.list"
+        ) {
+          throw new Error("A project directory request can only list files.");
+        }
         if (command.type === "file-document.operation") {
           const location = fileDocumentPrivateStateProtectedContentSchema.parse(
             await decodeSurfacePrivateStateForWorker({

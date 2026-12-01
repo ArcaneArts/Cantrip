@@ -41,6 +41,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useFileChangeActivity } from "./use-file-change-activity";
 import { useSidebarFolderExpansion } from "./use-sidebar-folder-expansion";
+import type { WorktreeDirectoryTarget } from "@/lib/api/files";
 import {
   useSidebarFileDrop,
   type SidebarFileImporter,
@@ -450,6 +451,7 @@ function SidebarDirectoryNode({
   activePath,
   continuityKey,
   depth,
+  directoryTarget,
   entry,
   expandedPaths,
   explorerId,
@@ -484,6 +486,7 @@ function SidebarDirectoryNode({
   activePath: string | null;
   continuityKey: string | null;
   depth: number;
+  directoryTarget?: WorktreeDirectoryTarget | null;
   entry: ExplorerEntry;
   expandedPaths: ReadonlySet<string>;
   explorerId: string;
@@ -517,6 +520,7 @@ function SidebarDirectoryNode({
 }) {
   const expanded = expandedPaths.has(entry.path);
   const { directory, entries } = useExplorerDirectory({
+    directoryTarget,
     enabled: expanded && queryEnabled,
     explorerId,
     gitStatus: undefined,
@@ -625,6 +629,7 @@ function SidebarDirectoryNode({
                   activePath={activePath}
                   continuityKey={continuityKey}
                   depth={depth + 1}
+                  directoryTarget={directoryTarget}
                   entry={child}
                   expandedPaths={expandedPaths}
                   explorerId={explorerId}
@@ -705,8 +710,9 @@ export function sidebarFileAncestorPaths(path: string | null): string[] {
 export function ProjectSidebarFileTree({
   visible = true,
   activePath,
+  directoryTarget,
   error,
-  explorer,
+  explorer: savedExplorer,
   loading,
   onCreateFolder,
   onCreateFile,
@@ -728,6 +734,7 @@ export function ProjectSidebarFileTree({
 }: {
   visible?: boolean;
   activePath: string | null;
+  directoryTarget?: WorktreeDirectoryTarget | null;
   error?: string | null;
   explorer: ExplorerSummary | null;
   loading: boolean;
@@ -763,6 +770,19 @@ export function ProjectSidebarFileTree({
   workerId: string | null;
   workerOnline: boolean;
 }) {
+  const explorer = directoryTarget
+    ? {
+        id: JSON.stringify([
+          "worktree",
+          directoryTarget.worktreeId,
+          directoryTarget.cantripOsBindingId,
+          directoryTarget.cantripOsRuntimeGeneration,
+        ]),
+        projectId: directoryTarget.projectId,
+        worktreeId: directoryTarget.worktreeId,
+        activeWorkerId: directoryTarget.workerId,
+      }
+    : savedExplorer;
   const shiftKeyHeld = useShiftKeyHeld();
   const openFileHistory = (path: string) => {
     if (!explorer) return;
@@ -808,11 +828,14 @@ export function ProjectSidebarFileTree({
     [],
   );
   const { directory, entries } = useExplorerDirectory({
+    directoryTarget,
     enabled: Boolean(explorer) && visible && streamEncryption.ready,
     explorerId: explorer?.id ?? "unavailable",
     gitStatus: undefined,
     path: "",
-    preservePreviousDataKey: streamEncryption.continuityKey,
+    preservePreviousDataKey: directoryTarget
+      ? null
+      : streamEncryption.continuityKey,
     projectId: explorer?.projectId ?? "unavailable",
     queryScope: streamEncryption.bindingKey ?? "unavailable",
     worktreeId: explorer?.worktreeId ?? "unavailable",
@@ -1151,8 +1174,11 @@ export function ProjectSidebarFileTree({
                   entry.kind === "directory" ? (
                     <SidebarDirectoryNode
                       activePath={activePath}
-                      continuityKey={streamEncryption.continuityKey}
+                      continuityKey={
+                        directoryTarget ? null : streamEncryption.continuityKey
+                      }
                       depth={0}
+                      directoryTarget={directoryTarget}
                       editingPath={renameTarget?.path ?? null}
                       entry={entry}
                       expandedPaths={expandedPaths}

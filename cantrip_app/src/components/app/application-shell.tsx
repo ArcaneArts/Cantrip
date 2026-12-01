@@ -1,4 +1,7 @@
-import { surfaceOsFilePlacement } from "@/lib/os-file-placement";
+import {
+  surfaceOsFilePlacement,
+  type SidebarFileLocation,
+} from "@/lib/os-file-placement";
 import { surfaceWorktreeId } from "@/lib/sidebar-file-tabs";
 import { useProjectAlertCounts } from "@/lib/project-alert-counts";
 import {
@@ -785,6 +788,7 @@ export function App() {
     runConfigurationRuntimes,
     runConfigurations,
     terminals,
+    worktreePlacements,
     worktreeStatuses,
     worktrees,
   } = projectWorkspaceResources;
@@ -936,7 +940,7 @@ export function App() {
     queryClient,
   });
   const openSidebarOwnedFile = async (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     path: string,
     preview: boolean,
     viewer?: string | null,
@@ -968,7 +972,7 @@ export function App() {
       explorer,
       path,
     }: {
-      explorer: ExplorerSummary;
+      explorer: SidebarFileLocation;
       path: string;
     }) => openSidebarOwnedFile(explorer, path, false),
   });
@@ -1217,7 +1221,13 @@ export function App() {
       setDesktopSidebarDrawerOpen(true);
     },
   );
+  const directDirectoryReads =
+    bootstrap.data?.capabilities.projectDirectoryReads === true;
   const sidebarExplorerModel = useSidebarExplorerModel({
+    directDirectoryReads,
+    directoryPlacements: directDirectoryReads
+      ? worktreePlacements.data
+      : undefined,
     remoteDesktop: remoteDesktop.data,
     revealedWorktreeId: sidebarFileReveal?.worktreeId,
     unavailablePaneIds: unavailableDetachedPaneIds,
@@ -1230,10 +1240,12 @@ export function App() {
     openCreatedTab,
     selectedProjectId,
     selectedSurface,
+    startupChat: workspaceConnection.loading ? startupChat : null,
     tabLayout: tabLayout.data,
     worktrees: worktrees.data,
   });
   const {
+    directoryTarget: sidebarDirectoryTarget,
     openCreatedTabRef,
     openExplorerIds,
     openExplorers,
@@ -1243,12 +1255,14 @@ export function App() {
     sidebarFileDestinationError,
   } = sidebarExplorerModel;
   const {
+    getSidebarFileExplorer,
     onlineWorkerIds,
     sidebarExplorerCreationInput,
     sidebarExplorerCreationKey,
     sidebarFileWorkerId,
     sidebarFileWorkerOnline,
   } = useSidebarExplorerProvisioning({
+    directDirectoryReads,
     visible: projectSidebarPage === "files",
     explorers: explorers.data,
     explorersIsSuccess: explorers.isSuccess,
@@ -1256,6 +1270,7 @@ export function App() {
     lifecycle: explorerLifecycle,
     model: sidebarExplorerModel,
     mutations: { createSidebarExplorerMutation },
+    queryClient,
     selectedProject,
     selectedProjectId,
     selectedProjectWorkerId,
@@ -2362,6 +2377,7 @@ export function App() {
     settings, settingsPolicyId, settingsSection, showAppToast, showArchivedStandaloneChats,
     showChatConsole, showContentTitlebar, showCustomizations, showImporter, showProjectSettings,
     showServerAdmin, showSettings, sidebarCollapsed, sidebarExplorer, sidebarFileDestinationError,
+    directDirectoryReads, getSidebarFileExplorer, sidebarDirectoryTarget, worktreePlacements,
     sidebarFileWorkerId, sidebarFileWorkerOnline,
     sidebarRef, sidebarResizing, sidebarWidth,
     standaloneChatCreationAvailable, standaloneChatCreationUnavailableReason, standaloneChatWorkerAvailable, standaloneChats, standaloneFilePath,

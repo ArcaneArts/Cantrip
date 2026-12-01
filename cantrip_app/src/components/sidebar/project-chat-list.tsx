@@ -10,11 +10,16 @@ import {
   ProjectSidebarFileTree,
   type ExplorerFileMutationAuthorization,
 } from "@/components/sidebar/project-sidebar-file-tree";
+import type { SidebarFileLocation } from "@/lib/os-file-placement";
+import type { WorktreeDirectoryTarget } from "@/lib/api/files";
 import type { SidebarFileImporter } from "./sidebar-file-drop";
 
 export function ProjectChatList({
   filesVisible = true,
   fileExplorer,
+  fileDirectoryTarget,
+  getFileExplorer,
+  onFileActionError,
   filePreviewPath,
   fileTreeError,
   fileGraphAvailable,
@@ -53,6 +58,9 @@ export function ProjectChatList({
     ...args: Parameters<SidebarFileImporter>
   ) => Promise<void>;
   fileExplorer: ExplorerSummary | null;
+  fileDirectoryTarget?: WorktreeDirectoryTarget | null;
+  getFileExplorer?(): Promise<ExplorerSummary>;
+  onFileActionError?(error: unknown): void;
   filePreviewPath: string | null;
   fileTreeError?: string | null;
   fileGraphAvailable: boolean;
@@ -62,7 +70,7 @@ export function ProjectChatList({
   fileTreeWorkerOnline: boolean;
   fileRevealLabel?: string;
   overviewSelected: boolean;
-  onFilePin(explorer: ExplorerSummary, entry: ExplorerEntry): void;
+  onFilePin(explorer: SidebarFileLocation, entry: ExplorerEntry): void;
   onFileCreateFolder(
     explorer: ExplorerSummary,
     parentPath: string,
@@ -81,15 +89,18 @@ export function ProjectChatList({
   ): Promise<void>;
   onFileOpenGraph(explorer: ExplorerSummary, entry: ExplorerEntry): void;
   onFileOpenNative(
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
     localFolder: boolean,
   ): void;
-  onFileOpenNativeRoot(explorer: ExplorerSummary, localFolder: boolean): void;
-  onFileOpenTerminal(explorer: ExplorerSummary, entry: ExplorerEntry): void;
-  onFilePreview(explorer: ExplorerSummary, entry: ExplorerEntry): void;
+  onFileOpenNativeRoot(
+    explorer: SidebarFileLocation,
+    localFolder: boolean,
+  ): void;
+  onFileOpenTerminal(explorer: SidebarFileLocation, entry: ExplorerEntry): void;
+  onFilePreview(explorer: SidebarFileLocation, entry: ExplorerEntry): void;
   onFileOpenAs?(
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
     viewer: string | null,
   ): void;
@@ -113,6 +124,22 @@ export function ProjectChatList({
   projectRevealLabel?: string;
   selectedProjectId: string | null;
 }) {
+  const actionsAvailable = Boolean(
+    fileExplorer || (fileDirectoryTarget && getFileExplorer),
+  );
+  const location: SidebarFileLocation | null = fileDirectoryTarget
+    ? { ...fileDirectoryTarget, activeWorkerId: fileDirectoryTarget.workerId }
+    : fileExplorer;
+  const resolveExplorer = async () => {
+    if (fileDirectoryTarget && getFileExplorer) return getFileExplorer();
+    if (fileExplorer) return fileExplorer;
+    throw new Error("The project file explorer is unavailable.");
+  };
+  const runFileAction = (action: (explorer: ExplorerSummary) => void) => {
+    void resolveExplorer()
+      .then(action)
+      .catch(onFileActionError ?? (() => undefined));
+  };
   return (
     <>
       <div className="contents">
@@ -129,100 +156,80 @@ export function ProjectChatList({
                     error={fileTreeError}
                     explorer={fileExplorer}
                     loading={fileTreeLoading}
+                    directoryTarget={fileDirectoryTarget}
                     onImportFiles={
-                      fileExplorer && onFileImport
-                        ? (...args) => onFileImport(fileExplorer, ...args)
+                      actionsAvailable && onFileImport
+                        ? async (...args) =>
+                            onFileImport(await resolveExplorer(), ...args)
                         : undefined
                     }
-                    onCreateFile={(parentPath, name, authorization) => {
-                      if (!fileExplorer)
-                        return Promise.reject(
-                          new Error(
-                            "The project file explorer is unavailable.",
-                          ),
-                        );
-                      return onFileCreateFile(
-                        fileExplorer,
+                    onCreateFile={async (parentPath, name, authorization) =>
+                      onFileCreateFile(
+                        await resolveExplorer(),
                         parentPath,
                         name,
                         authorization,
-                      );
-                    }}
-                    onCreateFolder={(parentPath, authorization) => {
-                      if (!fileExplorer) {
-                        return Promise.reject(
-                          new Error(
-                            "The project file explorer is unavailable.",
-                          ),
-                        );
-                      }
-                      return onFileCreateFolder(
-                        fileExplorer,
+                      )
+                    }
+                    onCreateFolder={async (parentPath, authorization) =>
+                      onFileCreateFolder(
+                        await resolveExplorer(),
                         parentPath,
                         authorization,
-                      );
-                    }}
-                    onDelete={(entry, authorization) => {
-                      if (!fileExplorer) {
-                        return Promise.reject(
-                          new Error(
-                            "The project file explorer is unavailable.",
-                          ),
-                        );
-                      }
-                      return onFileDelete(fileExplorer, entry, authorization);
-                    }}
+                      )
+                    }
+                    onDelete={async (entry, authorization) =>
+                      onFileDelete(
+                        await resolveExplorer(),
+                        entry,
+                        authorization,
+                      )
+                    }
                     onOpenGraph={
-                      fileGraphAvailable && fileExplorer
-                        ? (entry) => onFileOpenGraph(fileExplorer, entry)
+                      fileGraphAvailable && actionsAvailable
+                        ? (entry) =>
+                            runFileAction((explorer) =>
+                              onFileOpenGraph(explorer, entry),
+                            )
                         : undefined
                     }
                     onOpenNative={
-                      fileRevealLabel && fileExplorer
+                      fileRevealLabel && location
                         ? (entry, localFolder) =>
-                            onFileOpenNative(fileExplorer, entry, localFolder)
+                            onFileOpenNative(location, entry, localFolder)
                         : undefined
                     }
                     onOpenNativeRoot={
-                      fileRevealLabel && fileExplorer
+                      fileRevealLabel && location
                         ? (localFolder) =>
-                            onFileOpenNativeRoot(fileExplorer, localFolder)
+                            onFileOpenNativeRoot(location, localFolder)
                         : undefined
                     }
                     onOpenTerminal={
-                      fileExplorer
-                        ? (entry) => onFileOpenTerminal(fileExplorer, entry)
+                      location
+                        ? (entry) => onFileOpenTerminal(location, entry)
                         : undefined
                     }
                     onPin={(entry) => {
-                      if (fileExplorer) onFilePin(fileExplorer, entry);
+                      if (location) onFilePin(location, entry);
                     }}
                     onOpenAs={
-                      onFileOpenAs
-                        ? (entry, viewer) => {
-                            if (fileExplorer)
-                              onFileOpenAs(fileExplorer, entry, viewer);
-                          }
+                      onFileOpenAs && location
+                        ? (entry, viewer) =>
+                            onFileOpenAs(location, entry, viewer)
                         : undefined
                     }
                     onPreview={(entry) => {
-                      if (fileExplorer) onFilePreview(fileExplorer, entry);
+                      if (location) onFilePreview(location, entry);
                     }}
-                    onRename={(entry, name, authorization) => {
-                      if (!fileExplorer) {
-                        return Promise.reject(
-                          new Error(
-                            "The project file explorer is unavailable.",
-                          ),
-                        );
-                      }
-                      return onFileRename(
-                        fileExplorer,
+                    onRename={async (entry, name, authorization) =>
+                      onFileRename(
+                        await resolveExplorer(),
                         entry,
                         name,
                         authorization,
-                      );
-                    }}
+                      )
+                    }
                     onRetry={onFileTreeRetry}
                     pinningPath={fileTreePinningPath}
                     revealLabel={fileRevealLabel}

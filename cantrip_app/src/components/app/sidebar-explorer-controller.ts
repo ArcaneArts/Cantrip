@@ -22,7 +22,12 @@ import type {
   ExplorerLifecycleActions,
 } from "@/components/explorer/explorer-view";
 import type { AppToastInput } from "@/components/ui/app-toast";
-import { createExplorer, getProjectWorktrees } from "@/lib/api";
+import { createExplorer, getExplorers, getProjectWorktrees } from "@/lib/api";
+import type { WorktreeDirectoryTarget } from "@/lib/api/files";
+import {
+  clientSessionIdentityMatches,
+  getClientSessionIdentitySnapshot,
+} from "@/lib/client-session";
 import { getCantripOsBindings } from "@/lib/api/cantrip-os";
 import { projectFilePath } from "@/components/chat/markdown-file-link";
 import { errorMessage as errorText } from "@/lib/error-message";
@@ -261,6 +266,8 @@ export function createProjectExplorerFileOpening({
 }
 
 export function useSidebarExplorerModel({
+  directDirectoryReads = false,
+  directoryPlacements,
   revealedWorktreeId,
   unavailablePaneIds,
   environment,
@@ -268,10 +275,13 @@ export function useSidebarExplorerModel({
   openCreatedTab,
   selectedProjectId,
   selectedSurface,
+  startupChat,
   remoteDesktop,
   tabLayout,
   worktrees,
 }: {
+  directDirectoryReads?: boolean;
+  directoryPlacements?: ProjectWorktreeSummary[];
   revealedWorktreeId?: string;
   unavailablePaneIds: ReadonlySet<string>;
   environment: Pick<
@@ -282,21 +292,33 @@ export function useSidebarExplorerModel({
   openCreatedTab: OpenCreatedTab;
   selectedProjectId: string | null;
   selectedSurface: ProjectSurface | undefined;
+  startupChat?: ChatSummary | null;
   remoteDesktop?: RemoteDesktopSummary;
   tabLayout: ProjectTabLayoutSummary | undefined;
   worktrees: ProjectWorktreeSummary[] | undefined;
 }) {
   const { explorerFileTarget, popoutTarget, projectOverviewPopoutTarget } =
     environment;
-  const selectedWorktreeId = surfaceWorktreeId(selectedSurface, remoteDesktop);
+  const retainedChat =
+    !selectedSurface && startupChat?.projectId === selectedProjectId
+      ? startupChat
+      : null;
+  const selectedWorktreeId =
+    surfaceWorktreeId(selectedSurface, remoteDesktop) ??
+    retainedChat?.activeWorktreeId;
   const sidebarDesiredWorktreeId =
     revealedWorktreeId ??
     selectedWorktreeId ??
-    primaryWorktreeId(worktrees ?? []);
+    primaryWorktreeId(directoryPlacements ?? worktrees ?? []);
   const sidebarOsPlacement =
     revealedWorktreeId && revealedWorktreeId !== selectedWorktreeId
       ? {}
-      : surfaceOsFilePlacement(selectedSurface, remoteDesktop);
+      : retainedChat?.cantripOsBindingId
+        ? {
+            cantripOsBindingId: retainedChat.cantripOsBindingId,
+            cantripOsRuntimeGeneration: retainedChat.cantripOsRuntimeGeneration,
+          }
+        : surfaceOsFilePlacement(selectedSurface, remoteDesktop);
   const sidebarDesiredWorkerId = sidebarOsPlacement?.cantripOsBindingId
     ? selectedSurface?.kind === "file"
       ? selectedSurface.entity.workerId
@@ -306,8 +328,34 @@ export function useSidebarExplorerModel({
         ? selectedSurface.entity.activeWorkerId
         : selectedSurface?.kind === "remote-desktop"
           ? remoteDesktop?.workerId
-          : null
+          : (retainedChat?.activeWorkerId ?? null)
     : null;
+  const directoryPlacement = directoryPlacements?.find(
+    (placement) =>
+      placement.id === sidebarDesiredWorktreeId &&
+      placement.projectId === selectedProjectId &&
+      placement.lifecycleState === "ready",
+  );
+  const directoryTarget: WorktreeDirectoryTarget | null =
+    directDirectoryReads &&
+    sidebarOsPlacement?.cantripOsBindingId &&
+    selectedProjectId &&
+    sidebarDesiredWorktreeId &&
+    sidebarDesiredWorkerId
+      ? {
+          ...sidebarOsPlacement,
+          projectId: selectedProjectId,
+          worktreeId: sidebarDesiredWorktreeId,
+          workerId: sidebarDesiredWorkerId,
+        }
+      : directoryPlacement && sidebarOsPlacement
+        ? {
+            ...sidebarOsPlacement,
+            projectId: directoryPlacement.projectId,
+            worktreeId: directoryPlacement.id,
+            workerId: sidebarDesiredWorkerId ?? directoryPlacement.workerId,
+          }
+        : null;
   const sidebarExplorer =
     sidebarOsPlacement === null
       ? null
@@ -348,6 +396,7 @@ export function useSidebarExplorerModel({
   const openCreatedTabRef = useRef(openCreatedTab);
   openCreatedTabRef.current = openCreatedTab;
   return {
+    directoryTarget,
     openCreatedTabRef,
     openExplorerIds,
     openExplorers,
@@ -423,6 +472,7 @@ export function sidebarExplorerProvisioningDetails({
 }
 
 export function useSidebarExplorerProvisioning({
+  directDirectoryReads = false,
   visible = true,
   explorers,
   explorersIsSuccess,
@@ -430,12 +480,14 @@ export function useSidebarExplorerProvisioning({
   lifecycle,
   model,
   mutations,
+  queryClient,
   selectedProject,
   selectedProjectId,
   selectedProjectWorkerId,
   tabLayoutIsSuccess,
   workers,
 }: {
+  directDirectoryReads?: boolean;
   visible?: boolean;
   explorers: ExplorerSummary[] | undefined;
   explorersIsSuccess: boolean;
@@ -448,10 +500,11 @@ export function useSidebarExplorerProvisioning({
     Partial<
       Pick<
         SidebarExplorerModel,
-        "sidebarOsPlacement" | "sidebarDesiredWorkerId"
+        "sidebarOsPlacement" | "sidebarDesiredWorkerId" | "directoryTarget"
       >
     >;
   mutations: Pick<SidebarExplorerMutations, "createSidebarExplorerMutation">;
+  queryClient: QueryClient;
   selectedProject: ProjectSummary | undefined;
   selectedProjectId: string | null;
   selectedProjectWorkerId: string | null;
@@ -460,6 +513,7 @@ export function useSidebarExplorerProvisioning({
 }) {
   const { sidebarExplorerCreationKeyRef } = lifecycle;
   const {
+    directoryTarget,
     sidebarDesiredWorktreeId,
     sidebarExplorer,
     sidebarOsPlacement,
@@ -476,9 +530,9 @@ export function useSidebarExplorerProvisioning({
     [workers],
   );
   const {
-    sidebarExplorerCreationInput,
+    sidebarExplorerCreationInput: legacyCreationInput,
     sidebarExplorerCreationKey,
-    sidebarFileWorkerId,
+    sidebarFileWorkerId: fallbackFileWorkerId,
     sidebarFileWorkerOnline,
     sidebarHasDesiredExplorer,
   } = sidebarExplorerProvisioningDetails({
@@ -490,8 +544,78 @@ export function useSidebarExplorerProvisioning({
     sidebarOsPlacement,
     sidebarDesiredWorkerId,
   });
+  const sidebarFileWorkerId = directoryTarget?.workerId ?? fallbackFileWorkerId;
+  const sidebarExplorerCreationInput = directoryTarget
+    ? {
+        projectId: directoryTarget.projectId,
+        worktreeId: directoryTarget.worktreeId,
+        cantripOsBindingId: directoryTarget.cantripOsBindingId,
+        cantripOsRuntimeGeneration: directoryTarget.cantripOsRuntimeGeneration,
+      }
+    : legacyCreationInput;
+  const actionScope = directoryTarget
+    ? JSON.stringify(directoryTarget)
+    : sidebarExplorerCreationKey;
+  const directoryScope = JSON.stringify([actionScope, sidebarFileWorkerId]);
+  const directoryScopeRef = useRef(directoryScope);
+  directoryScopeRef.current = directoryScope;
+  const pendingExplorer = useRef<{
+    scope: string;
+    promise: Promise<ExplorerSummary>;
+  } | null>(null);
+  const getSidebarFileExplorer = async () => {
+    const identity = getClientSessionIdentitySnapshot();
+    const assertCurrent = () => {
+      if (
+        !identity ||
+        !clientSessionIdentityMatches(identity) ||
+        directoryScopeRef.current !== directoryScope
+      )
+        throw new Error("The selected file checkout changed.");
+    };
+    assertCurrent();
+    if (
+      sidebarHasDesiredExplorer &&
+      sidebarExplorer?.activeWorkerId === sidebarFileWorkerId
+    )
+      return sidebarExplorer;
+    if (!sidebarExplorerCreationInput || !actionScope)
+      throw new Error("The selected file checkout is unavailable.");
+    const input = sidebarExplorerCreationInput;
+    const scope = JSON.stringify([directoryScope, identity]);
+    if (pendingExplorer.current?.scope === scope)
+      return pendingExplorer.current.promise;
+    const promise = (async () => {
+      const available = await queryClient.fetchQuery({
+        queryKey: ["explorers", input.projectId],
+        queryFn: () => getExplorers(input.projectId),
+        staleTime: 3_000,
+      });
+      assertCurrent();
+      const existing = available.find(
+        (candidate) =>
+          candidate.projectId === input.projectId &&
+          candidate.worktreeId === input.worktreeId &&
+          (!sidebarFileWorkerId ||
+            candidate.activeWorkerId === sidebarFileWorkerId) &&
+          sameOsFilePlacement(candidate, input),
+      );
+      const explorer =
+        existing ?? (await createSidebarExplorerMutation.mutateAsync(input));
+      assertCurrent();
+      return explorer;
+    })();
+    pendingExplorer.current = { scope, promise };
+    try {
+      return await promise;
+    } finally {
+      if (pendingExplorer.current?.promise === promise)
+        pendingExplorer.current = null;
+    }
+  };
   useEffect(() => {
     if (
+      directDirectoryReads ||
       !visible ||
       isPopout ||
       !explorersIsSuccess ||
@@ -508,6 +632,7 @@ export function useSidebarExplorerProvisioning({
     createSidebarExplorerMutation.mutate(sidebarExplorerCreationInput);
   }, [
     createSidebarExplorerMutation,
+    directDirectoryReads,
     explorersIsSuccess,
     visible,
     isPopout,
@@ -518,10 +643,13 @@ export function useSidebarExplorerProvisioning({
     tabLayoutIsSuccess,
   ]);
   return {
+    getSidebarFileExplorer,
     onlineWorkerIds,
     sidebarExplorerCreationInput,
     sidebarExplorerCreationKey,
     sidebarFileWorkerId,
-    sidebarFileWorkerOnline,
+    sidebarFileWorkerOnline: sidebarFileWorkerId
+      ? onlineWorkerIds.has(sidebarFileWorkerId)
+      : sidebarFileWorkerOnline,
   } as const;
 }

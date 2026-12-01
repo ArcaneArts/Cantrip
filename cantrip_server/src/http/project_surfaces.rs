@@ -241,8 +241,35 @@ async fn handle(
         response
     }
 }
+
+async fn directory(
+    State(service): State<Arc<AuthService>>,
+    Extension(ctx): Extension<Arc<Context>>,
+    Path((project, worktree)): Path<(String, String)>,
+    request: Request,
+) -> Response {
+    let owner = &ctx.principal.user.as_ref().unwrap().id;
+    let query = super::account::query(request.uri());
+    let result: Result<Response> = async {
+        let raw = match body::parse_js(request, service.config.api_body_limit_bytes).await {
+            Ok(value) => value,
+            Err(response) => return Ok(response),
+        };
+        let input = match parse("explorerOperationWireRequestSchema", raw.as_ref())? {
+            Ok(value) => value,
+            Err(response) => return Ok(response),
+        };
+        runtime::directory(&service, owner, &project, &worktree, &query, &input).await
+    }
+    .await;
+    result.unwrap_or_else(|cause| middleware::failure(&service, &ctx.id, &cause))
+}
 pub(super) fn routes() -> Router<Arc<AuthService>> {
     Router::new()
+        .route(
+            "/api/projects/{projectId}/worktrees/{worktreeId}/directory",
+            post(directory),
+        )
         .route(
             "/api/projects/{projectId}/explorers",
             get(handle).post(handle),

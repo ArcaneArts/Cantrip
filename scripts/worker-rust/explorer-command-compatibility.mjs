@@ -75,7 +75,7 @@ function context(command) {
   return {
     serverId: command.serverId,
     surfaceKind:
-      command.type === "explorer.operation" ? "explorer" : "file-document",
+      command.type === "file-document.operation" ? "file-document" : "explorer",
     surfaceId: command.explorerId ?? command.documentId,
     operationId: command.operationId,
     direction: "request",
@@ -261,6 +261,21 @@ try {
     return compare(await command(request, changes));
   }
   await run({ type: "explorer.directory.list", path: "" });
+  const direct = { type: "explorer.directory", explorerId: "worktree:fixture" };
+  const directory = await run(
+    { type: "explorer.directory.list", path: "" },
+    direct,
+  );
+  assert.equal(directory.ok, true);
+  const rejected = await run(
+    { type: "explorer.file.create", path: "", name: "must-not-exist.txt" },
+    direct,
+  );
+  assert.equal(rejected.ok, false);
+  assert.equal(
+    rejected.error,
+    "A project directory request can only list files.",
+  );
   for (const query of ["I", "ı", "  INDEX_FILE_NAME_LONG  "])
     await run({ type: "explorer.files.search", query, limit: 10 });
   await run({ type: "explorer.directory.commits", path: "" });

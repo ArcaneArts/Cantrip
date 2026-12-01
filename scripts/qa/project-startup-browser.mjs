@@ -58,6 +58,7 @@ assert.ok(
     "slow-unrelated",
     "slow-navigation",
     "chat-reconnect",
+    "worktree-files",
     "offline",
   ].includes(scenario),
 );
@@ -143,6 +144,11 @@ const chatRow = (page, title) =>
     .filter({ has: page.getByText(title, { exact: true }) });
 const readyTimeout = { timeout: 30_000 };
 const secondChatMessage = "Second saved chat startup check";
+const waitingDirectory = "primary-inflight";
+const primaryOnlyFile = "primary-only.txt";
+const linkedOnlyFile = "linked-only.txt";
+const externalProjectName = "External startup folder QA";
+const externalOnlyFile = "external-only.txt";
 const percentile = (sorted, p) => sorted[Math.ceil(p * sorted.length) - 1];
 const summary = () => {
   const metrics = [
@@ -323,14 +329,75 @@ async function configure(page) {
         modelName: model.model,
       },
     );
-  const [savedChat, secondChat] = await page.evaluate(
-    ({ projectId, titles }) =>
-      Promise.all(
-        titles.map((title) =>
-          window.__qaProjectStartup.createStartupChat(projectId, title),
-        ),
+  let primaryWorktreeId;
+  let linkedWorktreeId;
+  let externalProjectId;
+  if (scenario === "worktree-files") {
+    const { primary, linked } = await page.evaluate(async () => {
+      const primary = (await window.__qaRepositoryFixture.worktrees()).find(
+        ({ isPrimary }) => isPrimary,
+      );
+      const linked = await window.__qaRepositoryFixture.createWorktree({
+        name: "Files QA linked",
+        sourceWorktreeId: primary.id,
+        mode: {
+          type: "newBranch",
+          branch: "files-qa-linked",
+          startPoint: null,
+        },
+      });
+      return { primary, linked };
+    });
+    assert.ok(linked.path.startsWith(fixture.directory + "/"));
+    primaryWorktreeId = primary.id;
+    linkedWorktreeId = linked.id;
+    const folder = join(fixture.repositorySeed.repository, waitingDirectory);
+    const external = join(fixture.directory, "attached-folder");
+    await mkdir(folder);
+    await mkdir(external);
+    await Promise.all([
+      writeFile(
+        join(folder, primaryOnlyFile),
+        "Only the Primary checkout has this file.\n",
       ),
-    { projectId: project.id, titles: startupChats },
+      writeFile(
+        join(linked.path, linkedOnlyFile),
+        "Only the linked checkout has this file.\n",
+      ),
+      writeFile(
+        join(external, externalOnlyFile),
+        "Only the external project has this file.\n",
+      ),
+    ]);
+    const attached = await page.evaluate(
+      (input) => window.__qaProjectStartup.createManagedFolderProject(input),
+      {
+        name: externalProjectName,
+        workerId: fixture.workerId,
+        existingPath: external,
+      },
+    );
+    externalProjectId = attached.id;
+  }
+  const [savedChat, secondChat] = await page.evaluate(
+    ({ projectId, titles, primaryWorktreeId, linkedWorktreeId }) =>
+      Promise.all(
+        titles.map((title, index) => {
+          const worktreeId = index === 0 ? primaryWorktreeId : linkedWorktreeId;
+          return window.__qaProjectStartup.createStartupChat(
+            projectId,
+            title,
+            worktreeId,
+            worktreeId ? "pinned" : undefined,
+          );
+        }),
+      ),
+    {
+      projectId: project.id,
+      titles: startupChats,
+      primaryWorktreeId,
+      linkedWorktreeId,
+    },
   );
   await page.evaluate(
     ({ id, text }) => window.__qaProjectStartup.append(id, text),
@@ -355,7 +422,14 @@ async function configure(page) {
   await page.getByText(latestMessage, { exact: true }).waitFor(readyTimeout);
   await sidebarTab(page, "Files").click();
   await delay(300);
-  return { projectId: project.id, chatId, backgroundProjects, recoveryPath };
+  return {
+    projectId: project.id,
+    chatId,
+    backgroundProjects,
+    recoveryPath,
+    primaryWorktreeId,
+    externalProjectId,
+  };
 }
 
 async function measure(
@@ -477,6 +551,18 @@ async function measure(
             .first()
             .waitFor(readyTimeout);
           clock("firstFileMs");
+          if (scenario === "slow-navigation") {
+            const explorerPath = `/api/projects/${seeded.projectId}/explorers`;
+            assert.ok(
+              !observations.some(
+                ({ requestedAt, path }) =>
+                  requestedAt >= start &&
+                  (path === explorerPath ||
+                    path.includes("/workspace-layouts/")),
+              ),
+              "Files should load while Explorer inventory and pane layout are held",
+            );
+          }
         }
         await sidebarTab(page, "Chats").click();
         await chatRow(page, startupChats[0]).waitFor(readyTimeout);
@@ -577,16 +663,133 @@ async function measure(
     if (verifyInteraction && !startsOffline) {
       if (scenario === "slow-navigation")
         await page.unrouteAll({ behavior: "wait" });
+      let finishPrimary;
+      if (scenario === "worktree-files") {
+        assert.equal(
+          observations.filter(
+            ({ requestedAt, method, path }) =>
+              requestedAt >= start &&
+              method === "POST" &&
+              path === `/api/projects/${seeded.projectId}/explorers`,
+          ).length,
+          0,
+          "Browsing must not create a durable Explorer",
+        );
+        await sidebarTab(page, "Files").click();
+        const started = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        finishPrimary = release.resolve;
+        await page.route(
+          `**/worktrees/${seeded.primaryWorktreeId}/directory`,
+          async (route) => {
+            const read = await route.fetch();
+            assert.equal(read.status(), 200);
+            started.resolve();
+            await release.promise;
+            await route.fulfill({ response: read }).catch(() => {});
+          },
+          { times: 1 },
+        );
+        await page.getByText(waitingDirectory, { exact: true }).click();
+        await Promise.race([
+          started.promise,
+          delay(5_000).then(() => {
+            throw new Error(
+              "No in-flight Primary directory read was observed.",
+            );
+          }),
+        ]);
+        await sidebarTab(page, "Chats").click();
+      }
       await chatRow(page, startupChats[1]).click();
       await page
         .getByText(secondChatMessage, { exact: true })
         .waitFor(readyTimeout);
       await sidebarTab(page, "Files").click();
-      await page.getByText(startupFile, { exact: true }).first().click();
+      const file = finishPrimary ? linkedOnlyFile : startupFile;
+      await page.getByText(file, { exact: true }).first().waitFor(readyTimeout);
+      if (finishPrimary) {
+        finishPrimary();
+        await page.unrouteAll({ behavior: "wait" });
+        assert.equal(
+          await page.getByText(primaryOnlyFile, { exact: true }).count(),
+          0,
+        );
+        assert.equal(
+          await page.getByText(waitingDirectory, { exact: true }).count(),
+          0,
+        );
+        clock("verifiedWorktreeSwitchMs");
+      }
+      await page.getByText(file, { exact: true }).first().click();
       await page
-        .getByRole("tab", { name: startupFile, exact: true })
+        .getByRole("tab", { name: file, exact: true })
         .waitFor(readyTimeout);
       clock("fileAndChatInteractionMs");
+      if (finishPrimary) {
+        await page.getByText(startupFile, { exact: true }).first().click();
+        await page
+          .getByRole("tab", { name: startupFile, exact: true })
+          .waitFor(readyTimeout);
+        const createdExplorers = () =>
+          observations.filter(
+            ({ requestedAt, method, path }) =>
+              requestedAt >= start &&
+              method === "POST" &&
+              path === `/api/projects/${seeded.projectId}/explorers`,
+          ).length;
+        assert.equal(
+          createdExplorers(),
+          0,
+          "Opening files does not require an Explorer",
+        );
+        for (const name of ["linked-created.txt", "linked-created-again.txt"]) {
+          await page
+            .getByRole("tree", { name: "Project files" })
+            .click({ button: "right" });
+          await page
+            .getByRole("menuitem", { name: "Create file in project root" })
+            .click();
+          const field = page.getByRole("textbox", { name: "New file name" });
+          await field.fill(name);
+          await field.press("Enter");
+          await page
+            .getByText(name, { exact: true })
+            .first()
+            .waitFor(readyTimeout);
+        }
+        assert.equal(
+          createdExplorers(),
+          1,
+          "File mutations should share one Explorer in the linked checkout",
+        );
+        await page.waitForFunction(
+          async (id) =>
+            (await window.__qaProjectStartup.getProjectCatalogEntry(id))
+              ?.setupStatus === "ready",
+          seeded.externalProjectId,
+          readyTimeout,
+        );
+        await projectButton(page).click();
+        await page
+          .locator('[data-slot="project-switcher-project"]')
+          .filter({ hasText: externalProjectName })
+          .click();
+        if (
+          (await sidebarTab(page, "Files").getAttribute("aria-selected")) !==
+          "true"
+        )
+          await sidebarTab(page, "Files").click();
+        await page
+          .getByText(externalOnlyFile, { exact: true })
+          .first()
+          .waitFor(readyTimeout);
+        assert.equal(
+          await page.getByText(linkedOnlyFile, { exact: true }).count(),
+          0,
+        );
+        clock("verifiedExternalFolderMs");
+      }
     }
     if (scenario !== "offline" && !verifyInteraction)
       await sidebarTab(page, "Files").click();
@@ -677,6 +880,7 @@ try {
           pathname === "/api/settings" ||
           pathname === "/api/project-workspaces" ||
           (pathname === "/api/projects" && !searchParams.has("projectId")) ||
+          pathname === `/api/projects/${seeded.projectId}/explorers` ||
           pathname.includes("/workspace-layouts/")
         )
           await delay(2_500);
