@@ -1,0 +1,119 @@
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { seedEditorRepository } from "./editor-repository-fixture.mjs";
+
+const git = promisify(execFile);
+
+export const startupProject = "Editor-Recovery-QA";
+export const startupChats = ["Startup saved chat", "Startup second chat"];
+export const startupFile = "qa.txt";
+export const startupFileText = "Cantrip editor recovery baseline";
+export const latestMessage = "Project startup retained message";
+
+export function startupFixturePlugin() {
+  return {
+    name: "cantrip-qa-project-startup",
+    transform(source, id) {
+      if (!id.replaceAll("\\", "/").endsWith("/cantrip_app/src/main.tsx"))
+        return null;
+      // Expose real APIs for fixture population. Timed reads use the regular UI.
+      return {
+        code:
+          source +
+          `
+import { request as startupRequest } from "@/lib/api-client";
+import { createChat as createStartupChat } from "@/lib/api/chats";
+import { createModelProfile, createModelProvider } from "@/lib/api/models";
+import { updateSettings } from "@/lib/api/settings";
+import { createEncryptedChatTurn } from "@/lib/chat-message-encryption";
+import { getWorkers as startupWorkers } from "@/lib/api/worker-wire";
+import { createGithubProject as createStartupProject } from "@/lib/project-encryption";
+
+globalThis.__qaProjectStartup = {
+  createStartupChat, createStartupProject, startupWorkers,
+  async configureModel({ baseUrl, modelName }) {
+    const provider = await createModelProvider({
+      name: "Disposable startup provider", kind: "openai-compatible", baseUrl, apiKey: null,
+    });
+    const model = await createModelProfile({
+      name: "Disposable startup model",
+      routes: [{ providerId: provider.id, modelName, enabled: true }],
+    });
+    await updateSettings({ defaultModelId: model.id, autoNameChats: false });
+  },
+  async append(chatId, text) {
+    const messageId = crypto.randomUUID();
+    const { message } = await createEncryptedChatTurn({
+      text, attachments: [], idempotencyKey: messageId, messageId,
+      mode: "default", modelId: "qa-fixture", promptId: crypto.randomUUID(),
+      reasoningEffort: null,
+    });
+    await startupRequest("/api/chats/" + encodeURIComponent(chatId) + "/messages", {
+      method: "POST", body: JSON.stringify(message),
+    });
+  },
+};
+`,
+        map: null,
+      };
+    },
+  };
+}
+
+export async function populateStartupRepositories(
+  fixture,
+  projectCount,
+  changeCount,
+) {
+  const { directory, workerId, repositorySeed } = fixture;
+  const backgroundDirectory = join(directory, "startup-background");
+  const background = [];
+  for (let index = 1; index < projectCount; index++) {
+    background.push(
+      await seedEditorRepository(
+        join(backgroundDirectory, String(index)),
+        workerId,
+        "Startup-Background-" + index,
+      ),
+    );
+  }
+
+  const checkout = background.at(-1)?.repository ?? repositorySeed.repository;
+  const changed = join(checkout, "changes");
+  await mkdir(changed, { recursive: true });
+  for (let index = 0; index < changeCount; index += 100) {
+    await Promise.all(
+      Array.from({ length: Math.min(100, changeCount - index) }, (_, offset) =>
+        writeFile(
+          join(changed, "item-" + (index + offset) + ".txt"),
+          "Tracked startup fixture\n",
+        ),
+      ),
+    );
+  }
+  if (changeCount > 0) {
+    await git("git", ["-C", checkout, "add", "changes"]);
+    await git("git", [
+      "-C",
+      checkout,
+      "commit",
+      "-m",
+      "Seed startup status fixture",
+    ]);
+    for (let index = 0; index < changeCount; index += 100) {
+      await Promise.all(
+        Array.from(
+          { length: Math.min(100, changeCount - index) },
+          (_, offset) =>
+            writeFile(
+              join(changed, "item-" + (index + offset) + ".txt"),
+              "Uncommitted startup fixture\n",
+            ),
+        ),
+      );
+    }
+  }
+  return background.map(({ input }) => input);
+}

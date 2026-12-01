@@ -318,6 +318,7 @@ export async function encryptionSessionState(
     password,
   });
   if (access.status === "ready") {
+    performance.mark("cantrip.session.authorized");
     return { kind: "authenticated", ...context };
   }
   if (access.status === "recovery-artifact-required") {

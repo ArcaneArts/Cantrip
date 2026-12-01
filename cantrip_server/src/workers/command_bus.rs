@@ -691,7 +691,7 @@ impl LimitedCommandBus {
         // task: offline callbacks can hold the bridge lifecycle lock.
         let mut reservation = Box::pin(self.dispatch.clone().lock_owned());
         let reserved = reservation.as_mut().now_or_never();
-        tokio::spawn(async move {
+        crate::operations::request_timing::worker(tokio::spawn(async move {
             let _task = task;
             let dispatch = match reserved {
                 Some(guard) => guard,
@@ -708,7 +708,7 @@ impl LimitedCommandBus {
                     dispatch,
                 )
                 .await
-        })
+        }))
         .await
         .map_err(|error| {
             CommandFailure::Owner(anyhow::anyhow!("Worker command task failed: {error}"))

@@ -1,0 +1,553 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cpus, platform, release, totalmem } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs, promisify } from "node:util";
+import { chromium } from "playwright-core";
+import { taskModelProvider } from "../server-rust/task-model-provider.mjs";
+import { nativeDesktopBridge } from "../server-rust/native-desktop-bridge.mjs";
+import { benchmarkNativeStartup } from "./project-startup-native.mjs";
+import { startEditorRecoveryFixture } from "./editor-recovery-fixture.mjs";
+import {
+  latestMessage,
+  populateStartupRepositories,
+  startupChats,
+  startupFile,
+  startupFixturePlugin,
+  startupProject,
+} from "./project-startup-fixture.mjs";
+
+const { values } = parseArgs({
+  options: {
+    server: { type: "string" },
+    worker: { type: "string" },
+    codex: { type: "string" },
+    cli: { type: "string" },
+    native: { type: "boolean" },
+    output: { type: "string" },
+    samples: { type: "string", default: "20" },
+    "interval-ms": { type: "string", default: "4500" },
+    projects: { type: "string", default: "8" },
+    messages: { type: "string", default: "140" },
+    changes: { type: "string", default: "1100" },
+    scenario: { type: "string", default: "running" },
+  },
+});
+const integer = (name, minimum) => {
+  const result = Number(values[name]);
+  assert.ok(
+    Number.isSafeInteger(result) && result >= minimum,
+    "Invalid --" + name,
+  );
+  return result;
+};
+const samples = integer("samples", 1);
+const intervalMs = integer("interval-ms", 0);
+const projectCount = integer("projects", 2);
+const messageCount = integer("messages", 1);
+const changeCount = integer("changes", 0);
+const { scenario } = values;
+assert.ok(
+  ["running", "restarted", "cold-cache", "slow-unrelated", "offline"].includes(
+    scenario,
+  ),
+);
+assert.ok(
+  values.server && values.worker && values.output,
+  "Pass --server, --worker, and --output",
+);
+assert.equal(
+  Boolean(values.codex),
+  Boolean(values.cli),
+  "Pass both --codex and --cli to test sending",
+);
+assert.ok(
+  !values.native || scenario === "running" || scenario === "restarted",
+  "Native scenarios are running and restarted",
+);
+if (values.codex) {
+  process.env.CANTRIP_CODEX_BIN = resolve(values.codex);
+  process.env.CANTRIP_CLI_BIN = resolve(values.cli);
+}
+const root = fileURLToPath(new URL("../../", import.meta.url));
+
+const observations = [];
+const setupStartedAt = performance.now();
+const model = values.codex ? await taskModelProvider() : null;
+const native = values.native ? await nativeDesktopBridge() : null;
+let fixture;
+try {
+  fixture = await startEditorRecoveryFixture({
+    repositoryProject: true,
+    nativeLoopbackOrigin: Boolean(native),
+    serverExecutable: values.server,
+    workerExecutable: values.worker,
+    serverEnvironment: { CANTRIP_REQUEST_TIMINGS: "1" },
+    clientPlugins: [startupFixturePlugin(), ...(native ? [native.plugin] : [])],
+    observeTraffic: (entry) => observations.push(entry),
+  });
+  native?.setClientOrigin(fixture.origin);
+} catch (error) {
+  await native?.close();
+  await model?.close();
+  throw error;
+}
+const started = promisify(execFile);
+const { stdout: commit } = await started("git", ["rev-parse", "HEAD"]);
+const records = [];
+const errors = [];
+let browser;
+let context;
+const environment = {
+  commit: commit.trim(),
+  node: process.version,
+  platform: platform(),
+  release: release(),
+  cpu: cpus()[0]?.model,
+  logicalCpus: cpus().length,
+  memoryBytes: totalmem(),
+  runtime: "headless Chromium",
+  scenario,
+  samples,
+  intervalMs,
+  projectCount,
+  messageCount,
+  changeCount,
+  viewport: "1440x900",
+  server: resolve(values.server),
+  worker: resolve(values.worker),
+  fixtureSetupMs: Math.round(performance.now() - setupStartedAt),
+};
+const output = resolve(values.output);
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const sidebarTab = (page, name) => page.getByRole("tab", { name, exact: true });
+const composer = (page) =>
+  page.locator("textarea[aria-autocomplete=list]").first();
+const projectButton = (page) => button(page, "Switch project");
+const chatRow = (page, title) =>
+  page
+    .getByRole("list", { name: "Active chats", exact: true })
+    .getByRole("button", { name: title, exact: true });
+const readyTimeout = { timeout: 30_000 };
+const percentile = (sorted, p) => sorted[Math.ceil(p * sorted.length) - 1];
+const summary = () => {
+  const metrics = [
+    "usableMs",
+    "freshMessagesMs",
+    "firstFileMs",
+    "firstChatMs",
+    "composerMs",
+    "firstSendMs",
+    "apiRequests",
+    "apiResponseBodyBytes",
+    "databaseWaitMs",
+    "workerWaitMs",
+    "workerCommands",
+    "unrelatedWorktreeRequests",
+  ];
+  return Object.fromEntries(
+    metrics.flatMap((metric) => {
+      const measured = records
+        .map((record) => record[metric])
+        .filter(Number.isFinite)
+        .sort((a, b) => a - b);
+      return measured.length === 0
+        ? []
+        : [
+            [
+              metric,
+              {
+                samples: measured.length,
+                p50: percentile(measured, 0.5),
+                p95: percentile(measured, 0.95),
+              },
+            ],
+          ];
+    }),
+  );
+};
+
+async function save() {
+  await writeFile(
+    output,
+    JSON.stringify(
+      { environment, summary: summary(), records, errors },
+      null,
+      2,
+    ) + "\n",
+  );
+}
+
+function captureTraffic(record, start) {
+  const loadEnded = start + (record.usableMs ?? performance.now() - start);
+  const traffic = observations.filter(
+    ({ requestedAt }) => requestedAt >= start && requestedAt <= loadEnded,
+  );
+  record.apiRequests = traffic.length;
+  record.unrelatedWorktreeRequests = traffic.filter(({ path }) =>
+    environment.backgroundProjectIds.some((id) =>
+      path.startsWith("/api/projects/" + id + "/worktrees"),
+    ),
+  ).length;
+  record.apiResponseBodyBytes = traffic.reduce(
+    (bytes, entry) => bytes + entry.bytes,
+    0,
+  );
+  record.requests = traffic.map(({ requestedAt, ...entry }) => ({
+    ...entry,
+    startMs: Math.round(requestedAt - start),
+    durationMs: Math.round(entry.durationMs),
+  }));
+  for (const [key, name, attribute] of [
+    ["databaseWaitMs", "database-wait", "dur"],
+    ["workerWaitMs", "worker-wait", "dur"],
+    ["workerCommands", "worker-commands", "desc"],
+  ]) {
+    const pattern = new RegExp(name + ";" + attribute + '="?([0-9.]+)');
+    const values = traffic.flatMap(({ timing }) => {
+      const match = timing?.match(pattern);
+      return match ? [Number(match[1])] : [];
+    });
+    if (values.length)
+      record[key] = Math.round(values.reduce((sum, value) => sum + value, 0));
+  }
+}
+
+async function configure(page) {
+  await page.goto(fixture.origin);
+  const saveRecovery = button(page, "Save recovery file");
+  await saveRecovery.waitFor(readyTimeout);
+  const download = page.waitForEvent("download");
+  await saveRecovery.click();
+  const recovery = await download;
+  const recoveryPath = join(fixture.directory, "startup-recovery.json");
+  if (native) await recovery.saveAs(recoveryPath);
+  await recovery.delete();
+  await page
+    .getByRole("checkbox", {
+      name: "I saved the recovery file somewhere I can access later.",
+      exact: true,
+    })
+    .check();
+  await button(page, "Continue to Cantrip").click();
+  await page.waitForFunction(
+    async (workerId) => {
+      const workers = await window.__qaProjectStartup
+        .startupWorkers()
+        .catch(() => []);
+      return workers.some(
+        (worker) => worker.workerId === workerId && worker.online,
+      );
+    },
+    fixture.workerId,
+    { polling: 200, ...readyTimeout },
+  );
+  const placementDeadline = performance.now() + 30_000;
+  let project;
+  for (;;) {
+    try {
+      project = await page.evaluate(() =>
+        window.__qaRepositoryFixture.create(),
+      );
+      break;
+    } catch (error) {
+      if (
+        performance.now() >= placementDeadline ||
+        !String(error).includes("protected server connection is unavailable")
+      )
+        throw error;
+      await delay(250);
+    }
+  }
+  const backgroundInputs = await populateStartupRepositories(
+    fixture,
+    projectCount,
+    changeCount,
+  );
+  const backgroundProjects = await page.evaluate(async (inputs) => {
+    const projects = [];
+    for (const input of inputs) {
+      projects.push(
+        await window.__qaProjectStartup.createStartupProject(input),
+      );
+    }
+    return projects.map(({ id }) => id);
+  }, backgroundInputs);
+  await page.waitForFunction(
+    async () =>
+      (await window.__qaRepositoryFixture.project())?.setupStatus === "ready",
+    undefined,
+    { polling: 350, ...readyTimeout },
+  );
+
+  const mode = page
+    .getByRole("button", { name: /switch cantrip mode/i })
+    .first();
+  if (!(await mode.getAttribute("aria-label"))?.startsWith("IDE.")) {
+    await mode.click();
+    await page
+      .getByRole("menuitem", { name: "Cantrip IDE", exact: true })
+      .click();
+  }
+  await projectButton(page).waitFor(readyTimeout);
+  if (!(await projectButton(page).innerText()).includes(startupProject)) {
+    await projectButton(page).click();
+    await page
+      .locator('[data-slot="project-switcher-project"]')
+      .filter({ hasText: startupProject })
+      .click();
+  }
+  await page
+    .getByText(startupFile, { exact: true })
+    .first()
+    .waitFor(readyTimeout);
+  if (model)
+    await page.evaluate(
+      (config) => window.__qaProjectStartup.configureModel(config),
+      {
+        baseUrl: model.baseUrl,
+        modelName: model.model,
+      },
+    );
+  const [savedChat] = await page.evaluate(
+    ({ projectId, titles }) =>
+      Promise.all(
+        titles.map((title) =>
+          window.__qaProjectStartup.createStartupChat(projectId, title),
+        ),
+      ),
+    { projectId: project.id, titles: startupChats },
+  );
+  await sidebarTab(page, "Chats").click();
+  await chatRow(page, startupChats[0]).click();
+  const chatId = savedChat.id;
+  await page.evaluate(
+    async ({ chatId, count, latest }) => {
+      for (let index = 1; index <= count; index++) {
+        await window.__qaProjectStartup.append(
+          chatId,
+          index === count
+            ? latest
+            : "Retained fixture message " + index + " " + "history ".repeat(40),
+        );
+      }
+    },
+    { chatId, count: messageCount, latest: latestMessage },
+  );
+  await page.getByText(latestMessage, { exact: true }).waitFor(readyTimeout);
+  await sidebarTab(page, "Files").click();
+  await delay(300);
+  return { projectId: project.id, chatId, backgroundProjects, recoveryPath };
+}
+
+async function measure(
+  page,
+  seeded,
+  number,
+  verifyInteraction,
+  serverRestartMs,
+) {
+  const start = performance.now();
+  const record = { number, scenario, serverRestartMs };
+  const clock = (key) => {
+    record[key] = Math.round(performance.now() - start);
+  };
+  const fresh = page
+    .waitForResponse(
+      (event) =>
+        event.ok() &&
+        event.request().method() === "GET" &&
+        new URL(event.url()).pathname ===
+          `/api/chats/${seeded.chatId}/messages`,
+      readyTimeout,
+    )
+    .then(async (response) => {
+      await response.finished();
+      clock("freshMessagesMs");
+    })
+    .catch((error) => {
+      record.freshError = error.message.split("\n")[0];
+    });
+  try {
+    await page.reload({ waitUntil: "commit", ...readyTimeout });
+    const transcript = page.getByText(latestMessage, { exact: true });
+    const transcriptReady = transcript
+      .waitFor(readyTimeout)
+      .then(() => clock("transcriptMs"));
+    const draftReady = composer(page)
+      .fill("Startup QA draft", readyTimeout)
+      .then(async () => {
+        assert.equal(await composer(page).inputValue(), "Startup QA draft");
+        clock("composerMs");
+      });
+    await Promise.all([
+      projectButton(page)
+        .filter({ hasText: startupProject })
+        .waitFor(readyTimeout)
+        .then(() => clock("projectMs")),
+      transcriptReady,
+      draftReady,
+      (async () => {
+        if (scenario !== "offline") {
+          if (
+            (await sidebarTab(page, "Files").getAttribute("aria-selected")) !==
+            "true"
+          )
+            await sidebarTab(page, "Files").click();
+          await page
+            .getByText(startupFile, { exact: true })
+            .first()
+            .waitFor(readyTimeout);
+          clock("firstFileMs");
+        }
+        await sidebarTab(page, "Chats").click();
+        await chatRow(page, startupChats[0]).waitFor(readyTimeout);
+        clock("firstChatMs");
+      })(),
+    ]);
+    clock("usableMs");
+    record.marks = await page.evaluate(() =>
+      Object.fromEntries(
+        performance
+          .getEntriesByType("mark")
+          .filter((mark) => mark.name.startsWith("cantrip."))
+          .map((mark) => [mark.name, Math.round(mark.startTime)]),
+      ),
+    );
+    if (model && verifyInteraction) {
+      const answer = "The local startup fixture accepted the first prompt.";
+      const reply = model.reply({ text: answer });
+      await button(page, "Send prompt").click();
+      await page.waitForFunction(
+        () =>
+          performance.getEntriesByName(
+            "cantrip.chat.first-send-accepted",
+            "mark",
+          ).length > 0,
+        undefined,
+        readyTimeout,
+      );
+      clock("firstSendMs");
+      await page.getByText(answer, { exact: true }).waitFor(readyTimeout);
+      assert.ok(reply.request.completed);
+    } else {
+      await composer(page).fill("");
+    }
+    if (verifyInteraction) {
+      await chatRow(page, startupChats[1]).click();
+      await sidebarTab(page, "Files").click();
+      await page.getByText(startupFile, { exact: true }).first().click();
+      await page
+        .getByRole("tab", { name: startupFile, exact: true })
+        .waitFor(readyTimeout);
+      clock("fileAndChatInteractionMs");
+    }
+    if (scenario !== "offline" && !verifyInteraction)
+      await sidebarTab(page, "Files").click();
+    await fresh;
+  } catch (error) {
+    record.error = error.message;
+    await page.screenshot({ path: output + ".png" }).catch(() => {});
+  } finally {
+    captureTraffic(record, start);
+    records.push(record);
+    await save();
+  }
+  console.log(
+    JSON.stringify({
+      scenario,
+      number,
+      usableMs: record.usableMs,
+      firstFileMs: record.firstFileMs,
+      firstChatMs: record.firstChatMs,
+      apiRequests: record.apiRequests,
+      error: record.error,
+    }),
+  );
+  assert.equal(record.error, undefined);
+}
+
+try {
+  await mkdir(resolve(output, ".."), { recursive: true });
+  browser = await chromium.launch({ headless: true });
+  environment.browser = browser.version();
+  context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  const seeded = await configure(page);
+  environment.selectedProjectId = seeded.projectId;
+  environment.backgroundProjectIds = seeded.backgroundProjects;
+  if (native) {
+    await context.close();
+    await browser.close();
+    browser = undefined;
+    environment.runtime = "macOS Tauri with hidden WKWebView";
+    environment.setupBrowser = environment.browser;
+    delete environment.browser;
+    await benchmarkNativeStartup({
+      root,
+      fixture,
+      native,
+      seeded,
+      samples,
+      intervalMs,
+      scenario,
+      environment,
+      model,
+      saveRecord: async (record, start) => {
+        captureTraffic(record, start);
+        records.push(record);
+        await save();
+      },
+    });
+  } else {
+    const cdp =
+      scenario === "cold-cache" ? await context.newCDPSession(page) : null;
+    if (cdp)
+      await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    if (scenario === "offline") await fixture.inject({ type: "stop-worker" });
+    if (scenario === "slow-unrelated") {
+      await page.route("**/api/projects/*/worktrees*", async (route) => {
+        const id = new URL(route.request().url()).pathname.split("/")[3];
+        if (seeded.backgroundProjects.includes(id)) await delay(2_000);
+        await route.continue();
+      });
+    }
+    // A reload preserves account keys and saved layout. This is a browser run.
+    for (let sample = 1; sample <= samples; sample++) {
+      const restartStarted = performance.now();
+      if (scenario === "restarted")
+        await fixture.inject({ type: "restart", process: "server" });
+      await measure(
+        page,
+        seeded,
+        sample,
+        sample === samples && scenario !== "offline",
+        scenario === "restarted"
+          ? Math.round(performance.now() - restartStarted)
+          : undefined,
+      );
+      if (sample < samples) await delay(intervalMs);
+    }
+  }
+  console.log(
+    "PROJECT STARTUP",
+    JSON.stringify({ environment, summary: summary(), output }),
+  );
+} catch (error) {
+  errors.push(error.stack ?? String(error));
+  await save();
+  throw error;
+} finally {
+  if (native)
+    await rm(join(fixture.directory, "startup-recovery.json"), { force: true });
+  await context?.close();
+  await browser?.close();
+  await fixture.close();
+  await native?.close();
+  await model?.close();
+}

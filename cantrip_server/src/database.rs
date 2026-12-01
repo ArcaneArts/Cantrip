@@ -13,6 +13,8 @@ use postgres_native_tls::MakeTlsConnector;
 use postgres_types::{FromSql, ToSql};
 use tokio::sync::{Mutex, broadcast};
 
+use crate::operations::request_timing;
+
 pub type Parameters<'a> = &'a [&'a (dyn ToSql + Sync)];
 pub type TransactionFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -70,7 +72,12 @@ impl Executor<'_, '_> {
 impl Transaction<'_> {
     pub async fn execute(&self, sql: &str) -> Result<()> {
         match self {
-            Self::Pglite(transaction) => transaction.lock().await.exec(sql).await?,
+            Self::Pglite(transaction) => {
+                request_timing::database(transaction.lock())
+                    .await
+                    .exec(sql)
+                    .await?
+            }
             Self::Postgres(transaction) => transaction.batch_execute(sql).await?,
         }
         Ok(())
@@ -78,8 +85,7 @@ impl Transaction<'_> {
 
     pub async fn query(&self, sql: &str, parameters: Parameters<'_>) -> Result<Vec<Row>> {
         Ok(match self {
-            Self::Pglite(transaction) => transaction
-                .lock()
+            Self::Pglite(transaction) => request_timing::database(transaction.lock())
                 .await
                 .query(sql, parameters)
                 .await?
@@ -203,8 +209,7 @@ impl Database {
     pub async fn execute(&self, sql: &str) -> Result<()> {
         match &self.backend {
             Backend::Pglite(database) => {
-                database
-                    .lock()
+                request_timing::database(database.lock())
                     .await
                     .as_ref()
                     .context("database is closed")?
@@ -218,8 +223,7 @@ impl Database {
 
     pub async fn query(&self, sql: &str, parameters: Parameters<'_>) -> Result<Vec<Row>> {
         Ok(match &self.backend {
-            Backend::Pglite(database) => database
-                .lock()
+            Backend::Pglite(database) => request_timing::database(database.lock())
                 .await
                 .as_ref()
                 .context("database is closed")?
@@ -287,7 +291,7 @@ impl Database {
             Backend::Pglite(database) => database,
             Backend::Postgres(database) => return database.transaction(operation).await,
         };
-        let mut database = database.lock().await;
+        let mut database = request_timing::database(database.lock()).await;
         let transaction = Transaction::Pglite(Mutex::new(
             database
                 .as_mut()

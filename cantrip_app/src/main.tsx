@@ -25,6 +25,7 @@ installClientLogCapture();
 installNativeTooltipSuppression(document);
 
 async function start(): Promise<void> {
+  performance.mark("cantrip.boot.entry");
   await installDesktopQuit();
   void retireLegacyEditorWorker().catch(() => undefined);
   const startupThemePreference = readStartupThemePreference();
@@ -122,6 +123,7 @@ async function start(): Promise<void> {
     </StrictMode>,
   );
   requestAnimationFrame(() => {
+    performance.mark("cantrip.boot.frame");
     clientLogger.info("Cantrip client shell rendered", {
       durationMs: Math.round(performance.now() - startedAt),
       event: "client.boot.rendered",

@@ -1379,6 +1379,10 @@ export function useChatTranscriptController({
           : undefined,
       ).then(
         (result) => {
+          const startupMark = "cantrip.chat.first-send-accepted";
+          if (!performance.getEntriesByName(startupMark, "mark").length) {
+            performance.mark(startupMark);
+          }
           clientLogger.info("Chat turn submission accepted", {
             chatId: chat.id,
             durationMs: Math.round(performance.now() - startedAt),

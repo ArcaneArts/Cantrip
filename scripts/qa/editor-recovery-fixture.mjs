@@ -76,6 +76,7 @@ export async function startEditorRecoveryFixture({
   workerExecutable,
   serverEnvironment = {},
   clientPlugins = [],
+  observeTraffic,
 } = {}) {
   const runId = randomUUID();
   const directory = path.join(root, ".qa", `editor-${runId}`);
@@ -172,6 +173,7 @@ export async function startEditorRecoveryFixture({
         response.end(JSON.stringify({ error: "Injected QA renewal failure" }));
         return;
       }
+      const requestedAt = observeTraffic && performance.now();
       const upstream = http.request(
         {
           hostname: "127.0.0.1",
@@ -181,6 +183,22 @@ export async function startEditorRecoveryFixture({
           headers: { ...request.headers, host: new URL(origin).host },
         },
         (incoming) => {
+          if (observeTraffic) {
+            let bytes = 0;
+            incoming.on("data", (chunk) => (bytes += chunk.length));
+            incoming.once("end", () =>
+              observeTraffic({
+                requestedAt,
+                method: request.method,
+                path: request.url.split("?")[0],
+                status: incoming.statusCode,
+                requestId: incoming.headers["x-request-id"],
+                timing: incoming.headers["server-timing"],
+                bytes,
+                durationMs: performance.now() - requestedAt,
+              }),
+            );
+          }
           response.writeHead(incoming.statusCode, incoming.headers);
           incoming.pipe(response);
         },
@@ -559,6 +577,8 @@ export async function startEditorRecoveryFixture({
           await stop(input.process);
           launch(input.process);
           if (input.process === "server") await waitForServer();
+        } else if (input.type === "stop-worker") {
+          await stop("worker");
         } else if (input.type === "carrier") {
           for (const connection of sockets)
             if (!input.path || connection.path.includes(input.path))

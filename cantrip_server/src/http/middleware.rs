@@ -605,7 +605,7 @@ pub(super) async fn guard(
             principal,
             ip,
         }));
-        next.run(request).await
+        crate::operations::request_timing::run(next, request).await
     };
     let response = super::usage_hooks::response(
         response,
