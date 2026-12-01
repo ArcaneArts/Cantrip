@@ -6,6 +6,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::Mutex,
     thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,7 @@ enum WorkerLaunch {
     Development {
         binary: PathBuf,
         repository: PathBuf,
+        readiness_file: Option<PathBuf>,
     },
     Packaged {
         directory: PathBuf,
@@ -72,16 +74,38 @@ enum WorkerLaunch {
 }
 
 impl WorkerLaunch {
-    fn command(&self) -> Command {
+    fn command(&self) -> Result<Command, String> {
         let mut command = match self {
-            Self::Development { binary, repository } => native_worker_command(binary, repository),
+            Self::Development {
+                binary,
+                repository,
+                readiness_file,
+            } => {
+                let published = readiness_file
+                    .as_deref()
+                    .map(read_devtop_worker)
+                    .transpose()?;
+                native_worker_command(published.as_deref().unwrap_or(binary), repository)
+            }
             Self::Packaged { directory } => worker_command(directory),
         };
         // Linking supplies an explicit enrollment or retained credentials.
         // A local .env must not restore development bootstrap settings.
         command.arg("--no-env-file");
-        command
+        Ok(command)
     }
+}
+
+fn read_devtop_worker(ready_file: &Path) -> Result<PathBuf, String> {
+    let bytes = fs::read(ready_file).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "The development worker is still building.".to_string()
+        } else {
+            format!("Could not read the development worker launch file: {error}")
+        }
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Invalid development worker launch file: {error}"))
 }
 
 pub struct DesktopWorkers {
@@ -506,7 +530,7 @@ impl DesktopWorkers {
         enrollment_code: Option<&str>,
         replacement: Option<&StoredWorkerCredentialIdentity>,
     ) -> Result<Child, String> {
-        let mut command = self.launch.command();
+        let mut command = self.launch.command()?;
         configure_desktop_child(&mut command);
         command
             .env("CANTRIP_SERVER_URL", &profile.server_url)
@@ -794,6 +818,7 @@ pub fn build(app: &App, active_local_server_url: &str) -> Result<DesktopWorkers,
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(worker_binary_name())),
             repository,
+            readiness_file: std::env::var_os("CANTRIP_DEVTOP_WORKER_READY_FILE").map(PathBuf::from),
         }
     } else {
         let resources = app
@@ -815,37 +840,75 @@ pub fn build(app: &App, active_local_server_url: &str) -> Result<DesktopWorkers,
         retained_profile_directories,
         profiles_path,
     };
-    let linked_worker_autostart_enabled = linked_worker_autostart_enabled(
-        cfg!(debug_assertions),
-        std::env::var("CANTRIP_LOCAL_ONLY").as_deref() == Ok("true"),
-    );
     for profile in &profiles {
         if let Err(error) = manager.persist_profile(profile) {
             eprintln!("Could not retain linked desktop worker profile: {error}");
         }
     }
-    for profile in profiles {
-        if linked_worker_autostart_enabled
-            && manager.should_autostart(&profile)
-            && manager.has_stored_credential(&profile.worker_id)
-        {
-            if let Err(_error) = manager.ensure_running(&profile, None, None) {
-                app.state::<crate::local_logs::LocalServiceLogs>()
-                    .runtime_event(
-                        "warn",
-                        "Linked desktop worker failed to reconnect",
-                        Some(json!({
-                            "event": "desktop.linked-worker.reconnect.failed",
-                            "operation": "reconnect-worker",
-                            "reasonCode": "process-startup-failed",
-                            "subsystem": "desktop-worker",
-                            "workerId": profile.worker_id
-                        })),
-                    );
+    Ok(manager)
+}
+
+pub fn start_linked_workers(app: &AppHandle) {
+    if !linked_worker_autostart_enabled(
+        cfg!(debug_assertions),
+        std::env::var("CANTRIP_LOCAL_ONLY").as_deref() == Ok("true"),
+    ) {
+        return;
+    }
+    let manager = app.state::<DesktopWorkers>();
+    if manager
+        .profiles
+        .lock()
+        .map_or(true, |profiles| profiles.is_empty())
+    {
+        return;
+    }
+    let readiness_file = match &manager.launch {
+        WorkerLaunch::Development {
+            readiness_file: Some(file),
+            ..
+        } => Some(file.clone()),
+        _ => None,
+    };
+    if let Some(file) = readiness_file {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while !file.is_file() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
             }
+            autostart_linked_workers(&app);
+        });
+    } else {
+        autostart_linked_workers(app);
+    }
+}
+
+fn autostart_linked_workers(app: &AppHandle) {
+    let manager = app.state::<DesktopWorkers>();
+    let profiles = manager
+        .profiles
+        .lock()
+        .map(|profiles| profiles.clone())
+        .unwrap_or_default();
+    for profile in profiles {
+        if manager.should_autostart(&profile)
+            && manager.has_stored_credential(&profile.worker_id)
+            && manager.ensure_running(&profile, None, None).is_err()
+        {
+            app.state::<crate::local_logs::LocalServiceLogs>()
+                .runtime_event(
+                    "warn",
+                    "Linked desktop worker failed to reconnect",
+                    Some(json!({
+                        "event": "desktop.linked-worker.reconnect.failed",
+                        "operation": "reconnect-worker",
+                        "reasonCode": "process-startup-failed",
+                        "subsystem": "desktop-worker",
+                        "workerId": profile.worker_id
+                    })),
+                );
         }
     }
-    Ok(manager)
 }
 
 #[tauri::command]
@@ -1104,6 +1167,7 @@ mod tests {
             launch: WorkerLaunch::Development {
                 repository: root.to_path_buf(),
                 binary: root.join(crate::desktop_services::worker_binary_name()),
+                readiness_file: None,
             },
             logs_directory: root.join("logs"),
             profiles: Mutex::new(Vec::new()),
@@ -1124,6 +1188,7 @@ mod tests {
                 WorkerLaunch::Development {
                     binary: development_binary.clone(),
                     repository: repository.to_path_buf(),
+                    readiness_file: None,
                 },
                 development_binary,
                 repository,
@@ -1136,13 +1201,36 @@ mod tests {
                 packaged_directory,
             ),
         ] {
-            let command = launch.command();
+            let command = launch.command().unwrap();
             assert_eq!(command.get_program(), binary.as_os_str());
             assert_eq!(command.get_current_dir(), Some(working_directory));
-            assert!(command
-                .get_args()
-                .eq(["--shutdown-on-stdin-close", "--no-env-file"]));
+            assert!(
+                command
+                    .get_args()
+                    .eq(["--shutdown-on-stdin-close", "--no-env-file"])
+            );
         }
+    }
+
+    #[test]
+    fn linked_devtop_worker_uses_the_build_from_this_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let ready = root.path().join("worker-ready.json");
+        let executable = root.path().join("cargo-build/cantrip-worker");
+        let launch = WorkerLaunch::Development {
+            binary: root.path().join("old-output/cantrip-worker"),
+            repository: root.path().to_path_buf(),
+            readiness_file: Some(ready.clone()),
+        };
+        assert_eq!(
+            launch.command().unwrap_err(),
+            "The development worker is still building."
+        );
+        fs::write(ready, serde_json::to_vec(&executable).unwrap()).unwrap();
+        assert_eq!(
+            launch.command().unwrap().get_program(),
+            executable.as_os_str()
+        );
     }
 
     fn write_retained_profile(

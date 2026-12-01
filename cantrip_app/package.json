@@ -6,7 +6,7 @@
   "scripts": {
     "build": "pnpm --filter @cantrip/nbt build && tsc -b && vite build",
     "dev": "vite",
-    "dev:desktop": "vite --port 1420",
+    "dev:desktop": "pnpm --dir .. run dev:prepare:frontend && node ../scripts/devtop-frontend.mjs",
     "icons:generate:desktop": "node ../scripts/generate-glint-desktop-icons.mjs",
     "preview": "vite preview",
     "test": "vitest run",

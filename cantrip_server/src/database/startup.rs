@@ -99,7 +99,9 @@ pub async fn connect(config: &ServerConfig) -> Result<Connected> {
     let mut managed = None;
     let (database, prepared) = if config.database_mode == DatabaseMode::Pglite {
         let attempt_started = Instant::now();
-        let database = Arc::new(Database::pglite(&config.data_directory.join("server-db")).await?);
+        let database = Arc::new(
+            Database::pglite(&config.data_directory.join(super::PGLITE_DATA_DIRECTORY)).await?,
+        );
         match initialize(database.clone(), attempt_started, None).await {
             Ok(prepared) => (database, prepared),
             Err(error) => {

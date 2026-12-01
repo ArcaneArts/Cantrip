@@ -118,6 +118,8 @@ impl Transaction<'_> {
     }
 }
 
+pub(crate) const PGLITE_DATA_DIRECTORY: &str = "server-db";
+
 /// Distinguishes a real engine-open failure from configuration, migration, or
 /// SQL failures when an offline upgrade tries a private legacy-profile copy.
 #[derive(Debug)]

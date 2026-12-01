@@ -9,7 +9,11 @@ import { developmentWorkerEnvironment } from "../cantrip-cua/development-launch.
 import { buildRustWorker } from "./cargo.mjs";
 
 const { values } = parseArgs({
-  options: { watch: { type: "boolean" }, binary: { type: "string" } },
+  options: {
+    watch: { type: "boolean" },
+    binary: { type: "string" },
+    devtop: { type: "boolean" },
+  },
 });
 const environment = values.watch ? developmentWorkerEnvironment() : process.env;
 if (values.watch)
@@ -19,6 +23,13 @@ const watchers = [];
 let active, timer;
 let building = false;
 let pending = false;
+const initialBuild = values.devtop
+  ? (await import("./devtop-tools.mjs")).prepareDevelopmentWorker({
+      signal: controller.signal,
+      environment,
+    })
+  : null;
+let publishedInitialBuild = false;
 
 async function stopWorker() {
   const worker = active;
@@ -74,9 +85,14 @@ async function rebuild() {
     do {
       pending = false;
       try {
+        await initialBuild?.server;
         const binary = values.binary
           ? path.resolve(values.binary)
           : await buildRustWorker({ signal: controller.signal });
+        if (initialBuild && !publishedInitialBuild) {
+          await initialBuild.publish(binary);
+          publishedInitialBuild = true;
+        }
         if (controller.signal.aborted) break;
         if (pending) continue;
         await stopWorker();

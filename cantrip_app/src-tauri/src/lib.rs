@@ -1134,6 +1134,7 @@ pub fn run() {
             }
             app.manage(desktop_quit::DesktopQuit::default());
             app.manage(desktop_workers);
+            desktop_worker::start_linked_workers(app.handle());
             app.manage(ProjectShareMounts::default());
             app.manage(TunnelForwards::default());
             app.manage(desktop_update::DesktopUpdateCoordinator::default());
