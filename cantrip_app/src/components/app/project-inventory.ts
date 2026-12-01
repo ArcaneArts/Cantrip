@@ -3,7 +3,12 @@ import type {
   ProjectReplicaJobSummary,
 } from "@cantrip/protocol";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import type { ShellAppMode } from "@/lib/app-mode";
 import {
   cleanupArchivedChats,
@@ -35,6 +40,13 @@ import {
 } from "@/lib/chat-message-history";
 import { readStartupProjectChat } from "@/lib/startup-destination";
 import { getWorkerDisplayInventory } from "@/lib/api/worker-wire";
+import {
+  clearProjectResumeSnapshot,
+  readProjectResumeSnapshot,
+} from "@/lib/project-resume-snapshot";
+import { getClientSessionIdentitySnapshot } from "@/lib/client-session";
+import { CantripApiError } from "@/lib/api-client";
+import { clientEncryption } from "@/lib/client-encryption";
 
 export function useApplicationInventory({
   isPopout,
@@ -135,6 +147,23 @@ export function useProjectInventory({
 }) {
   const { appResourcesLoggedRef, bootstrap, settings, workers } = foundation;
   const queryClient = useQueryClient();
+  const encryption = useSyncExternalStore(
+    clientEncryption.subscribe,
+    clientEncryption.getSnapshot,
+    clientEncryption.getSnapshot,
+  );
+  const resume = useQuery({
+    enabled: Boolean(startupProjectId && encryption.status === "ready"),
+    queryKey: [
+      "project-resume-snapshot",
+      startupProjectId,
+      encryption.masterKeyRevision,
+      getClientSessionIdentitySnapshot()?.incarnationId,
+    ],
+    queryFn: ({ signal }) =>
+      readProjectResumeSnapshot(startupProjectId!, signal),
+    staleTime: Infinity,
+  });
   const startupProject = useQuery({
     enabled: Boolean(startupProjectId),
     queryKey: ["projects", "entry", startupProjectId],
@@ -149,27 +178,49 @@ export function useProjectInventory({
   const startupChat = useQuery({
     enabled: Boolean(startupEntryId && startupChatId),
     queryKey: ["chats", startupEntryId, "detail", startupChatId],
-    queryFn: async () => {
-      if (!startupEntryId || !startupChatId) return null;
-      const catalog = await queryClient
-        .fetchInfiniteQuery(activeConversationCatalogOptions(startupEntryId))
-        .catch(() => undefined);
-      for (const page of catalog?.pages ?? []) {
-        if (page.state !== "active") continue;
-        const chat = page.items.find(({ id }) => id === startupChatId);
-        if (chat) return chat;
-      }
-      return getProjectChat(startupEntryId, startupChatId);
-    },
+    queryFn: () => getProjectChat(startupEntryId!, startupChatId!),
     retry: false,
   });
+  const verifiedResume =
+    encryption.status === "ready" && resume.data?.project.id === startupEntryId
+      ? resume.data
+      : null;
+  useLayoutEffect(() => {
+    if (!startupEntryId || !verifiedResume) return;
+    const { queryKey } = activeConversationCatalogOptions(startupEntryId);
+    if (queryClient.getQueryData(queryKey) === undefined) {
+      queryClient.setQueryData(
+        queryKey,
+        { pages: [verifiedResume.catalog], pageParams: [undefined] },
+        { updatedAt: 0 },
+      );
+      performance.mark("cantrip.resume.chat-list");
+      return () => {
+        if (queryClient.getQueryState(queryKey)?.dataUpdatedAt === 0)
+          void queryClient.resetQueries({ queryKey, exact: true });
+      };
+    }
+  }, [queryClient, startupEntryId, verifiedResume]);
   useEffect(() => {
-    if (startupEntryId && !startupChatId)
+    if (startupEntryId)
       void queryClient.prefetchInfiniteQuery(
         activeConversationCatalogOptions(startupEntryId),
       );
-  }, [queryClient, startupChatId, startupEntryId]);
+  }, [queryClient, startupEntryId]);
+
   const verifiedChatId = startupChat.data?.id;
+  useLayoutEffect(() => {
+    if (!verifiedChatId || verifiedResume?.chat.id !== verifiedChatId) return;
+    const key = chatMessagePagesQueryKey(verifiedChatId);
+    if (queryClient.getQueryData(key) === undefined) {
+      queryClient.setQueryData(key, verifiedResume.chat.head, { updatedAt: 0 });
+      performance.mark("cantrip.resume.transcript");
+      return () => {
+        if (queryClient.getQueryState(key)?.dataUpdatedAt === 0)
+          void queryClient.resetQueries({ queryKey: key, exact: true });
+      };
+    }
+  }, [queryClient, verifiedChatId, verifiedResume]);
   useEffect(() => {
     if (verifiedChatId)
       void queryClient.prefetchQuery({
@@ -178,6 +229,28 @@ export function useProjectInventory({
         staleTime: 3_000,
       });
   }, [queryClient, verifiedChatId]);
+
+  useEffect(() => {
+    if (!startupProjectId) return;
+    const projectDenied =
+      startupProject.data === null ||
+      (startupProject.error instanceof CantripApiError &&
+        [403, 404].includes(startupProject.error.status));
+    const chatDenied =
+      startupChat.data === null ||
+      (startupChat.error instanceof CantripApiError &&
+        [403, 404].includes(startupChat.error.status));
+    if (projectDenied || chatDenied) {
+      const identity = getClientSessionIdentitySnapshot();
+      if (identity) clearProjectResumeSnapshot(identity);
+    }
+  }, [
+    startupChat.data,
+    startupChat.error,
+    startupProject.data,
+    startupProject.error,
+    startupProjectId,
+  ]);
   const projects = useQuery({
     queryFn: getProjectCatalog,
     queryKey: ["projects"],
@@ -308,6 +381,7 @@ export function useProjectInventory({
 
   return {
     archivedStandaloneChats,
+    catalogProject,
     folderSetupJobs,
     projectSetupJobs,
     projects,
@@ -315,6 +389,7 @@ export function useProjectInventory({
     selectedProject,
     startupChat: startupChat.data,
     startupProject,
+    resumedDirectory: verifiedResume?.directory ?? null,
     selectedStandaloneChat,
     standaloneChatCreationAvailable:
       standaloneChatCreationUnavailableReason === null,

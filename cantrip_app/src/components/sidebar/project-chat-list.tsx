@@ -1,4 +1,5 @@
 import type {
+  ExplorerDirectory,
   ExplorerEntry,
   ExplorerSummary,
   ProjectFolderSetupJobSummary,
@@ -18,6 +19,8 @@ export function ProjectChatList({
   filesVisible = true,
   fileExplorer,
   fileDirectoryTarget,
+  resumedDirectory,
+  onDirectoryObserved,
   getFileExplorer,
   onFileActionError,
   filePreviewPath,
@@ -59,6 +62,11 @@ export function ProjectChatList({
   ) => Promise<void>;
   fileExplorer: ExplorerSummary | null;
   fileDirectoryTarget?: WorktreeDirectoryTarget | null;
+  resumedDirectory?: ExplorerDirectory;
+  onDirectoryObserved?(value: {
+    target: WorktreeDirectoryTarget;
+    data: ExplorerDirectory;
+  }): void;
   getFileExplorer?(): Promise<ExplorerSummary>;
   onFileActionError?(error: unknown): void;
   filePreviewPath: string | null;
@@ -157,6 +165,8 @@ export function ProjectChatList({
                     explorer={fileExplorer}
                     loading={fileTreeLoading}
                     directoryTarget={fileDirectoryTarget}
+                    resumedDirectory={resumedDirectory}
+                    onDirectoryObserved={onDirectoryObserved}
                     onImportFiles={
                       actionsAvailable && onFileImport
                         ? async (...args) =>

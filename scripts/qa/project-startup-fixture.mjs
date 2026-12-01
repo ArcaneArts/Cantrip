@@ -24,6 +24,7 @@ export function startupFixturePlugin() {
           source +
           `
 import { request as startupRequest } from "@/lib/api-client";
+import { readProjectResumeSnapshot } from "@/lib/project-resume-snapshot";
 import { createChat as createStartupChat } from "@/lib/api/chats";
 import { createModelProfile, createModelProvider } from "@/lib/api/models";
 import { updateSettings } from "@/lib/api/settings";
@@ -34,6 +35,7 @@ import { getProtectedWorktreeStatusPage as startupWorktreeStatusPage } from "@/l
 import { createGithubProject as createStartupProject, createManagedFolderProject, getProjectCatalogEntry } from "@/lib/project-encryption";
 
 globalThis.__qaProjectStartup = {
+  readProjectResumeSnapshot,
   createStartupChat, createStartupProject, startupWorkers, createManagedFolderProject, getProjectCatalogEntry, startupWorktrees, startupWorktreeStatusPage,
   async configureModel({ baseUrl, modelName }) {
     const provider = await createModelProvider({
@@ -61,13 +63,17 @@ globalThis.__qaProjectStartup = {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   },
-  async append(chatId, text) {
+  async protectMessage(text) {
     const messageId = crypto.randomUUID();
     const { message } = await createEncryptedChatTurn({
       text, attachments: [], idempotencyKey: messageId, messageId,
       mode: "default", modelId: "qa-fixture", promptId: crypto.randomUUID(),
       reasoningEffort: null,
     });
+    return message;
+  },
+  async append(chatId, text) {
+    const message = await this.protectMessage(text);
     await startupRequest("/api/chats/" + encodeURIComponent(chatId) + "/messages", {
       method: "POST", body: JSON.stringify(message),
     });

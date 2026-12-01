@@ -41,6 +41,7 @@ export function useExplorerDirectory({
   explorerId,
   gitStatus,
   path,
+  resumedDirectory,
   preservePreviousDataKey,
   projectId,
   queryScope,
@@ -51,6 +52,7 @@ export function useExplorerDirectory({
   explorerId: string;
   gitStatus: GitStatus | undefined;
   path: string;
+  resumedDirectory?: ExplorerDirectory;
   preservePreviousDataKey?: string | null;
   projectId: string;
   queryScope: string;
@@ -58,18 +60,20 @@ export function useExplorerDirectory({
 }) {
   const directory = useQuery<ExplorerDirectory>({
     enabled,
-    placeholderData: preservePreviousDataKey
-      ? (previousData, previousQuery) =>
-          sameDirectoryLocation(
-            previousQuery?.queryKey,
-            projectId,
-            worktreeId,
-            path,
-            preservePreviousDataKey,
-          )
-            ? previousData
-            : undefined
-      : undefined,
+    placeholderData:
+      resumedDirectory ??
+      (preservePreviousDataKey
+        ? (previousData, previousQuery) =>
+            sameDirectoryLocation(
+              previousQuery?.queryKey,
+              projectId,
+              worktreeId,
+              path,
+              preservePreviousDataKey,
+            )
+              ? previousData
+              : undefined
+        : undefined),
     queryFn: ({ signal }) =>
       directoryTarget
         ? getWorktreeDirectory(directoryTarget, path, signal)

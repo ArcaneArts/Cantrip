@@ -26,6 +26,8 @@ Use `--scenario worktree-files` in Chromium to switch to a linked worktree while
 
 Use `--scenario large-worktree` in Chromium to put the changed files in the active checkout. The final sample makes another real change, observes its bounded App Live status summary, and reads every changed path through revision-bound pages of up to 250 files.
 
+Use `--scenario warm-resume --samples 1` in Chromium to close the app with an encrypted resume snapshot, add a chat message, and replace a root file. Hold the fresh reads on launch and verify that Cantrip shows the saved data until the new message and file arrive. Reopen after deleting the disposable project to check that its snapshot is discarded.
+
 ## Read the report
 
 - `usableMs` ends when the selected project, saved transcript, draft input, and real sidebar rows have been exercised. Files and Chats use separate sidebar tabs. The harness switches between them as part of the measurement.
