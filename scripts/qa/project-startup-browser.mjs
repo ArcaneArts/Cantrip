@@ -64,6 +64,7 @@ assert.ok(
     "chat-reconnect",
     "worktree-files",
     "large-worktree",
+    "warm-resume",
     "offline",
   ].includes(scenario),
 );
@@ -90,6 +91,11 @@ const observations = [];
 const setupStartedAt = performance.now();
 const model = values.codex ? await taskModelProvider() : null;
 const testingReconnect = scenario === "chat-reconnect";
+const testingWarmResume = scenario === "warm-resume";
+assert.ok(!testingWarmResume || samples === 1, "warm-resume uses --samples 1");
+const oldResumeFile = "resume-old-project.txt";
+const newResumeFile = "resume-new-project.txt";
+const newResumeMessage = "Saved while the project window was closed";
 const startsOffline = scenario === "offline" || testingReconnect;
 const restartsServer =
   scenario === "restarted" || scenario === "restarted-delayed";
@@ -246,6 +252,12 @@ function captureTraffic(record, start) {
 }
 
 async function configure(page) {
+  if (testingWarmResume) {
+    await writeFile(
+      join(fixture.repositorySeed.repository, oldResumeFile),
+      "Removed during warm resume QA.",
+    );
+  }
   await page.goto(fixture.origin);
   const saveRecovery = button(page, "Save recovery file");
   await saveRecovery.waitFor(readyTimeout);
@@ -468,6 +480,44 @@ async function configure(page) {
   }
   await sidebarTab(page, "Files").click();
   await delay(300);
+  if (testingWarmResume) {
+    await page
+      .getByText(oldResumeFile, { exact: true })
+      .first()
+      .waitFor(readyTimeout);
+    const envelope = await page.waitForFunction(
+      () => {
+        const key = Object.keys(localStorage).find((key) =>
+          key.startsWith("cantrip:project-resume.v1."),
+        );
+        return key ? localStorage.getItem(key) : null;
+      },
+      undefined,
+      readyTimeout,
+    );
+    const stored = await envelope.jsonValue();
+    assert.ok(JSON.parse(stored).ciphertext.length > 100);
+    assert.ok(
+      !stored.includes(latestMessage) && !stored.includes(oldResumeFile),
+    );
+    await envelope.dispose();
+    await page.waitForFunction(
+      async ({ projectId, latest, file }) => {
+        const snapshot =
+          await window.__qaProjectStartup.readProjectResumeSnapshot(projectId);
+        return (
+          snapshot?.directory?.data.entries.some(({ name }) => name === file) &&
+          snapshot.chat.head.messages.some(({ content }) =>
+            content.some(
+              (part) => part.type === "text" && part.text === latest,
+            ),
+          )
+        );
+      },
+      { projectId: project.id, latest: latestMessage, file: oldResumeFile },
+      { polling: 200, ...readyTimeout },
+    );
+  }
   return {
     projectId: project.id,
     chatId,
@@ -485,6 +535,7 @@ async function measure(
   number,
   verifyInteraction,
   serverRestartMs,
+  warmRelease,
 ) {
   const start = performance.now();
   const record = { number, scenario, serverRestartMs };
@@ -555,7 +606,9 @@ async function measure(
       record.freshError = error.message.split("\n")[0];
     });
   try {
-    await page.reload({ waitUntil: "commit", ...readyTimeout });
+    if (warmRelease)
+      await page.goto(fixture.origin, { waitUntil: "commit", ...readyTimeout });
+    else await page.reload({ waitUntil: "commit", ...readyTimeout });
     const transcript = page.getByText(latestMessage, { exact: true });
     const transcriptReady = transcript
       .waitFor(readyTimeout)
@@ -688,6 +741,35 @@ async function measure(
     ]);
     clock("usableMs");
     record.liveSocketsBeforeUsable = liveSockets;
+    if (warmRelease) {
+      await sidebarTab(page, "Files").click();
+      await page
+        .getByText(oldResumeFile, { exact: true })
+        .first()
+        .waitFor(readyTimeout);
+      assert.equal(
+        await page.getByText(newResumeFile, { exact: true }).count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(newResumeMessage, { exact: true }).count(),
+        0,
+      );
+      record.encryptedResumeShown = true;
+      warmRelease();
+      await Promise.all([
+        page
+          .getByText(newResumeFile, { exact: true })
+          .first()
+          .waitFor(readyTimeout),
+        page
+          .getByText(oldResumeFile, { exact: true })
+          .waitFor({ state: "hidden", ...readyTimeout }),
+        page.getByText(newResumeMessage, { exact: true }).waitFor(readyTimeout),
+      ]);
+      clock("resumeReconciledMs");
+      await sidebarTab(page, "Chats").click();
+    }
     record.surfaceInventoriesBeforeUsable = [
       ...inactiveInventoryRequests,
     ].sort();
@@ -1067,6 +1149,7 @@ async function measure(
       .screenshot({ path: output + ".png", timeout: 3_000 })
       .catch(() => {});
   } finally {
+    warmRelease?.();
     page.off("request", observeRequest);
     page.off("websocket", observeLive);
     captureTraffic(record, start);
@@ -1103,7 +1186,8 @@ try {
   context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
   });
-  const page = await context.newPage();
+  let page = await context.newPage();
+  page.setDefaultTimeout(readyTimeout.timeout);
   const seeded = await configure(page);
   environment.selectedProjectId = seeded.projectId;
   environment.backgroundProjectIds = seeded.backgroundProjects;
@@ -1135,6 +1219,42 @@ try {
       scenario === "cold-cache" ? await context.newCDPSession(page) : null;
     if (cdp)
       await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    let warmRelease;
+    if (testingWarmResume) {
+      const protectedMessage = await page.evaluate(
+        (text) => window.__qaProjectStartup.protectMessage(text),
+        newResumeMessage,
+      );
+      await page.close();
+      const mutation = await context.request.post(
+        fixture.origin + "/api/chats/" + seeded.chatId + "/messages",
+        {
+          data: protectedMessage,
+          headers: { origin: fixture.origin },
+        },
+      );
+      assert.ok(mutation.ok(), await mutation.text());
+      await rm(join(fixture.repositorySeed.repository, oldResumeFile));
+      await writeFile(
+        join(fixture.repositorySeed.repository, newResumeFile),
+        "New project file.",
+      );
+      page = await context.newPage();
+      page.setDefaultTimeout(readyTimeout.timeout);
+      const gate = Promise.withResolvers();
+      warmRelease = gate.resolve;
+      await page.route("**/api/**", async (route) => {
+        const { pathname } = new URL(route.request().url());
+        if (
+          pathname === `/api/chats/${seeded.chatId}/messages` ||
+          pathname === `/api/projects/${seeded.projectId}/conversations` ||
+          pathname.endsWith("/directory")
+        ) {
+          await gate.promise;
+        }
+        await route.continue();
+      });
+    }
     if (startsOffline) await fixture.inject({ type: "stop-worker" });
     if (scenario === "slow-unrelated") {
       await page.route("**/api/projects/*/worktrees*", async (route) => {
@@ -1181,8 +1301,43 @@ try {
         restartsServer
           ? Math.round(performance.now() - restartStarted)
           : undefined,
+        warmRelease,
       );
       if (sample < samples) await delay(intervalMs);
+    }
+    if (testingWarmResume) {
+      const snapshotKey = await page.evaluate(() =>
+        Object.keys(localStorage).find((key) =>
+          key.startsWith("cantrip:project-resume.v1."),
+        ),
+      );
+      assert.ok(snapshotKey, "The closed project should have a saved snapshot");
+      await page.close();
+      const removal = await context.request.delete(
+        `${fixture.origin}/api/projects/${seeded.projectId}`,
+        {
+          data: { deleteLocalFiles: false },
+          headers: { origin: fixture.origin },
+        },
+      );
+      assert.ok(removal.ok(), await removal.text());
+      page = await context.newPage();
+      await page.goto(fixture.origin);
+      await page.waitForFunction(
+        (key) => localStorage.getItem(key) === null,
+        snapshotKey,
+        readyTimeout,
+      );
+      assert.equal(
+        await page.getByText(latestMessage, { exact: true }).count(),
+        0,
+      );
+      assert.equal(
+        await page.getByText(newResumeFile, { exact: true }).count(),
+        0,
+      );
+      records.at(-1).removedProjectResumeRejected = true;
+      await save();
     }
   }
   console.log(

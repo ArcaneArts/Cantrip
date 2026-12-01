@@ -1,4 +1,9 @@
 import {
+  useProjectResumeRecorder,
+  type ObservedResumeDirectory,
+} from "./use-project-resume-recorder";
+import { sameResumeDirectory } from "@/lib/project-resume-snapshot";
+import {
   surfaceOsFilePlacement,
   type SidebarFileLocation,
 } from "@/lib/os-file-placement";
@@ -765,6 +770,7 @@ export function App() {
   });
   const {
     archivedStandaloneChats,
+    catalogProject,
     folderSetupJobs,
     projectSetupJobs,
     projects,
@@ -777,6 +783,7 @@ export function App() {
     standaloneChats,
     startupChat,
     startupProject,
+    resumedDirectory,
   } = projectInventory;
   const { createWorkspaceMutation, retryLongPathSetupMutation } =
     useProjectSetupOperations({
@@ -1399,6 +1406,27 @@ export function App() {
       null);
   const selectedChat =
     selectedSurface?.kind === "chat" ? selectedSurface.entity : undefined;
+  const [observedResumeDirectory, setObservedResumeDirectory] =
+    useState<ObservedResumeDirectory | null>(null);
+  const resumeDirectoryData =
+    sidebarDirectoryTarget &&
+    resumedDirectory &&
+    sameResumeDirectory(sidebarDirectoryTarget, resumedDirectory.target)
+      ? resumedDirectory.data
+      : undefined;
+  const currentObservedDirectory =
+    sidebarDirectoryTarget &&
+    observedResumeDirectory &&
+    sameResumeDirectory(sidebarDirectoryTarget, observedResumeDirectory.target)
+      ? observedResumeDirectory
+      : null;
+  useProjectResumeRecorder({
+    project: appMode === "ide" && !isPopout ? catalogProject : undefined,
+    chatId:
+      selectedChat && !selectedWorkspacePaneOwnedElsewhere ? selectedChat.id : null,
+    directory:
+      currentObservedDirectory ?? (resumeDirectoryData ? resumedDirectory : null),
+  });
   useEffect(() => {
     if (
       selectedProjectId &&
@@ -2441,7 +2469,7 @@ export function App() {
     settings, settingsPolicyId, settingsSection, showAppToast, showArchivedStandaloneChats,
     showChatConsole, showContentTitlebar, showCustomizations, showImporter, showProjectSettings,
     showServerAdmin, showSettings, sidebarCollapsed, sidebarExplorer, sidebarFileDestinationError,
-    directDirectoryReads, getSidebarFileExplorer, sidebarDirectoryTarget, worktreePlacements,
+    directDirectoryReads, getSidebarFileExplorer, sidebarDirectoryTarget, worktreePlacements, resumeDirectoryData, setObservedResumeDirectory,
     sidebarFileWorkerId, sidebarFileWorkerOnline,
     sidebarRef, sidebarResizing, sidebarWidth,
     standaloneChatCreationAvailable, standaloneChatCreationUnavailableReason, standaloneChatWorkerAvailable, standaloneChats, standaloneFilePath,

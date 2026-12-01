@@ -556,6 +556,8 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                         selectedProjectId={selectedProjectId}
                         fileExplorer={sidebarExplorer}
                         fileDirectoryTarget={bindings.sidebarDirectoryTarget}
+                        resumedDirectory={bindings.resumeDirectoryData}
+                        onDirectoryObserved={bindings.setObservedResumeDirectory}
                         getFileExplorer={bindings.getSidebarFileExplorer}
                         onFileActionError={(error) =>
                           bindings.showAppToast({

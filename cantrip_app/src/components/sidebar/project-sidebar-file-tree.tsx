@@ -1,6 +1,7 @@
 import { OpenAsMenu } from "@/components/files/open-as-menu";
 import {
   explorerEntryNameSchema,
+  type ExplorerDirectory,
   type ExplorerEntry,
   type ExplorerSummary,
 } from "@cantrip/protocol";
@@ -711,6 +712,8 @@ export function ProjectSidebarFileTree({
   visible = true,
   activePath,
   directoryTarget,
+  resumedDirectory,
+  onDirectoryObserved,
   error,
   explorer: savedExplorer,
   loading,
@@ -735,6 +738,11 @@ export function ProjectSidebarFileTree({
   visible?: boolean;
   activePath: string | null;
   directoryTarget?: WorktreeDirectoryTarget | null;
+  resumedDirectory?: ExplorerDirectory;
+  onDirectoryObserved?(value: {
+    target: WorktreeDirectoryTarget;
+    data: ExplorerDirectory;
+  }): void;
   error?: string | null;
   explorer: ExplorerSummary | null;
   loading: boolean;
@@ -829,6 +837,7 @@ export function ProjectSidebarFileTree({
   );
   const { directory, entries } = useExplorerDirectory({
     directoryTarget,
+    resumedDirectory,
     enabled: Boolean(explorer) && visible && streamEncryption.ready,
     explorerId: explorer?.id ?? "unavailable",
     gitStatus: undefined,
@@ -840,6 +849,31 @@ export function ProjectSidebarFileTree({
     queryScope: streamEncryption.bindingKey ?? "unavailable",
     worktreeId: explorer?.worktreeId ?? "unavailable",
   });
+  useEffect(() => {
+    if (
+      !directoryTarget ||
+      !directory.data ||
+      !directory.isSuccess ||
+      directory.isPlaceholderData
+    )
+      return;
+    onDirectoryObserved?.({ target: directoryTarget, data: directory.data });
+  }, [
+    directory.data,
+    directory.isPlaceholderData,
+    directory.isSuccess,
+    directoryTarget?.projectId,
+    directoryTarget?.worktreeId,
+    directoryTarget?.workerId,
+    directoryTarget?.cantripOsBindingId,
+    directoryTarget?.cantripOsRuntimeGeneration,
+    onDirectoryObserved,
+  ]);
+  const showingCachedFiles =
+    directory.isPlaceholderData && Boolean(resumedDirectory);
+  useEffect(() => {
+    if (visible && showingCachedFiles) performance.mark("cantrip.resume.files");
+  }, [showingCachedFiles, visible]);
   const visibleEntries = visibleSidebarEntries(entries);
   const directoryFailed = Boolean(
     explorer && directory.isError && !directory.data,
@@ -1120,7 +1154,7 @@ export function ProjectSidebarFileTree({
             />
           </div>
         ) : error ||
-          streamEncryption.error ||
+          (streamEncryption.error && !(showingCachedFiles && !workerOnline)) ||
           (explorer && directory.isError && !directory.data) ? (
           <div className="space-y-2 px-2 py-3 text-center">
             <p className="text-[10px] leading-4 text-destructive">
@@ -1154,6 +1188,14 @@ export function ProjectSidebarFileTree({
           </div>
         ) : explorer ? (
           <>
+            {showingCachedFiles && !workerOnline ? (
+              <p
+                className="px-3 py-1 text-xs text-muted-foreground"
+                role="status"
+              >
+                Worker offline · Cached files
+              </p>
+            ) : null}
             <SidebarFilesContextMenu
               createPending={createPending || renamePending || newFile.pending}
               localFolderModifier={shiftKeyHeld}
