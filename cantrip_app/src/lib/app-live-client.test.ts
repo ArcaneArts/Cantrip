@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AppLiveClient,
+  appLiveFallbackIntervalMs,
   appLiveWebSocketUrl,
   type AppLiveClientSocket,
   type AppLiveClientStorage,
@@ -164,6 +165,16 @@ afterEach(() => {
 });
 
 describe("application live client", () => {
+  it("backs off polling during a reconnect and stops during replay", () => {
+    expect(appLiveFallbackIntervalMs("stopped", 3_000)).toBe(3_000);
+    expect(appLiveFallbackIntervalMs("waiting-to-reconnect", 3_000)).toBe(
+      6_000,
+    );
+    expect(appLiveFallbackIntervalMs("connecting", 40_000)).toBe(60_000);
+    expect(appLiveFallbackIntervalMs("replaying", 3_000)).toBe(false);
+    expect(appLiveFallbackIntervalMs("resyncing", 3_000)).toBe(false);
+    expect(appLiveFallbackIntervalMs("live", 3_000)).toBe(false);
+  });
   it("builds local, HTTP, and HTTPS WebSocket URLs", () => {
     expect(appLiveWebSocketUrl("", "http://127.0.0.1:5173")).toBe(
       "ws://127.0.0.1:5173/api/live",
@@ -357,7 +368,7 @@ describe("application live client", () => {
     client.stop();
   });
 
-  it("refreshes authoritative state before acknowledging resync", async () => {
+  it("refreshes a project joining resync without repeating the account snapshot", async () => {
     let finishRecovery!: () => void;
     const recoveryGate = new Promise<void>((resolve) => {
       finishRecovery = resolve;
@@ -403,14 +414,23 @@ describe("application live client", () => {
     expect(socket.sent.some((message) => message.type === "resync-ack")).toBe(
       false,
     );
+    const joiningProject: AppLiveScope = {
+      kind: "project",
+      projectId: "project-new",
+    };
+    client.retainScope(joiningProject);
 
     finishRecovery();
-    await settle();
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("resync-ack"));
+    expect(recoveries).toEqual([
+      { scopes: [currentUserScope], reason: "server-epoch-changed" },
+      { scopes: [joiningProject], reason: "server-epoch-changed" },
+    ]);
     const acknowledgement = socket.sent.at(-1);
     expect(acknowledgement).toMatchObject({
       type: "resync-ack",
       cursor: 2,
-      scopes: [currentUserScope],
+      scopes: [currentUserScope, joiningProject],
     });
     if (acknowledgement?.type !== "resync-ack") {
       throw new Error("Client did not acknowledge resync.");

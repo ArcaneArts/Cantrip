@@ -17,6 +17,7 @@ import type {
   AppLiveScope,
   AppLiveServerMessage,
   ChatMessage,
+  ChatSummary,
   CodeGraphProjectStatus,
   CodexAuthStatus,
   GitConflictList,
@@ -28,7 +29,13 @@ import type {
   WorkspaceRepositoryDiscoverySnapshot,
   WorkerInferenceStatus,
 } from "@cantrip/protocol";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type {
+  InfiniteData,
+  Query,
+  QueryClient,
+  QueryKey,
+} from "@tanstack/react-query";
+import type { ConversationCatalogPage } from "./api/conversations";
 import { chatMessageOpaqueSummarySchema } from "@cantrip/protocol/communication-content";
 import { taskMessageOpaqueSummarySchema } from "@cantrip/protocol/tasks";
 
@@ -46,6 +53,7 @@ import {
   chatMessageProvisionalQueryKey,
   deleteFromChatMessageLiveOverlay,
   removeFromChatMessageLiveOverlay,
+  scheduleWhenIdle,
   upsertChatMessageLiveOverlay,
   type ChatMessageLiveOverlay,
 } from "./chat-message-history";
@@ -490,6 +498,7 @@ export function appLiveScopeQueryKeys(scope: AppLiveScope): QueryKey[] {
       ];
     case "project":
       return [
+        ["projects", "entry", scope.projectId],
         ["project-alert-counts"],
         ["project-alerts", scope.projectId],
         ["project-policy-assignments", scope.projectId],
@@ -559,6 +568,31 @@ function uniqueQueryKeys(keys: QueryKey[]): QueryKey[] {
   const unique = new Map<string, QueryKey>();
   for (const key of keys) unique.set(JSON.stringify(key), key);
   return [...unique.values()];
+}
+
+function activeSnapshotKeys(scope: AppLiveScope): QueryKey[] {
+  switch (scope.kind) {
+    case "current-user":
+      return [["server-bootstrap"], ["workers"]];
+    case "project":
+      return [
+        ["projects", "entry", scope.projectId],
+        ["project-tab-layout", scope.projectId],
+        ["worktrees", scope.projectId, "placements"],
+        ["explorer-directory", scope.projectId],
+        ["chats", scope.projectId, "conversations", "active"],
+        ["chats", scope.projectId, "detail"],
+      ];
+    case "chat":
+      return [
+        chatMessagePagesQueryKey(scope.chatId),
+        ["chat-runtime-selection", scope.chatId],
+        ["prompt-queue", scope.chatId],
+        ["council", "chat", scope.chatId],
+      ];
+    default:
+      return [];
+  }
 }
 
 const MAX_DIRECT_OBSERVATION_STATE = 4_096;
@@ -777,6 +811,7 @@ export class AppLiveQueryBridge {
   readonly #provisionalInference = new Map<string, ProvisionalInferenceState>();
   readonly #provisionalMessages = new Map<string, ProvisionalMessageState>();
   readonly #pendingKeys = new Map<string, QueryKey>();
+  readonly #deferredRecovery = new Set<Query>();
   readonly #queryClient: QueryClient;
   readonly #taskInvalidation: TaskQueryInvalidation;
   readonly #workerObservationKeys = new Map<
@@ -785,6 +820,7 @@ export class AppLiveQueryBridge {
   >();
   #coalescedInvalidationCount = 0;
   #coalescedFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  #deferredRecoveryScheduled = false;
   #directlyAppliedEventCount = 0;
   #flushScheduled = false;
   #invalidatedQueryCount = 0;
@@ -884,6 +920,7 @@ export class AppLiveQueryBridge {
     const worktreeStatus = this.#applyWorktreeStatusEvent(event);
     const directlyApplied =
       this.#applyChatMessageEvent(event) ||
+      this.#applyChatCompletionRead(event) ||
       this.#applyInferenceProgressEvent(event) ||
       this.#applyCodeGraphStatusEvent(event) ||
       this.#applyProviderAuthEvent(event) ||
@@ -1184,6 +1221,55 @@ export class AppLiveQueryBridge {
       this.#removeProvisionalMessage(state.chatId, state.messageId);
       this.#provisionalMessages.delete(key);
     }
+  }
+
+  #applyChatCompletionRead(event: AppLiveEvent): boolean {
+    if (
+      event.resource !== "chat" ||
+      event.action !== "updated" ||
+      event.scope.kind !== "project" ||
+      !event.entityId ||
+      event.payload?.kind !== "chat-completion-read" ||
+      typeof event.payload.updatedAt !== "string"
+    )
+      return false;
+    const updatedAt = Date.parse(event.payload.updatedAt);
+    if (!Number.isFinite(updatedAt)) return false;
+    const rootKey = ["chats", event.scope.projectId];
+    const catalogKey = [...rootKey, "conversations", "active"];
+    const detailKey = [...rootKey, "detail", event.entityId];
+    if (
+      [rootKey, catalogKey, detailKey].some((key) => {
+        const state = this.#queryClient.getQueryState(key);
+        return state?.isInvalidated || state?.fetchStatus === "fetching";
+      })
+    )
+      return false;
+    const acknowledge = <T extends ChatSummary>(chat: T): T =>
+      chat.id === event.entityId &&
+      chat.hasUnreadCompletion &&
+      Date.parse(chat.updatedAt) <= updatedAt
+        ? { ...chat, hasUnreadCompletion: false }
+        : chat;
+    this.#queryClient.setQueryData<ChatSummary[]>(rootKey, (rows) =>
+      rows?.map(acknowledge),
+    );
+    this.#queryClient.setQueryData<ChatSummary | null>(detailKey, (chat) =>
+      chat ? acknowledge(chat) : chat,
+    );
+    this.#queryClient.setQueryData<InfiniteData<ConversationCatalogPage>>(
+      catalogKey,
+      (catalog) =>
+        catalog && {
+          ...catalog,
+          pages: catalog.pages.map((page) =>
+            page.state === "active"
+              ? { ...page, items: page.items.map(acknowledge) }
+              : page,
+          ),
+        },
+    );
+    return true;
   }
 
   #applyChatMessageEvent(event: AppLiveEvent): boolean {
@@ -1656,7 +1742,7 @@ export class AppLiveQueryBridge {
 
   async recoverScopes(
     scopes: AppLiveScope[],
-    _reason: AppLiveResyncReason,
+    reason: AppLiveResyncReason,
   ): Promise<void> {
     if (this.#coalescedFlushTimer) clearTimeout(this.#coalescedFlushTimer);
     this.#coalescedFlushTimer = null;
@@ -1713,9 +1799,50 @@ export class AppLiveQueryBridge {
       this.#providerAuthRevisions.clear();
     }
     const keys = uniqueQueryKeys(scopes.flatMap(appLiveScopeQueryKeys));
-    await Promise.all(
-      keys.map((queryKey) => this.#queryClient.invalidateQueries({ queryKey })),
+    const cache = this.#queryClient.getQueryCache();
+    const affected = new Set(
+      keys.flatMap((queryKey) => cache.findAll({ queryKey })),
     );
+    const priority = new Set(
+      scopes
+        .flatMap(activeSnapshotKeys)
+        .flatMap((queryKey) => cache.findAll({ queryKey, type: "active" })),
+    );
+    const lostAccountReplay =
+      reason !== "scope-changed" &&
+      scopes.some(({ kind }) => kind === "current-user");
+    await this.#queryClient.invalidateQueries({
+      predicate: (query) =>
+        affected.has(query) || (lostAccountReplay && !query.isActive()),
+      refetchType: "none",
+    });
+    await this.#queryClient.refetchQueries(
+      {
+        predicate: (query) => priority.has(query),
+        type: "active",
+      },
+      { cancelRefetch: reason !== "scope-changed" },
+    );
+    for (const query of affected) {
+      if (!priority.has(query) && query.isActive())
+        this.#deferredRecovery.add(query);
+    }
+    if (!this.#deferredRecoveryScheduled && this.#deferredRecovery.size > 0) {
+      this.#deferredRecoveryScheduled = true;
+      scheduleWhenIdle(() => {
+        const pending = new Set(this.#deferredRecovery);
+        this.#deferredRecovery.clear();
+        this.#deferredRecoveryScheduled = false;
+        void this.#queryClient.refetchQueries(
+          {
+            predicate: (query) =>
+              pending.has(query) && query.state.isInvalidated,
+            type: "active",
+          },
+          { cancelRefetch: false },
+        );
+      });
+    }
   }
 
   #enqueueInvalidations(queryKeys: QueryKey[], deferred: boolean): void {
@@ -1783,7 +1910,19 @@ export class AppLiveQueryBridge {
 
   async #flush(): Promise<void> {
     if (this.#pendingKeys.size === 0) return;
-    const keys = [...this.#pendingKeys.values()];
+    const keys: QueryKey[] = [];
+    const pending = [...this.#pendingKeys.values()].sort(
+      (left, right) => left.length - right.length,
+    );
+    for (const key of pending) {
+      if (
+        keys.some((ancestor) =>
+          ancestor.every((part, index) => Object.is(part, key[index])),
+        )
+      )
+        this.#coalescedInvalidationCount += 1;
+      else keys.push(key);
+    }
     this.#pendingKeys.clear();
     this.#invalidationFlushCount += 1;
     this.#invalidatedQueryCount += keys.length;

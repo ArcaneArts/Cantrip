@@ -258,7 +258,11 @@ async fn mutate(
         "/api/chats/{chatId}/completion/read" => {
             match repository.acknowledge_completion(&owner, &id).await? {
                 Some(v) => {
-                    summary_changed(&service, &owner, &id, &v["projectId"]);
+                    if let Some(project) = v["projectId"].as_str() {
+                        let _ = service.live.publish_event(json!({"ownerId":owner,"scope":json!({"kind":"project","projectId":project}),"resource":"chat","action":"updated","entityId":id,"revision":Value::Null,"payload":json!({"kind":"chat-completion-read","updatedAt":v["updatedAt"]})}));
+                    } else {
+                        summary_changed(&service, &owner, &id, &Value::Null);
+                    }
                     output(200, "contextualChatWireSummarySchema", &v)
                 }
                 None => Ok(error(404, "Chat not found.")),
@@ -353,7 +357,8 @@ async fn handle(
     let mutation = !matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
-    ) && !route.as_str().ends_with("/composer-draft");
+    ) && !route.as_str().ends_with("/composer-draft")
+        && !route.as_str().ends_with("/completion/read");
     let placement = [
         "/api/chats/{chatId}",
         "/api/chats/{chatId}/archive",

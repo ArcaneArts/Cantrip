@@ -768,7 +768,7 @@ export function App() {
       ? "overview"
       : activeProjectOverviewSection,
     projectOverviewSelected: projectOverviewSelected || showProjectOverview,
-    projectResourcesLive,
+    liveStatus,
     projects: projects.data,
     queryClient,
     selectedProject,

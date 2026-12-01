@@ -1,3 +1,4 @@
+import { appLiveFallbackIntervalMs } from "@/lib/app-live-client";
 import { noteConversationUsage } from "@/lib/conversation-usage";
 import {
   composerDraftWithAttachments,
@@ -284,9 +285,9 @@ export function useChatTranscriptController({
     chat.status === "running" ? Date.now() + 5_000 : 0,
   );
   const previousChatStatusRef = useRef(chat.status);
-  const chatRefreshInterval = chatResourceRefreshIntervalMs(
-    chat.status,
-    chatResourcesLive,
+  const chatRefreshInterval = appLiveFallbackIntervalMs(
+    liveStatus,
+    chatResourceRefreshIntervalMs(chat.status, chatResourcesLive),
   );
   const [draft, setDraft] = useState(
     initialComposerDraft.startupText ?? initialComposerDraft.draft?.text ?? "",
@@ -734,10 +735,13 @@ export function useChatTranscriptController({
   const messages = useChatMessageHistory({
     chatId: chat.id,
     refetchInterval: (loadedMessages) =>
-      chatResourceRefreshIntervalMs(
-        chat.status,
-        chatResourcesLive,
-        chatTranscriptNeedsFastRefresh(loadedMessages),
+      appLiveFallbackIntervalMs(
+        liveStatus,
+        chatResourceRefreshIntervalMs(
+          chat.status,
+          chatResourcesLive,
+          chatTranscriptNeedsFastRefresh(loadedMessages),
+        ),
       ),
   });
   const turnPromptOverlay = useChatTurnPromptOverlay({

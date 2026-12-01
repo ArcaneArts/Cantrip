@@ -1,3 +1,4 @@
+import { appLiveFallbackIntervalMs } from "@/lib/app-live-client";
 import { ConversationVirtualList } from "./conversation-virtual-list";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Archive, Loader2 } from "lucide-react";
@@ -31,7 +32,7 @@ export function ConversationArchivedSection({
   const query = useInfiniteQuery({
     queryKey: ["chats", projectId, "conversations", "archived"],
     enabled: visible,
-    refetchInterval: visible && live !== "live" ? 10_000 : false,
+    refetchInterval: visible ? appLiveFallbackIntervalMs(live, 10_000) : false,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       getConversationCatalog(projectId, {

@@ -54,6 +54,7 @@ assert.ok(
   [
     "running",
     "restarted",
+    "restarted-delayed",
     "cold-cache",
     "slow-unrelated",
     "slow-navigation",
@@ -86,6 +87,8 @@ const setupStartedAt = performance.now();
 const model = values.codex ? await taskModelProvider() : null;
 const testingReconnect = scenario === "chat-reconnect";
 const startsOffline = scenario === "offline" || testingReconnect;
+const restartsServer =
+  scenario === "restarted" || scenario === "restarted-delayed";
 assert.ok(!testingReconnect || model, "chat-reconnect needs --codex and --cli");
 const native = values.native ? await nativeDesktopBridge() : null;
 let fixture;
@@ -158,6 +161,7 @@ const summary = () => {
     "firstChatMs",
     "composerMs",
     "firstSendMs",
+    "liveRecoverySnapshotMs",
     "apiRequests",
     "apiResponseBodyBytes",
     "databaseWaitMs",
@@ -794,6 +798,22 @@ async function measure(
     if (scenario !== "offline" && !verifyInteraction)
       await sidebarTab(page, "Files").click();
     await fresh;
+    if (restartsServer) {
+      const liveSnapshot = await page.evaluate(
+        () =>
+          performance.getEntriesByName(
+            "cantrip.live.recovery.snapshot-ready",
+            "mark",
+          )[0]?.startTime ?? null,
+      );
+      if (liveSnapshot !== null)
+        record.liveRecoverySnapshotMs = Math.round(liveSnapshot);
+      if (scenario === "restarted-delayed")
+        assert.ok(
+          liveSnapshot !== null && liveSnapshot < 2_500,
+          "Live recovery should acknowledge before held account settings or picker data return",
+        );
+    }
   } catch (error) {
     record.error = error.message;
     await page.screenshot({ path: output + ".png" }).catch(() => {});
@@ -887,17 +907,28 @@ try {
         await route.continue();
       });
     }
+    if (scenario === "restarted-delayed") {
+      await page.route("**/api/**", async (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        if (
+          pathname === "/api/settings" ||
+          (pathname === "/api/projects" && !searchParams.has("projectId"))
+        )
+          await delay(2_500);
+        await route.continue();
+      });
+    }
     // A reload preserves account keys and saved layout. This is a browser run.
     for (let sample = 1; sample <= samples; sample++) {
       const restartStarted = performance.now();
-      if (scenario === "restarted")
+      if (restartsServer)
         await fixture.inject({ type: "restart", process: "server" });
       await measure(
         page,
         seeded,
         sample,
         sample === samples && scenario !== "offline",
-        scenario === "restarted"
+        restartsServer
           ? Math.round(performance.now() - restartStarted)
           : undefined,
       );

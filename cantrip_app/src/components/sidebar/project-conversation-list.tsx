@@ -1,3 +1,4 @@
+import { appLiveFallbackIntervalMs } from "@/lib/app-live-client";
 import { activeConversationCatalogOptions } from "@/lib/active-conversation-catalog";
 import { useConversationChatActions } from "./use-conversation-chat-actions";
 import { ConversationVirtualList } from "./conversation-virtual-list";
@@ -248,7 +249,9 @@ export function ProjectConversationList({
   const query = useInfiniteQuery({
     ...activeConversationCatalogOptions(projectId),
     enabled: visible,
-    refetchInterval: visible && liveStatus !== "live" ? 10_000 : false,
+    refetchInterval: visible
+      ? appLiveFallbackIntervalMs(liveStatus, 10_000)
+      : false,
   });
   const rows = useConversationSessionOrder(projectId, [
     ...new Map(
