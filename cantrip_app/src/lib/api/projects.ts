@@ -38,7 +38,11 @@ export async function getProjectWireDetail(projectId: string) {
 
 export async function getProjectWorktreeWireList(projectId: string) {
   return projectWorktreeListSchema.parse(
-    await request(`/api/projects/${encodeURIComponent(projectId)}/worktrees`),
+    await request(
+      `/api/projects/${encodeURIComponent(projectId)}/worktrees`,
+      {},
+      { expectedIdentity: getClientSessionIdentitySnapshot() ?? undefined },
+    ),
   );
 }
 

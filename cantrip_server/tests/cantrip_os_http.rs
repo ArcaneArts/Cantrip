@@ -173,8 +173,18 @@ async fn native_http_owns_attachment_source_and_recovery_dispatch() -> Result<()
                         result
                     }
                 }
-                "chat.files.references" => {
+                "chat.files.references" | "explorer.directory" => {
                     assert_eq!(command["root"]["kind"], "cantrip-os");
+                    if command["type"] == "explorer.directory" {
+                        assert_eq!(
+                            command["explorerId"],
+                            format!(
+                                "worktree:{}",
+                                command["root"]["scope"]["worktreeId"].as_str().unwrap()
+                            )
+                        );
+                        assert_eq!(command["root"]["scope"]["runtimeGeneration"], generation);
+                    }
                     assert!(
                         command["root"]["scope"]["guestPath"]
                             .as_str()
@@ -584,6 +594,53 @@ async fn native_http_owns_attachment_source_and_recovery_dispatch() -> Result<()
     let verified: Value = response.json().await?;
     assert_eq!(status, 200, "{verified}");
     assert_eq!(verified["state"], "ready");
+    let selected_tree = verified["worktreeId"].as_str().context("Linux worktree")?;
+    let file_route = format!("{base}/api/projects/{project}/worktrees/{selected_tree}/directory");
+    let file_request = json!({"operationId":id(),"sequence":0,"binding":{"workerId":worker,"projectId":project,"worktreeId":selected_tree},"protectedRequest":{"formatVersion":1,"keyRevision":1,"envelope":{"version":1,"algorithm":"AES-256-GCM","keyRevision":1,"nonce":"AAAAAAAAAAAAAAAA","ciphertext":"AAAAAAAAAAAAAAAAAAAAAA"}}});
+    let placement = [
+        (
+            "cantripOsBindingId",
+            verified["id"].as_str().context("Linux binding")?,
+        ),
+        (
+            "cantripOsRuntimeGeneration",
+            attached["instance"]["runtimeGeneration"]
+                .as_str()
+                .context("Linux runtime generation")?,
+        ),
+    ];
+    let file_url = |placement: &[(&str, &str)]| -> Result<reqwest::Url> {
+        let mut url = reqwest::Url::parse(&file_route)?;
+        url.query_pairs_mut().extend_pairs(placement);
+        Ok(url)
+    };
+    let response = client
+        .post(file_url(&placement)?)
+        .json(&file_request)
+        .send()
+        .await?;
+    assert_eq!(response.status(), 200, "{}", response.text().await?);
+    let mut stale = placement;
+    let stale_generation = id();
+    stale[1].1 = &stale_generation;
+    assert_eq!(
+        client
+            .post(file_url(&stale)?)
+            .json(&file_request)
+            .send()
+            .await?
+            .status(),
+        409
+    );
+    assert_eq!(
+        client
+            .post(&file_route)
+            .json(&file_request)
+            .send()
+            .await?
+            .status(),
+        409
+    );
     let response = client
         .post(&path)
         .json(&json!({"mode":"linux-owned","workspaceId":workspaces[0]["id"],"sourceKind":"git"}))

@@ -115,6 +115,15 @@ export const workerWorktreeCommandSchemas = [
     })
     .extend(surfaceStreamWireRequestSchema.shape)
     .strict(),
+  z
+    .object({
+      type: z.literal("explorer.directory"),
+      explorerId: z.string().min(1).max(200),
+      serverId: z.string().min(1).max(2_000),
+      root: z.union([z.string().min(1), cantripOsExecutionSchema]),
+    })
+    .extend(surfaceStreamWireRequestSchema.shape)
+    .strict(),
 
   z.object({
     type: z.literal("skills.list"),

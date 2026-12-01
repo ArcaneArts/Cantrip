@@ -23,6 +23,11 @@ import {
 } from "@/lib/surface-stream-encryption";
 import { request } from "@/lib/api-client";
 import {
+  getClientSessionIdentitySnapshot,
+  type ClientSessionIdentitySnapshot,
+} from "@/lib/client-session";
+import type { OsFilePlacement } from "@/lib/os-file-placement";
+import {
   explorerDirectorySchema,
   explorerFileSchema,
   explorerFileWriteSchema,
@@ -365,6 +370,27 @@ export async function executeExplorerOperation(
   binding?: ExplorerFileBinding,
   signal?: AbortSignal,
 ): Promise<ExplorerOperationResultContent> {
+  return executeProtectedExplorerOperation(
+    `/api/explorers/${encodeURIComponent(explorerId)}/operation`,
+    explorerId,
+    content,
+    operationId,
+    sequence,
+    binding,
+    signal,
+  );
+}
+
+async function executeProtectedExplorerOperation(
+  url: string,
+  explorerId: string,
+  content: ExplorerOperationRequestContent,
+  operationId: string,
+  sequence: number,
+  binding?: ExplorerFileBinding,
+  signal?: AbortSignal,
+  expectedIdentity?: ClientSessionIdentitySnapshot,
+): Promise<ExplorerOperationResultContent> {
   signal?.throwIfAborted();
   const protectedRequest = await protectSurfaceStreamContent({
     context: {
@@ -380,7 +406,7 @@ export async function executeExplorerOperation(
   signal?.throwIfAborted();
   const wire = surfaceStreamWireResponseSchema.parse(
     await request(
-      `/api/explorers/${encodeURIComponent(explorerId)}/operation`,
+      url,
       {
         method: "POST",
         signal,
@@ -391,6 +417,7 @@ export async function executeExplorerOperation(
           ...(binding ? { binding } : {}),
         }),
       },
+      expectedIdentity ? { expectedIdentity } : undefined,
     ),
   );
   signal?.throwIfAborted();
@@ -413,15 +440,53 @@ export async function executeExplorerOperation(
   return explorerOperationResultContentSchema.parse(outcome.result);
 }
 
-export async function getExplorerDirectory(explorerId: string, path: string) {
-  const result = await executeExplorerOperation(explorerId, {
-    type: "explorer.directory.list",
-    path,
-  });
+function directoryResult(result: ExplorerOperationResultContent) {
   if (result.type !== "explorer.directory.list") {
     throw new Error("Explorer returned an unexpected directory result.");
   }
   return explorerDirectorySchema.parse(result.value);
+}
+
+export async function getExplorerDirectory(explorerId: string, path: string) {
+  return directoryResult(
+    await executeExplorerOperation(explorerId, {
+      type: "explorer.directory.list",
+      path,
+    }),
+  );
+}
+
+export type WorktreeDirectoryTarget = ExplorerFileBinding & OsFilePlacement;
+
+export async function getWorktreeDirectory(
+  target: WorktreeDirectoryTarget,
+  path: string,
+  signal?: AbortSignal,
+) {
+  const {
+    projectId,
+    worktreeId,
+    workerId,
+    cantripOsBindingId,
+    cantripOsRuntimeGeneration,
+  } = target;
+  const os = new URLSearchParams();
+  if (cantripOsBindingId) os.set("cantripOsBindingId", cantripOsBindingId);
+  if (cantripOsRuntimeGeneration)
+    os.set("cantripOsRuntimeGeneration", cantripOsRuntimeGeneration);
+  const url = `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/directory${os.size ? `?${os}` : ""}`;
+  return directoryResult(
+    await executeProtectedExplorerOperation(
+      url,
+      `worktree:${worktreeId}`,
+      { type: "explorer.directory.list", path },
+      crypto.randomUUID(),
+      0,
+      { projectId, worktreeId, workerId },
+      signal,
+      getClientSessionIdentitySnapshot() ?? undefined,
+    ),
+  );
 }
 
 export async function searchExplorerFiles(

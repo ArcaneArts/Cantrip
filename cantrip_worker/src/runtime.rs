@@ -1537,7 +1537,7 @@ async fn cycle(
                     });
                     continue;
                 }
-                if matches!(kind,"explorer.operation"|"file-document.operation"|"chat.files.references"|"chat.scratch.files.operation") {
+                if matches!(kind,"explorer.operation"|"explorer.directory"|"file-document.operation"|"chat.files.references"|"chat.scratch.files.operation") {
                     let operations=explorer_operations.clone();let encryption=encryption.clone();let routing=routing.clone();let logs=logs.clone();let outgoing=outgoing.clone();let worker=worker.clone();let scope=crate::filesystem::Scope::with_stop(stop_rx.clone());
                     commands.spawn(async move {
                         let result=operations.execute(&request["command"],&encryption,&routing,&scope).await;

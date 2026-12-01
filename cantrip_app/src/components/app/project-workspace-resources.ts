@@ -23,6 +23,7 @@ import {
 } from "@/lib/api";
 import { clientLogger } from "@/lib/client-log-relay";
 import { getFileDocuments } from "@/lib/api/file-documents";
+import { getProjectWorktreeWireList } from "@/lib/api/projects";
 import {
   listRunConfigurationRuntimes,
   listRunConfigurations,
@@ -76,10 +77,20 @@ export function useProjectWorkspaceResources({
       ? false
       : DISPLAY_INVENTORY_REFRESH_MS,
   } as const;
+  const placementOptions = {
+    queryKey: ["worktrees", selectedProjectId, "placements"],
+    queryFn: () => getProjectWorktreeWireList(selectedProjectId!),
+    staleTime: 10_000,
+  };
+  const worktreePlacements = useQuery({
+    ...placementOptions,
+    enabled: Boolean(selectedProjectId),
+  });
   const worktrees = useQuery({
     enabled: Boolean(selectedProjectId),
-    queryFn: () =>
+    queryFn: async () =>
       getProjectWorktrees(selectedProjectId!, {
+        placements: await queryClient.fetchQuery(placementOptions),
         onStatus: (worktreeId, result) => {
           queryClient.setQueryData(
             ["worktree-status", selectedProjectId!, worktreeId],
@@ -301,6 +312,7 @@ export function useProjectWorkspaceResources({
     runConfigurations,
     tabLayout,
     terminals,
+    worktreePlacements,
     worktreeStatuses,
     worktrees,
   } as const;

@@ -33,9 +33,11 @@ export async function getProjectWorktrees(
   projectId: string,
   options: {
     onStatus?: (worktreeId: string, status: WorktreeStatusResult) => void;
+    placements?: ProjectWorktreeSummary[];
   } = {},
 ) {
-  const worktrees = await getProjectWorktreeWireList(projectId);
+  const worktrees =
+    options.placements ?? (await getProjectWorktreeWireList(projectId));
   const workers = await getWorkers();
   return Promise.all(
     worktrees.map(async (worktree) => {

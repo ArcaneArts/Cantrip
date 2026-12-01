@@ -16,9 +16,11 @@ The default fixture contains eight projects, a 140-message encrypted transcript,
 
 Use `--scenario restarted` to restart the same fixture server before each measured launch. The report includes the server restart time and begins measuring the next startup after the bootstrap route responds. Chromium also supports `cold-cache`, `slow-unrelated`, and `offline`. The cold-cache case bypasses the HTTP cache and retains the account keys and saved layout. The slow case delays worktree reads for unrelated projects by two seconds. The offline case stops the fixture worker and measures restored chat and drafting.
 
-Use `--scenario slow-navigation` in Chromium to hold settings, the full picker catalog, and pane layout by 2.5 seconds. The first Chats row, saved transcript, and editable draft must appear while pane layout is pending. The final sample adds a message during startup and checks that it arrives. Use `--messages 180` to exercise scrolling for older messages before the pane connects. The harness also checks that the draft survives the transition to the connected pane.
+Use `--scenario slow-navigation` in Chromium to hold settings, the full picker catalog, Explorer inventory, and pane layout by 2.5 seconds. The first Files and Chats rows, saved transcript, and editable draft must appear while pane layout is pending. The final sample adds a message during startup and checks that it arrives. Use `--messages 180` to exercise scrolling for older messages before the pane connects. The harness also checks that the draft survives the transition to the connected pane.
 
 Use `--scenario chat-reconnect` with `--codex` and `--cli` to restart the fixture worker while the saved transcript and draft are visible. The final sample records when the browser detects reconnect and when the first prompt is accepted. It switches away during the response and checks that the completion badge clears when the chat is reopened.
+
+Use `--scenario worktree-files` in Chromium to switch to a linked worktree while a Primary directory response is held. The final sample releases the old response, opens files and creates two files in the linked checkout, verifies that both writes reuse one Explorer, and switches to an attached external folder with distinct contents.
 
 ## Read the report
 

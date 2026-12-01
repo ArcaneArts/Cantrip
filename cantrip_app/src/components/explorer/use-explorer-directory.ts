@@ -1,9 +1,17 @@
-import type { ExplorerLastCommit, GitStatus } from "@cantrip/protocol";
+import type {
+  ExplorerDirectory,
+  ExplorerLastCommit,
+  GitStatus,
+} from "@cantrip/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { sortExplorerEntries } from "@/components/explorer/explorer-entry-metadata";
 import { getExplorerDirectory, getExplorerDirectoryCommits } from "@/lib/api";
+import {
+  getWorktreeDirectory,
+  type WorktreeDirectoryTarget,
+} from "@/lib/api/files";
 import { CantripApiError } from "@/lib/api-client";
 
 // Live worktree notifications invalidate these queries immediately. Keep a
@@ -28,6 +36,7 @@ function sameDirectoryLocation(
 }
 
 export function useExplorerDirectory({
+  directoryTarget,
   enabled,
   explorerId,
   gitStatus,
@@ -37,6 +46,7 @@ export function useExplorerDirectory({
   queryScope,
   worktreeId,
 }: {
+  directoryTarget?: WorktreeDirectoryTarget | null;
   enabled: boolean;
   explorerId: string;
   gitStatus: GitStatus | undefined;
@@ -46,7 +56,7 @@ export function useExplorerDirectory({
   queryScope: string;
   worktreeId: string;
 }) {
-  const directory = useQuery({
+  const directory = useQuery<ExplorerDirectory>({
     enabled,
     placeholderData: preservePreviousDataKey
       ? (previousData, previousQuery) =>
@@ -60,7 +70,10 @@ export function useExplorerDirectory({
             ? previousData
             : undefined
       : undefined,
-    queryFn: () => getExplorerDirectory(explorerId, path),
+    queryFn: ({ signal }) =>
+      directoryTarget
+        ? getWorktreeDirectory(directoryTarget, path, signal)
+        : getExplorerDirectory(explorerId, path),
     queryKey: [
       "explorer-directory",
       projectId,
@@ -79,7 +92,11 @@ export function useExplorerDirectory({
     staleTime: EXPLORER_DIRECTORY_STALE_TIME_MS,
   });
   const commits = useQuery({
-    enabled: enabled && directory.isSuccess && gitStatus !== undefined,
+    enabled:
+      enabled &&
+      !directoryTarget &&
+      directory.isSuccess &&
+      gitStatus !== undefined,
     queryFn: () => getExplorerDirectoryCommits(explorerId, path),
     queryKey: [
       "explorer-directory-commits",

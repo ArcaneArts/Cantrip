@@ -7,6 +7,7 @@ import type {
   ProjectTabLayoutSummary,
   ProjectWorktreeSummary,
 } from "@cantrip/protocol";
+import type { SidebarFileLocation } from "@/lib/os-file-placement";
 import type { QueryClient } from "@tanstack/react-query";
 
 import type {
@@ -75,7 +76,7 @@ export function createSidebarExplorerCommands({
     worktreeId?: string;
   }>;
   openOwnedFile: (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     path: string,
     preview: boolean,
     viewer?: string | null,
@@ -102,7 +103,7 @@ export function createSidebarExplorerCommands({
     });
   };
   const openSidebarFilePreviewPath = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     path: string,
   ) => {
     void openOwnedFile(explorer, path, true)
@@ -113,7 +114,7 @@ export function createSidebarExplorerCommands({
       .catch((error: unknown) => setPopoutError(errorText(error)));
   };
   const openSidebarFileAs = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
     viewer: string | null,
   ) => {
@@ -126,14 +127,14 @@ export function createSidebarExplorerCommands({
       .catch((error: unknown) => setPopoutError(errorText(error)));
   };
   const openSidebarFilePreview = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
   ) => {
     if (entry.kind !== "file") return;
     openSidebarFilePreviewPath(explorer, entry.path);
   };
   const pinSidebarFilePath = async (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     path: string,
   ) => {
     try {
@@ -144,7 +145,10 @@ export function createSidebarExplorerCommands({
       setPopoutError(errorText(error));
     }
   };
-  const pinSidebarFile = (explorer: ExplorerSummary, entry: ExplorerEntry) => {
+  const pinSidebarFile = (
+    explorer: SidebarFileLocation,
+    entry: ExplorerEntry,
+  ) => {
     if (entry.kind !== "file") return;
     void pinSidebarFilePath(explorer, entry.path);
   };
@@ -373,7 +377,7 @@ export function createSidebarExplorerCommands({
     await refreshSidebarExplorerEntries(explorer);
   };
   const openSidebarFolderNative = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
     localFolder: boolean,
   ) => {
@@ -398,7 +402,7 @@ export function createSidebarExplorerCommands({
     ).catch((error: unknown) => setPopoutError(errorText(error)));
   };
   const openSidebarRootNative = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     localFolder: boolean,
   ) => {
     if (explorer.cantripOsBindingId) {
@@ -422,7 +426,7 @@ export function createSidebarExplorerCommands({
     ).catch((error: unknown) => setPopoutError(errorText(error)));
   };
   const openSidebarFolderTerminal = (
-    explorer: ExplorerSummary,
+    explorer: SidebarFileLocation,
     entry: ExplorerEntry,
   ) => {
     newTerminal.mutate({

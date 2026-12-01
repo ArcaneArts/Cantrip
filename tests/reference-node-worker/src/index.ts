@@ -5617,6 +5617,7 @@ async function start(): Promise<WorkerRuntimeOutcome> {
         });
       }
       case "explorer.operation":
+      case "explorer.directory":
       case "file-document.operation":
         return handleExplorerCommand(command, {
           osFiles,

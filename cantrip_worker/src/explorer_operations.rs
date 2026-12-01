@@ -114,6 +114,9 @@ impl ExplorerOperations {
             schema,
         )?;
         let result = async {
+            if command["type"] == "explorer.directory" && request["type"] != "explorer.directory.list" {
+                bail!("A project directory request can only list files.");
+            }
             if let Some((files, root)) = scratch_files {
                 let (result, complete) = files.execute(root, command["intent"].clone(), request, scope.clone()).await?;
                 return Ok((json!({"ok":true,"result":result}), complete));

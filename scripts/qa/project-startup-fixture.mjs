@@ -29,10 +29,10 @@ import { createModelProfile, createModelProvider } from "@/lib/api/models";
 import { updateSettings } from "@/lib/api/settings";
 import { createEncryptedChatTurn } from "@/lib/chat-message-encryption";
 import { getWorkers as startupWorkers } from "@/lib/api/worker-wire";
-import { createGithubProject as createStartupProject } from "@/lib/project-encryption";
+import { createGithubProject as createStartupProject, createManagedFolderProject, getProjectCatalogEntry } from "@/lib/project-encryption";
 
 globalThis.__qaProjectStartup = {
-  createStartupChat, createStartupProject, startupWorkers,
+  createStartupChat, createStartupProject, startupWorkers, createManagedFolderProject, getProjectCatalogEntry,
   async configureModel({ baseUrl, modelName }) {
     const provider = await createModelProvider({
       name: "Disposable startup provider", kind: "openai-compatible", baseUrl, apiKey: null,
