@@ -114,6 +114,7 @@ export async function startEditorRecoveryFixture({
     rejectUpgrades: false,
     dropPong: false,
     rejectWorkspaceDestinations: false,
+    workerLatencyMs: 0,
   };
   const serverPort = await availablePort();
   const controlToken = randomUUID();
@@ -257,15 +258,35 @@ export async function startEditorRecoveryFixture({
         websocketServer.handleUpgrade(request, socket, head, (downstream) => {
           const connection = { downstream, upstream, path: request.url };
           sockets.add(connection);
-          downstream.on("message", (data, binary) => {
-            if (upstream.readyState === WebSocket.OPEN)
-              upstream.send(data, { binary });
-          });
+          const workerTraffic =
+            request.url.startsWith("/api/internal/workers/connect?") ||
+            request.url.startsWith("/api/worker-links/");
+          let reportedLatency = false;
+          function forward(peer, data, binary) {
+            const send = () => {
+              if (peer.readyState === WebSocket.OPEN)
+                peer.send(data, { binary });
+            };
+            if (workerTraffic && faults.workerLatencyMs > 0) {
+              if (!reportedLatency) {
+                reportedLatency = true;
+                event("fault.worker-latency", {
+                  path: request.url,
+                  ms: faults.workerLatencyMs,
+                });
+              }
+              setTimeout(send, faults.workerLatencyMs).unref();
+            } else {
+              send();
+            }
+          }
+          downstream.on("message", (data, binary) =>
+            forward(upstream, data, binary),
+          );
           event("socket.open", { path: request.url });
-          upstream.on("message", (data, binary) => {
-            if (downstream.readyState === WebSocket.OPEN)
-              downstream.send(data, { binary });
-          });
+          upstream.on("message", (data, binary) =>
+            forward(downstream, data, binary),
+          );
           upstream.on("ping", (data) => {
             if (downstream.readyState === WebSocket.OPEN) downstream.ping(data);
           });

@@ -14,6 +14,7 @@ import { startEditorRecoveryFixture } from "./editor-recovery-fixture.mjs";
 import {
   latestMessage,
   populateStartupRepositories,
+  secondChatMessage,
   startupChats,
   startupFile,
   startupFixturePlugin,
@@ -27,11 +28,13 @@ const { values } = parseArgs({
     codex: { type: "string" },
     cli: { type: "string" },
     native: { type: "boolean" },
+    "skip-send": { type: "boolean" },
     "vite-dev": { type: "boolean" },
     output: { type: "string" },
     samples: { type: "string", default: "20" },
     "interval-ms": { type: "string", default: "4500" },
     projects: { type: "string", default: "8" },
+    worktrees: { type: "string", default: "0" },
     messages: { type: "string", default: "140" },
     changes: { type: "string", default: "1100" },
     consoles: { type: "string", default: "0" },
@@ -49,6 +52,7 @@ const integer = (name, minimum) => {
 const samples = integer("samples", 1);
 const intervalMs = integer("interval-ms", 0);
 const projectCount = integer("projects", 2);
+const additionalWorktrees = integer("worktrees", 0);
 const messageCount = integer("messages", 1);
 const changeCount = integer("changes", 0);
 const consoleCount = integer("consoles", 0);
@@ -60,6 +64,7 @@ assert.ok(
     "restarted-delayed",
     "cold-cache",
     "slow-unrelated",
+    "slow-worker",
     "slow-navigation",
     "chat-reconnect",
     "worktree-files",
@@ -96,6 +101,7 @@ assert.ok(!testingWarmResume || samples === 1, "warm-resume uses --samples 1");
 const oldResumeFile = "resume-old-project.txt";
 const newResumeFile = "resume-new-project.txt";
 const newResumeMessage = "Saved while the project window was closed";
+const workerLatencyMs = scenario === "slow-worker" ? 500 : 0;
 const startsOffline = scenario === "offline" || testingReconnect;
 const restartsServer =
   scenario === "restarted" || scenario === "restarted-delayed";
@@ -110,7 +116,10 @@ try {
     developmentFrontend: Boolean(values["vite-dev"]),
     serverExecutable: values.server,
     workerExecutable: values.worker,
-    serverEnvironment: { CANTRIP_REQUEST_TIMINGS: "1" },
+    serverEnvironment: {
+      CANTRIP_REQUEST_TIMINGS: "1",
+      ...(workerLatencyMs ? { CANTRIP_WORKER_LINK_RELAY_ONLY: "true" } : {}),
+    },
     clientPlugins: [startupFixturePlugin(), ...(native ? [native.plugin] : [])],
     observeTraffic: (entry) => observations.push(entry),
   });
@@ -140,6 +149,8 @@ const environment = {
   samples,
   intervalMs,
   projectCount,
+  additionalWorktrees,
+  workerLatencyMs,
   messageCount,
   changeCount,
   consoleCount,
@@ -160,7 +171,6 @@ const chatRow = (page, title) =>
     .getByRole("button")
     .filter({ has: page.getByText(title, { exact: true }) });
 const readyTimeout = { timeout: 30_000 };
-const secondChatMessage = "Second saved chat startup check";
 const waitingDirectory = "primary-inflight";
 const primaryOnlyFile = "primary-only.txt";
 const linkedOnlyFile = "linked-only.txt";
@@ -171,6 +181,8 @@ const summary = () => {
   const metrics = [
     "usableMs",
     "freshMessagesMs",
+    "serverRestartMs",
+    "restartAndUsableMs",
     "firstFileMs",
     "firstChatMs",
     "composerMs",
@@ -360,8 +372,40 @@ async function configure(page) {
       {
         baseUrl: model.baseUrl,
         modelName: model.model,
+        workerId: fixture.workerId,
       },
     );
+  if (additionalWorktrees) {
+    const seededWorktrees = await page.evaluate(async (count) => {
+      const primary = (await window.__qaRepositoryFixture.worktrees()).find(
+        ({ isPrimary }) => isPrimary,
+      );
+      const worktrees = [];
+      for (let index = 1; index <= count; index++) {
+        worktrees.push(
+          await window.__qaRepositoryFixture.createWorktree({
+            name: "Startup linked " + index,
+            sourceWorktreeId: primary.id,
+            mode: {
+              type: "newBranch",
+              branch: "startup-linked-" + index,
+              startPoint: null,
+            },
+          }),
+        );
+      }
+      return worktrees;
+    }, additionalWorktrees);
+    assert.equal(
+      new Set(seededWorktrees.map(({ id }) => id)).size,
+      additionalWorktrees,
+    );
+    assert.ok(
+      seededWorktrees.every(({ path }) =>
+        path.startsWith(fixture.directory + "/"),
+      ),
+    );
+  }
   let primaryWorktreeId;
   let linkedWorktreeId;
   let externalProjectId;
@@ -466,13 +510,11 @@ async function configure(page) {
   if (consoleCount) {
     for (let index = 0; index < consoleCount; index++) {
       const console = await page.evaluate(
-        async ({ projectId, index }) => {
-          const chat = await window.__qaProjectStartup.createStartupChat(
+        ({ projectId, index }) =>
+          window.__qaProjectStartup.prepareRetainedConsole(
             projectId,
             "Retained console " + (index + 1),
-          );
-          return window.__qaProjectStartup.prepareConsole(chat.id);
-        },
+          ),
         { projectId: project.id, index },
       );
       retainedConsoles.push(console);
@@ -740,6 +782,8 @@ async function measure(
       })(),
     ]);
     clock("usableMs");
+    if (serverRestartMs !== undefined)
+      record.restartAndUsableMs = serverRestartMs + record.usableMs;
     record.liveSocketsBeforeUsable = liveSockets;
     if (warmRelease) {
       await sidebarTab(page, "Files").click();
@@ -892,26 +936,26 @@ async function measure(
           .map((mark) => [mark.name, Math.round(mark.startTime)]),
       ),
     );
-    if (model && verifyInteraction) {
-      if (testingReconnect) {
-        const offlineNotice = page.getByText(
-          "Worker is offline. You can keep drafting.",
-          { exact: true },
-        );
-        await offlineNotice.waitFor(readyTimeout);
-        await fixture.inject({ type: "restart", process: "worker" });
-        await page.waitForFunction(
-          async (id) =>
-            (await window.__qaProjectStartup.startupWorkers()).some(
-              ({ workerId, online }) => workerId === id && online,
-            ),
-          fixture.workerId,
-          { polling: 300, ...readyTimeout },
-        );
-        clock("workerReconnectedMs");
-        await offlineNotice.waitFor({ state: "hidden", ...readyTimeout });
-        clock("composerReconnectedMs");
-      }
+    if (verifyInteraction && testingReconnect) {
+      const offlineNotice = page.getByText(
+        "Worker is offline. You can keep drafting.",
+        { exact: true },
+      );
+      await offlineNotice.waitFor(readyTimeout);
+      await fixture.inject({ type: "restart", process: "worker" });
+      await page.waitForFunction(
+        async (id) =>
+          (await window.__qaProjectStartup.startupWorkers()).some(
+            ({ workerId, online }) => workerId === id && online,
+          ),
+        fixture.workerId,
+        { polling: 300, ...readyTimeout },
+      );
+      clock("workerReconnectedMs");
+      await offlineNotice.waitFor({ state: "hidden", ...readyTimeout });
+      clock("composerReconnectedMs");
+    }
+    if (model && verifyInteraction && !values["skip-send"]) {
       const answer = "The local startup fixture accepted the first prompt.";
       const reply = model.reply({ text: answer, hold: testingReconnect });
       await button(page, "Send prompt").click();
@@ -1207,9 +1251,17 @@ try {
       intervalMs,
       scenario,
       environment,
-      model,
+      model: values["skip-send"] ? null : model,
       saveRecord: async (record, start) => {
         captureTraffic(record, start);
+        if (record.verificationStage && record.error) {
+          record.actionRequests = observations
+            .filter(({ requestedAt }) => requestedAt > start + record.usableMs)
+            .map(({ requestedAt, ...entry }) => ({
+              ...entry,
+              startMs: Math.round(requestedAt - start),
+            }));
+        }
         records.push(record);
         await save();
       },
@@ -1217,8 +1269,18 @@ try {
   } else {
     const cdp =
       scenario === "cold-cache" ? await context.newCDPSession(page) : null;
-    if (cdp)
+    if (cdp) {
       await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+      await page.addInitScript(() => {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith("cantrip:project-resume.v1."))
+            localStorage.removeItem(key);
+        }
+      });
+    }
+    if (workerLatencyMs) {
+      await fixture.inject({ type: "faults", values: { workerLatencyMs } });
+    }
     let warmRelease;
     if (testingWarmResume) {
       const protectedMessage = await page.evaluate(
@@ -1304,6 +1366,11 @@ try {
         warmRelease,
       );
       if (sample < samples) await delay(intervalMs);
+    }
+    if (workerLatencyMs) {
+      assert.ok(
+        fixture.events.some(({ type }) => type === "fault.worker-latency"),
+      );
     }
     if (testingWarmResume) {
       const snapshotKey = await page.evaluate(() =>
