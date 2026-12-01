@@ -13,11 +13,20 @@ import {
   openConversationRowMenu,
 } from "./conversation-row-menu";
 import { useAppLiveStatus } from "@/lib/app-live-react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Bot, Loader2, Plus, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ChatSummary, WorkerSummary } from "@cantrip/protocol";
+import type {
+  ChatSummary,
+  ProjectReplicaJobSummary,
+  ProjectSummary,
+  WorkerSummary,
+} from "@cantrip/protocol";
 import { newAgentChatTitle } from "@/components/chat/agent-chat-name";
 import { ChatActivityStatus } from "@/components/chat/chat-activity-status";
 import { checkpointChatView } from "@/components/chat/chat-transfer-lifecycle";
@@ -26,17 +35,26 @@ import {
   getConversationCatalog,
   prepareConversationCreation,
 } from "@/lib/api/conversations";
+import { retryProjectReplicaJob } from "@/lib/api/project-replicas";
 import type { WorkspaceCommandClient } from "@/lib/workspace-command-client";
 import { errorMessage } from "@/lib/error-message";
+import { projectSetupErrorMessage } from "@/lib/job-status-message";
 import {
   clientSessionIdentityMatches,
   getClientSessionIdentitySnapshot,
 } from "@/lib/client-session";
 import { cn } from "@/lib/utils";
 
+type RepositorySetupJob = Pick<
+  ProjectReplicaJobSummary,
+  "id" | "projectId" | "stateRevision" | "state" | "error"
+>;
+
 export function ProjectConversationList({
   projectId,
   actionsHost,
+  repositorySetup,
+  repositorySetupJob,
   onPlace,
   placementPending = new Set<string>(),
   archiveFocusRequest,
@@ -52,6 +70,8 @@ export function ProjectConversationList({
 }: {
   projectId: string;
   actionsHost?: HTMLDivElement | null;
+  repositorySetup?: Pick<ProjectSummary, "setupStatus" | "setupError">;
+  repositorySetupJob?: RepositorySetupJob;
   placementPending?: ReadonlySet<string>;
   onPlace?: (
     chatId: string,
@@ -184,6 +204,43 @@ export function ProjectConversationList({
     };
   }
   const [error, setError] = useState<unknown>(null);
+  const retryRepositorySetup = useMutation({
+    mutationFn: (job: RepositorySetupJob) =>
+      retryProjectReplicaJob(job.id, { stateRevision: job.stateRevision }),
+    onSettled: (_result, _error, job) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["project-replica-jobs", job.projectId],
+        }),
+      ]),
+  });
+  const setupStatus = repositorySetup?.setupStatus;
+  const repositoryPreparing =
+    setupStatus === "cloning" || retryRepositorySetup.isPending;
+  const repositorySetupFailed =
+    repositorySetup?.setupStatus === "failed" && !repositoryPreparing;
+  const canRetryRepositorySetup =
+    repositorySetupJob?.error?.retryable &&
+    (repositorySetupJob.state === "failed" ||
+      repositorySetupJob.state === "blocked");
+  const placementError =
+    error instanceof CantripApiError &&
+    error.code === "no-compatible-placement";
+  const visibleError =
+    placementError && (repositoryPreparing || repositorySetupFailed)
+      ? null
+      : error;
+  useEffect(() => {
+    if (setupStatus === "ready") {
+      setError((current: unknown) =>
+        current instanceof CantripApiError &&
+        current.code === "no-compatible-placement"
+          ? null
+          : current,
+      );
+    }
+  }, [setupStatus]);
   const [creating, setCreating] = useState(false);
   const createOperation = useRef<{
     identity: NonNullable<ReturnType<typeof getClientSessionIdentitySnapshot>>;
@@ -303,9 +360,37 @@ export function ProjectConversationList({
           )
         : null}
       <div>
-        {error || query.error ? (
+        {repositoryPreparing ? (
+          <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
+            Preparing repository for chats…
+          </p>
+        ) : repositorySetupFailed ? (
+          <div className="space-y-1 px-2 py-2 text-xs">
+            <p role="alert" className="text-destructive">
+              {repositorySetup.setupError === "worker-error"
+                ? "Repository setup failed."
+                : (projectSetupErrorMessage(repositorySetup.setupError) ??
+                  "Repository setup failed.")}
+            </p>
+            {canRetryRepositorySetup ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => retryRepositorySetup.mutate(repositorySetupJob)}
+              >
+                Retry repository setup
+              </Button>
+            ) : null}
+            {retryRepositorySetup.isError ? (
+              <p role="alert" className="text-destructive">
+                {errorMessage(retryRepositorySetup.error)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {visibleError || query.error ? (
           <div role="alert" className="px-2 py-2 text-xs text-destructive">
-            {errorMessage(error ?? query.error)}
+            {errorMessage(visibleError ?? query.error)}
             {query.error ? (
               <Button
                 size="sm"
@@ -321,7 +406,9 @@ export function ProjectConversationList({
           <p role="status" className="p-3 text-xs text-muted-foreground">
             Loading chats…
           </p>
-        ) : rows.length === 0 ? (
+        ) : rows.length === 0 &&
+          !repositoryPreparing &&
+          !repositorySetupFailed ? (
           <p className="p-3 text-xs text-muted-foreground">
             Create an agent chat with +.
           </p>

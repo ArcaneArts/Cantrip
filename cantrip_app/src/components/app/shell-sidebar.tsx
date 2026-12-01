@@ -473,6 +473,14 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                           key={selectedProjectId}
                           projectId={selectedProjectId}
                           actionsHost={actionsHost}
+                          repositorySetup={
+                            selectedProject?.originKind === "github"
+                              ? selectedProject
+                              : undefined
+                          }
+                          repositorySetupJob={projectSetupJobs?.get(
+                            selectedProjectId,
+                          )}
                           placementPending={bindings.placeConversation?.pending}
                           onPlace={(chatId, region) =>
                             bindings.placeConversation(
