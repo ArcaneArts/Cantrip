@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { chromium } from "playwright-core";
+import { eventually } from "../server-rust/full-worker.mjs";
 import { taskModelProvider } from "../server-rust/task-model-provider.mjs";
 import { nativeDesktopBridge } from "../server-rust/native-desktop-bridge.mjs";
 import { benchmarkNativeStartup } from "./project-startup-native.mjs";
@@ -79,6 +80,7 @@ assert.ok(
     "slow-worker",
     "slow-navigation",
     "chat-reconnect",
+    "active-server-restart",
     "worktree-files",
     "large-worktree",
     "warm-resume",
@@ -95,8 +97,8 @@ assert.equal(
   "Pass both --codex and --cli to test sending",
 );
 assert.ok(
-  !values.native || scenario === "running" || scenario === "restarted",
-  "Native scenarios are running and restarted",
+  !values.native || ["running", "restarted", "late-server"].includes(scenario),
+  "Native scenarios are running, restarted, and late-server",
 );
 if (values.codex) {
   process.env.CANTRIP_CODEX_BIN = resolve(values.codex);
@@ -108,6 +110,7 @@ const observations = [];
 const setupStartedAt = performance.now();
 const model = values.codex ? await taskModelProvider() : null;
 const testingReconnect = scenario === "chat-reconnect";
+const testingActiveRestart = scenario === "active-server-restart";
 const testingWarmResume = scenario === "warm-resume";
 assert.ok(!testingWarmResume || samples === 1, "warm-resume uses --samples 1");
 const oldResumeFile = "resume-old-project.txt";
@@ -118,16 +121,22 @@ const startsOffline = scenario === "offline" || testingReconnect;
 const restartsServer =
   scenario === "restarted" || scenario === "restarted-delayed";
 assert.ok(!testingReconnect || model, "chat-reconnect needs --codex and --cli");
+assert.ok(
+  !testingActiveRestart || (model && !values["skip-send"]),
+  "active-server-restart needs --codex and --cli with sending enabled",
+);
 assert.ok(!consoleCount || model, "--consoles needs --codex and --cli");
 const native = values.native
   ? await nativeDesktopBridge({ sameOrigin: true })
   : null;
+const developmentFrontend =
+  Boolean(values["vite-dev"]) || (!native && lateServerMs !== null);
 let fixture;
 try {
   fixture = await startEditorRecoveryFixture({
     repositoryProject: true,
     nativeLoopbackOrigin: Boolean(native),
-    developmentFrontend: Boolean(values["vite-dev"]) || lateServerMs !== null,
+    developmentFrontend,
     developmentServerLauncher: lateServerMs !== null,
     serverExecutable: values.server,
     workerExecutable: values.worker,
@@ -159,10 +168,7 @@ const environment = {
   logicalCpus: cpus().length,
   memoryBytes: totalmem(),
   runtime: "headless Chromium",
-  frontend:
-    values["vite-dev"] || lateServerMs !== null
-      ? "Vite development"
-      : "built assets",
+  frontend: developmentFrontend ? "Vite development" : "built assets",
   scenario,
   lateServerMs,
   lateServerUnconfirmed,
@@ -209,6 +215,7 @@ const summary = () => {
     "firstChatMs",
     "composerMs",
     "firstSendMs",
+    "firstReplyMs",
     "liveRecoverySnapshotMs",
     "apiRequests",
     "apiResponseBodyBytes",
@@ -1034,7 +1041,11 @@ async function measure(
     }
     if (model && verifyInteraction && !values["skip-send"]) {
       const answer = "The local startup fixture accepted the first prompt.";
-      const reply = model.reply({ text: answer, hold: testingReconnect });
+      const modelRequestsBeforeSend = model.requests.length;
+      const reply = model.reply({
+        text: testingActiveRestart ? undefined : answer,
+        hold: testingReconnect || testingActiveRestart,
+      });
       await button(page, "Send prompt").click();
       const sendOutcome = await page.waitForFunction(
         () => {
@@ -1080,9 +1091,73 @@ async function measure(
         await unread.waitFor({ state: "hidden", ...readyTimeout });
         clock("unreadCompletionAcknowledgedMs");
       }
+      if (testingActiveRestart) {
+        try {
+          await eventually(
+            () => reply.entered,
+            (entered) =>
+              assert.ok(entered, "The turn reached the loopback model"),
+          );
+          const before = await fixture.inject({ type: "stats" });
+          const eventIndex = fixture.events.length;
+          const restartAt = await page.evaluate(() => performance.now());
+          const after = await fixture.inject({
+            type: "restart",
+            process: "server",
+          });
+          assert.notEqual(
+            after.children.server.pid,
+            before.children.server.pid,
+          );
+          assert.equal(after.children.worker.pid, before.children.worker.pid);
+          await eventually(
+            () => fixture.events.slice(eventIndex),
+            (events) =>
+              assert.ok(
+                events.some(
+                  ({ type, path }) =>
+                    type === "socket.open" &&
+                    path.startsWith("/api/internal/workers/connect?"),
+                ),
+                "The original worker reconnected to the replacement server",
+              ),
+          );
+          await page.waitForFunction(
+            (restartAt) =>
+              performance
+                .getEntriesByName(
+                  "cantrip.live.recovery.snapshot-ready",
+                  "mark",
+                )
+                .some(({ startTime }) => startTime >= restartAt),
+            restartAt,
+            readyTimeout,
+          );
+          clock("activeTurnServerReconnectedMs");
+          assert.equal(
+            await page.getByText(answer, { exact: true }).count(),
+            0,
+            "The response was still held during recovery",
+          );
+        } finally {
+          reply.text = answer;
+          reply.release();
+        }
+      }
       await page.getByText(answer, { exact: true }).waitFor(readyTimeout);
+      clock("firstReplyMs");
       assert.ok(reply.request.completed);
-      if (testingReconnect || lateServerMs !== null) {
+      if (testingActiveRestart) {
+        record.activeTurnReplies = await page
+          .getByText(answer, { exact: true })
+          .count();
+        assert.equal(record.activeTurnReplies, 1);
+        record.activeTurnModelPosts = model.requests
+          .slice(modelRequestsBeforeSend)
+          .filter(({ method }) => method === "POST").length;
+        assert.equal(record.activeTurnModelPosts, 1);
+      }
+      if (testingReconnect || testingActiveRestart || lateServerMs !== null) {
         const attempts = observations.filter(
           ({ path, method, requestedAt }) =>
             requestedAt >= start &&
@@ -1349,6 +1424,14 @@ try {
       samples,
       intervalMs,
       scenario,
+      lateServer:
+        lateServerMs === null
+          ? null
+          : {
+              holdMs: lateServerMs,
+              unconfirmed: lateServerUnconfirmed,
+              portConflict: lateServerPortConflict,
+            },
       environment,
       model: values["skip-send"] ? null : model,
       saveRecord: async (record, start) => {
@@ -1361,10 +1444,31 @@ try {
               startMs: Math.round(requestedAt - start),
             }));
         }
+        if (lateServerMs !== null && record.firstSendMs !== undefined) {
+          record.turnSubmissionStatuses = observations
+            .filter(
+              ({ path, method, requestedAt }) =>
+                requestedAt >= start &&
+                method === "POST" &&
+                path === `/api/chats/${seeded.chatId}/turns`,
+            )
+            .map(({ status }) => status);
+          if (
+            record.turnSubmissionStatuses.length !== 1 ||
+            record.turnSubmissionStatuses[0] !== 202
+          ) {
+            record.error ??=
+              "Native startup did not submit exactly one accepted turn";
+          }
+        }
         records.push(record);
         await save();
       },
     });
+    assert.ok(
+      records.every(({ error }) => !error),
+      "Native startup validation failed",
+    );
   } else {
     const cdp =
       scenario === "cold-cache" ? await context.newCDPSession(page) : null;

@@ -80,12 +80,9 @@ export async function startEditorRecoveryFixture({
   developmentServerLauncher = false,
   observeTraffic,
 } = {}) {
-  if (
-    developmentServerLauncher &&
-    (!serverExecutable || !developmentFrontend)
-  ) {
+  if (developmentServerLauncher && !serverExecutable) {
     throw new Error(
-      "The development server fixture needs a Rust server binary and Vite development mode.",
+      "The development server fixture needs a Rust server binary.",
     );
   }
   const runId = randomUUID();
@@ -363,6 +360,11 @@ export async function startEditorRecoveryFixture({
         ? {
             define: {
               "import.meta.env.VITE_CANTRIP_DEVTOP": JSON.stringify("true"),
+              // The native dev fixture may load compiled assets, with the
+              // same startup branch that devtop enables in its Vite frontend.
+              ...(!developmentFrontend
+                ? { "import.meta.env.DEV": "true" }
+                : {}),
             },
           }
         : {}),
@@ -442,7 +444,7 @@ export async function startEditorRecoveryFixture({
         root: clientConfig.root,
         configFile: false,
         plugins: [
-          ...clientPlugins,
+          ...clientConfig.plugins,
           {
             name: "qa-workspace-destination-failure",
             configurePreviewServer: routeFaults,

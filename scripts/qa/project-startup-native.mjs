@@ -252,6 +252,7 @@ export async function benchmarkNativeStartup({
   samples,
   intervalMs,
   scenario,
+  lateServer,
   environment,
   model,
   saveRecord,
@@ -436,6 +437,13 @@ export async function benchmarkNativeStartup({
       const restartStarted = performance.now();
       if (scenario === "restarted")
         await fixture.inject({ type: "restart", process: "server" });
+      if (lateServer) {
+        await fixture.inject({
+          type: "stop-server",
+          portConflict: lateServer.portConflict,
+          showBuild: !lateServer.unconfirmed && !lateServer.portConflict,
+        });
+      }
       const start = performance.now();
       const epoch = performance.timeOrigin + start;
       appPid = launch(executable, ["--background"]).pid;
@@ -443,6 +451,72 @@ export async function benchmarkNativeStartup({
       if (scenario === "restarted")
         record.serverRestartMs = Math.round(start - restartStarted);
       try {
+        if (lateServer) {
+          const building = "Building the local server…";
+          const expectedLabel = lateServer.unconfirmed
+            ? "Connecting to the local server…"
+            : building;
+          record.verificationStage = "observe startup phase";
+          await native.until(
+            "main",
+            ({ label, portConflict }) => {
+              if (portConflict) {
+                return document.body.textContent.includes(
+                  "port is already in use",
+                );
+              }
+              return (
+                document
+                  .querySelector("[data-cantrip-loading]")
+                  ?.getAttribute("aria-label") === label
+              );
+            },
+            { label: expectedLabel, portConflict: lateServer.portConflict },
+          );
+          await checkBackground(appPid);
+          record.initialStartupPhaseMs = Math.round(performance.now() - start);
+          await delay(lateServer.holdMs);
+          const expectUnavailable =
+            lateServer.portConflict ||
+            (lateServer.unconfirmed && lateServer.holdMs >= 120_000);
+          if (expectUnavailable) {
+            await native.until("main", () =>
+              [...document.querySelectorAll("h1")].some(
+                (heading) =>
+                  heading.textContent.trim() === "Server unavailable",
+              ),
+            );
+          }
+          record.verificationStage = "observe phase before releasing server";
+          const observed = await native.evaluate("main", () => ({
+            unavailable: [...document.querySelectorAll("h1")].some(
+              (heading) => heading.textContent.trim() === "Server unavailable",
+            ),
+            phase: document
+              .querySelector("[data-cantrip-loading]")
+              ?.getAttribute("aria-label"),
+          }));
+          record.unavailableBeforeRelease = observed.unavailable;
+          record.buildingBeforeRelease = observed.phase === building;
+          assert.equal(record.unavailableBeforeRelease, expectUnavailable);
+          assert.equal(
+            record.buildingBeforeRelease,
+            !lateServer.unconfirmed && !lateServer.portConflict,
+          );
+          record.releaseServerMs = Math.round(performance.now() - start);
+          await fixture.inject({ type: "restart", process: "server" });
+          record.serverReadyMs = Math.round(performance.now() - start);
+          record.verificationStage = "restore session after server readiness";
+          const authorized = await native.until("main", () => {
+            const mark = performance.getEntriesByName(
+              "cantrip.session.authorized",
+              "mark",
+            )[0];
+            return mark ? performance.timeOrigin + mark.startTime : null;
+          });
+          record.sessionReadyMs = Math.round(authorized - epoch);
+          record.verificationStage = "restore saved project";
+        }
         const { marks, ...timestamps } = await native.evaluate(
           "main",
           observeProjectStartup,
@@ -453,6 +527,8 @@ export async function benchmarkNativeStartup({
         record.marks = marks;
         if (record.serverRestartMs !== undefined)
           record.restartAndUsableMs = record.serverRestartMs + record.usableMs;
+        if (record.serverReadyMs !== undefined)
+          record.usableAfterServerMs = record.usableMs - record.serverReadyMs;
         await checkBackground(appPid);
         if (number === samples) {
           if (model) {
