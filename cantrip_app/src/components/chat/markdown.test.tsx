@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -45,6 +48,39 @@ describe("Markdown", () => {
     );
 
     expect(markup).toContain('data-selectable-text="true"');
+  });
+
+  it("preserves a text selection when the link handler changes", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const selection = window.getSelection()!;
+    const content = "Select this text. [Link](https://example.com)";
+    const firstHandler = vi.fn();
+    const nextHandler = vi.fn();
+
+    try {
+      flushSync(() =>
+        root.render(<Markdown onOpenLink={firstHandler}>{content}</Markdown>),
+      );
+      const anchor = host.querySelector("p")!.firstChild!;
+      selection.setBaseAndExtent(anchor, 7, anchor, 16);
+
+      flushSync(() =>
+        root.render(<Markdown onOpenLink={nextHandler}>{content}</Markdown>),
+      );
+
+      expect(selection.anchorNode).toBe(anchor);
+      expect(selection.anchorOffset).toBe(7);
+      expect(selection.toString()).toBe("this text");
+      host.querySelector("a")!.click();
+      expect(nextHandler).toHaveBeenCalledWith("https://example.com");
+      expect(firstHandler).not.toHaveBeenCalled();
+    } finally {
+      selection.removeAllRanges();
+      root.unmount();
+      host.remove();
+    }
   });
 
   it("adds unique heading anchors only when requested by a file preview", () => {

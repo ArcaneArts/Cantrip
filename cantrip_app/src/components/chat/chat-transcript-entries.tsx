@@ -139,7 +139,7 @@ export interface ChatTranscriptEntriesProps {
   retryPending: boolean;
   onCancelEditingMessage(): void;
   onChangeEditingMessage(messageId: string, text: string): void;
-  onCopyResponse(messageId: string, text: string): Promise<void>;
+  onCopyMessage(messageId: string, text: string): Promise<void>;
   onEditMessage(message: ChatMessage): void;
   onForkMessage?(messageId: string): void;
   onOpenFile(path: string, worktreeId?: string | null): void;
@@ -162,7 +162,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
   retryPending,
   onCancelEditingMessage,
   onChangeEditingMessage,
-  onCopyResponse,
+  onCopyMessage,
   onEditMessage,
   onForkMessage,
   onOpenFile,
@@ -370,6 +370,9 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
       editedFiles.get(message.id) ?? [],
     );
     const editingThisMessage = user && editingSentMessage?.id === message.id;
+    const canEditMessage = user && latestEditableMessageId === message.id;
+    const copyText = user ? editableMessageText(message) : assistantText;
+    const copyLabel = user ? "Copy message" : "Copy response";
     const messageAttachments = user ? editableMessageAttachments(message) : [];
     const MessageContainer = editingThisMessage ? "form" : "div";
     return (
@@ -497,27 +500,47 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               </p>
             ) : null}
           </div>
-          {assistantText ? (
+          {!editingThisMessage && (copyText || canEditMessage) ? (
             <div
               data-slot="message-actions"
-              className="mt-2 flex items-center gap-1 text-muted-foreground"
+              className={cn(
+                "mt-2 flex items-center gap-1 text-muted-foreground",
+                user && "justify-end",
+              )}
             >
-              <TooltipButton
-                tooltip={buttonTooltips ? "Copy response" : undefined}
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                title="Copy response"
-                onClick={() => void onCopyResponse(message.id, assistantText)}
-              >
-                {copiedMessageId === message.id ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )}
-                <span className="sr-only">Copy response</span>
-              </TooltipButton>
-              {onForkMessage ? (
+              {copyText ? (
+                <TooltipButton
+                  tooltip={buttonTooltips ? copyLabel : undefined}
+                  aria-label={copyLabel}
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  type="button"
+                  title={copyLabel}
+                  onClick={() => void onCopyMessage(message.id, copyText)}
+                >
+                  {copiedMessageId === message.id ? (
+                    <Check className="size-3.5" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                </TooltipButton>
+              ) : null}
+              {canEditMessage ? (
+                <TooltipButton
+                  tooltip={buttonTooltips ? "Edit and resend" : undefined}
+                  aria-label="Edit and resend latest message"
+                  className="size-7 text-muted-foreground"
+                  onClick={() => onEditMessage(message)}
+                  size="icon"
+                  title="Edit and resend"
+                  type="button"
+                  variant="ghost"
+                >
+                  <Pencil className="size-3.5" />
+                </TooltipButton>
+              ) : null}
+              {assistantText && onForkMessage ? (
                 <TooltipButton
                   tooltip={
                     buttonTooltips ? "Fork agent from this response" : undefined
@@ -533,7 +556,7 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
                   <span className="sr-only">Fork agent from this response</span>
                 </TooltipButton>
               ) : null}
-              {turnMetadata ? (
+              {assistantText && turnMetadata ? (
                 <span className="ml-1 text-[10px] tabular-nums text-muted-foreground/70">
                   {turnMetadata}
                 </span>
@@ -569,27 +592,6 @@ export const ChatTranscriptEntries = memo(function ChatTranscriptEntries({
               >
                 {retryPending ? <Loader2 className="animate-spin" /> : null}
                 Send
-              </TooltipButton>
-            </div>
-          ) : null}
-          {user &&
-          !editingThisMessage &&
-          latestEditableMessageId === message.id ? (
-            <div
-              data-slot="message-actions"
-              className="mt-2 flex items-center gap-1 text-muted-foreground"
-            >
-              <TooltipButton
-                tooltip={buttonTooltips ? "Edit and resend" : undefined}
-                aria-label="Edit and resend latest message"
-                className="size-7 text-muted-foreground"
-                onClick={() => onEditMessage(message)}
-                size="icon"
-                title="Edit and resend"
-                type="button"
-                variant="ghost"
-              >
-                <Pencil className="size-3.5" />
               </TooltipButton>
             </div>
           ) : null}

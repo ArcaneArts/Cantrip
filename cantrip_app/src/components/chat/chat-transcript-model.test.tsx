@@ -98,7 +98,7 @@ function render(
       retryPending={false}
       onCancelEditingMessage={() => {}}
       onChangeEditingMessage={() => {}}
-      onCopyResponse={async () => {}}
+      onCopyMessage={async () => {}}
       onEditMessage={() => {}}
       onForkMessage={() => {}}
       onOpenFile={() => {}}
