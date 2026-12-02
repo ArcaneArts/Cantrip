@@ -173,7 +173,7 @@ describe("ChatComposerPrimaryActions", () => {
       agentStartedAtMs: Date.parse("2026-08-23T12:00:00.000Z"),
       nativeSuspension: native("paused"),
     });
-    expect(markup).toContain('aria-label="Agent working for 10s"');
+    expect(markup).toContain('aria-label="Current turn elapsed time 10s"');
   });
   it("does not subtract an earlier completed turn's paused time", () => {
     vi.useFakeTimers();
@@ -184,7 +184,7 @@ describe("ChatComposerPrimaryActions", () => {
       agentStartedAtMs: Date.parse("2026-08-23T12:04:59.000Z"),
       nativeSuspension: native("completed"),
     });
-    expect(markup).toContain('aria-label="Agent working for 1s"');
+    expect(markup).toContain('aria-label="Current turn elapsed time 1s"');
   });
   it("shows pause immediately before stop while the agent is running", () => {
     const markup = renderActions({ active: true });
@@ -206,8 +206,8 @@ describe("ChatComposerPrimaryActions", () => {
     });
     vi.useRealTimers();
 
-    expect(markup).toContain('aria-label="Agent working for 1m 9s"');
-    expect(markup.indexOf("Agent working for 1m 9s")).toBeLessThan(
+    expect(markup).toContain('aria-label="Current turn elapsed time 1m 9s"');
+    expect(markup.indexOf("Current turn elapsed time 1m 9s")).toBeLessThan(
       markup.indexOf('aria-label="Pause agent"'),
     );
   });
@@ -230,7 +230,7 @@ describe("ChatComposerPrimaryActions", () => {
       renderer.root.find(
         (node) =>
           typeof node.props["aria-label"] === "string" &&
-          node.props["aria-label"].startsWith("Agent working for"),
+          node.props["aria-label"].startsWith("Current turn elapsed time"),
       ).props["aria-label"] as string;
 
     await act(async () => {
@@ -238,12 +238,12 @@ describe("ChatComposerPrimaryActions", () => {
         actions({ active: true, agentStartedAtMs: startedAtMs }),
       );
     });
-    expect(elapsedLabel()).toBe("Agent working for 10s");
+    expect(elapsedLabel()).toBe("Current turn elapsed time 10s");
 
     await act(async () => {
       vi.advanceTimersByTime(5_000);
     });
-    expect(elapsedLabel()).toBe("Agent working for 15s");
+    expect(elapsedLabel()).toBe("Current turn elapsed time 15s");
 
     await act(async () => {
       renderer.update(
@@ -253,7 +253,7 @@ describe("ChatComposerPrimaryActions", () => {
     await act(async () => {
       vi.advanceTimersByTime(30_000);
     });
-    expect(elapsedLabel()).toBe("Agent working for 15s");
+    expect(elapsedLabel()).toBe("Current turn elapsed time 15s");
 
     await act(async () => {
       renderer.update(actions({ active: true, agentStartedAtMs: startedAtMs }));
@@ -261,7 +261,7 @@ describe("ChatComposerPrimaryActions", () => {
     await act(async () => {
       vi.advanceTimersByTime(5_000);
     });
-    expect(elapsedLabel()).toBe("Agent working for 20s");
+    expect(elapsedLabel()).toBe("Current turn elapsed time 20s");
 
     await act(async () => renderer.unmount());
   });

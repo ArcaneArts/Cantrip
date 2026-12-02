@@ -480,7 +480,7 @@ impl Inner {
         if !self.current(key, target) {
             return Ok(());
         }
-        if !changes.is_empty() {
+        if changes.as_ref().is_none_or(|paths| !paths.is_empty()) {
             self.emit_target(
                 key,
                 target,

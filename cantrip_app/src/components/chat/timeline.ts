@@ -91,10 +91,19 @@ export function findLatestLiveActivityGroupKey(
   return null;
 }
 
-function precedingTurnStart(messages: ChatMessage[], index: number): string {
+function precedingTurnStart(
+  messages: ChatMessage[],
+  index: number,
+  turnId: string | null,
+  trailingAnswer?: ChatMessage,
+): string {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const message = messages[cursor];
-    if (message?.role === "user") return message.createdAt;
+    if (!message || message === trailingAnswer) continue;
+    const earlierTurnId = messageTurnId(message);
+    if (turnId && earlierTurnId && earlierTurnId !== turnId) break;
+    if (terminalMessage(message)) break;
+    if (message.role === "user") return message.createdAt;
   }
   return messages[index]?.createdAt ?? new Date(0).toISOString();
 }
@@ -646,8 +655,12 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
             identity,
             startedAt:
               nativeStartedAt ??
-              precedingTurnAnchor(messages, index)?.createdAt ??
-              trailingTerminal.message.createdAt,
+              precedingTurnStart(
+                messages,
+                index,
+                identity.turnId,
+                trailingTerminal.message,
+              ),
           });
           entries.splice(entries.length - 1, 0, ...trailingEntries);
         }
@@ -672,7 +685,9 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
           displayedMessages,
           endedAt,
           identity,
-          startedAt: nativeStartedAt ?? precedingTurnStart(messages, index),
+          startedAt:
+            nativeStartedAt ??
+            precedingTurnStart(messages, index, identity.turnId),
         }),
       );
     }

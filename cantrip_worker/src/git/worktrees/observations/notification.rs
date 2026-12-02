@@ -43,12 +43,14 @@ pub fn operation(target: &Value, state: &Value, conflicts: &Value, observed_at: 
         "operationId":target["operation"]["id"],"sourcePath":target["sourcePath"],"worktreePath":target["worktreePath"],
         "fingerprint":fingerprint,"observedAt":observed_at,"state":compact,"conflicts":conflicts})
 }
-pub fn filesystem(target: &Value, changes: Vec<Value>) -> Value {
+pub fn filesystem(target: &Value, changes: Option<Vec<Value>>) -> Value {
     let mut fields = target.as_object().unwrap().clone();
     fields.shift_remove("operation");
     let mut result = Value::Object(fields);
     result["type"] = json!("worktree.filesystem.changed");
-    result["changes"] = json!(changes);
+    if let Some(changes) = changes {
+        result["changes"] = json!(changes);
+    }
     result
 }
 /// Individual filenames are delivered only through the encrypted observation

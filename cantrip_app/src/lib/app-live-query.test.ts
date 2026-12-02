@@ -197,6 +197,67 @@ describe("application live query bridge", () => {
     release();
     client.clear();
   });
+  it("refreshes only editors touched by an exact filesystem observation", async () => {
+    const client = new QueryClient();
+    const bridge = new AppLiveQueryBridge(client);
+    const sameCheckout = [
+      "explorer-file",
+      "file-document:one",
+      "src/app.ts",
+      "binding",
+      directProjectId,
+      directWorktreeId,
+    ];
+    const keys = [
+      sameCheckout,
+      [
+        "explorer-file",
+        "file-document:two",
+        "src/other.ts",
+        "binding",
+        directProjectId,
+        directWorktreeId,
+      ],
+      [
+        "explorer-file",
+        "file-document:three",
+        "src/app.ts",
+        "binding",
+        directProjectId,
+        "another-worktree",
+      ],
+    ];
+    const readers = keys.map((queryKey) => {
+      client.setQueryData(queryKey, "old");
+      const queryFn = vi.fn(async () => "new");
+      const observer = new QueryObserver(client, {
+        queryKey,
+        queryFn,
+        staleTime: Infinity,
+      });
+      return { queryFn, dispose: observer.subscribe(() => undefined) };
+    });
+    const envelope = directFilesystemObservation(1);
+    if (
+      envelope.payload.topic !== "filesystem" ||
+      envelope.payload.notification.type !== "worktree.filesystem.changed"
+    )
+      throw new Error("Expected filesystem observation");
+    envelope.payload.notification.changes = [
+      { path: "src/app.ts", kind: "modified" },
+    ];
+    await bridge.handleWorkerObservation("worker-one", envelope);
+
+    await vi.waitFor(() =>
+      expect(client.getQueryData(sameCheckout)).toBe("new"),
+    );
+    expect(readers.map(({ queryFn }) => queryFn.mock.calls.length)).toEqual([
+      1, 0, 0,
+    ]);
+    for (const { dispose } of readers) dispose();
+    client.clear();
+  });
+
   it("projects direct chat messages provisionally and removes them when canonical state arrives", async () => {
     const queryClient = new QueryClient();
     const bridge = new AppLiveQueryBridge(queryClient);

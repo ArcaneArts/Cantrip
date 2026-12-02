@@ -80,8 +80,8 @@ function RunningAgentDuration({
   return (
     <span
       className="flex shrink-0 items-center gap-1 px-1 text-xs text-muted-foreground tabular-nums"
-      title={`Agent working for ${elapsed}`}
-      aria-label={`Agent working for ${elapsed}`}
+      title={`Current turn elapsed time ${elapsed}`}
+      aria-label={`Current turn elapsed time ${elapsed}`}
     >
       <Clock3 aria-hidden="true" className="size-3.5" />
       <span>{elapsed}</span>

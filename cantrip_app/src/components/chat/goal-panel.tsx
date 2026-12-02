@@ -39,6 +39,7 @@ export function GoalPanel({
   waitingForInference = false,
   automationPaused = false,
   executionFailed = false,
+  resumePending = false,
   error,
   goal,
   onClear,
@@ -49,6 +50,7 @@ export function GoalPanel({
   waitingForInference?: boolean;
   automationPaused?: boolean;
   executionFailed?: boolean;
+  resumePending?: boolean;
   error?: string | null;
   goal: ThreadGoal | null;
   onClear(): void;
@@ -83,14 +85,16 @@ export function GoalPanel({
               Goal
             </span>
             <Badge variant="outline">
-              {status === "active" && waitingForInference
-                ? "Queued"
-                : STATUS_LABELS[status]}
+              {resumePending
+                ? "Resuming"
+                : status === "active" && waitingForInference
+                  ? "Queued"
+                  : STATUS_LABELS[status]}
             </Badge>
           </div>
           <GoalObjective goal={goal} onEdit={onEdit} pending={pending} />
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-            <span>{formatGoalElapsed(goal.timeUsedSeconds)}</span>
+            <span>{formatGoalElapsed(goal.timeUsedSeconds)} goal time</span>
             <span>
               {goal.tokensUsed.toLocaleString()} tokens
               {goal.tokenBudget
