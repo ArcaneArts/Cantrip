@@ -4,13 +4,38 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function nativeDesktopBridge() {
+export async function nativeDesktopBridge({ sameOrigin = false } = {}) {
   const token = randomUUID();
   const queues = new Map();
   const pending = new Map();
+  const waitingForCommand = new Map();
+  let closing = false;
   let sequence = 0;
   let clientOrigin;
-  const server = http.createServer(async (request, response) => {
+  const bridgePath = "/__cantrip_native_qa";
+  function nextCommand(label, response) {
+    const command = queues.get(label)?.shift() ?? null;
+    if (command || !sameOrigin) return command;
+    return new Promise((resolve) => {
+      waitingForCommand.get(label)?.(null);
+      const cancel = () => finish(null);
+      const timer = setTimeout(cancel, 3_000);
+      function finish(value) {
+        clearTimeout(timer);
+        response.off("close", cancel);
+        if (waitingForCommand.get(label) === finish)
+          waitingForCommand.delete(label);
+        resolve(value);
+      }
+      waitingForCommand.set(label, finish);
+      response.once("close", cancel);
+    });
+  }
+  async function handle(request, response) {
+    if (closing) {
+      response.writeHead(503).end();
+      return;
+    }
     const headers = {
       "content-type": "application/json",
       "access-control-allow-origin": clientOrigin,
@@ -38,7 +63,8 @@ export async function nativeDesktopBridge() {
       const input = JSON.parse(Buffer.concat(chunks).toString());
       let result;
       if (request.url === "/poll") {
-        result = queues.get(input.label)?.shift() ?? null;
+        result = await nextCommand(input.label, response);
+        if (response.destroyed) return;
       } else if (request.url === "/result") {
         const waiter = pending.get(input.id);
         if (waiter) {
@@ -54,12 +80,22 @@ export async function nativeDesktopBridge() {
       response.writeHead(500, headers);
       response.end(JSON.stringify({ error: error.message }));
     }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = "http://127.0.0.1:" + server.address().port;
+  }
+  const server = sameOrigin ? null : http.createServer(handle);
+  if (server) {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  }
+  const origin = server
+    ? "http://127.0.0.1:" + server.address().port
+    : bridgePath;
+  const installMiddleware = (server) => {
+    if (sameOrigin) server.middlewares.use(bridgePath, handle);
+  };
   const plugin = {
     name: "cantrip-isolated-native-acceptance",
     enforce: "pre",
+    configureServer: installMiddleware,
+    configurePreviewServer: installMiddleware,
     transform(source, id) {
       if (!id.replaceAll("\\", "/").endsWith("/cantrip_app/src/main.tsx"))
         return null;
@@ -96,6 +132,9 @@ if (qaNative()) {
         catch(error) { result={id:command.id,ok:false,error:String(error.message),stack:String(error.stack)}; }
         await post('/result', result);
       }
+      // A hidden WebView can throttle timers. Keep the pending command read
+      // on the same origin so it follows actual network events.
+      if (${sameOrigin}) { void poll(); return; }
     } catch(error) { console.warn('Native acceptance driver', String(error)); }
     setTimeout(poll, 100);
   };
@@ -114,12 +153,20 @@ if (qaNative()) {
     const result = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
+        const queue = queues.get(label);
+        const index = queue?.findIndex((command) => command.id === id) ?? -1;
+        if (index !== -1) queue.splice(index, 1);
         reject(new Error("Native evaluation timed out in " + label));
       }, 45_000);
       pending.set(id, { resolve, reject, timer });
-      const queue = queues.get(label) ?? [];
-      queue.push({ id, expression });
-      queues.set(label, queue);
+      const waiting = waitingForCommand.get(label);
+      if (waiting) {
+        waiting({ id, expression });
+      } else {
+        const queue = queues.get(label) ?? [];
+        queue.push({ id, expression });
+        queues.set(label, queue);
+      }
     });
     if (!result.ok) throw new Error(result.error + "\n" + result.stack);
     return result.value;
@@ -142,13 +189,17 @@ if (qaNative()) {
       clientOrigin = value;
     },
     async close() {
+      closing = true;
+      for (const waiting of waitingForCommand.values()) waiting(null);
       for (const waiter of pending.values()) {
         clearTimeout(waiter.timer);
         waiter.reject(new Error("Native acceptance controller closed"));
       }
       pending.clear();
-      server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
+      if (server) {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
     },
   };
 }

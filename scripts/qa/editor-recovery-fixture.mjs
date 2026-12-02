@@ -442,6 +442,7 @@ export async function startEditorRecoveryFixture({
         root: clientConfig.root,
         configFile: false,
         plugins: [
+          ...clientPlugins,
           {
             name: "qa-workspace-destination-failure",
             configurePreviewServer: routeFaults,

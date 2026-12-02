@@ -21,22 +21,13 @@ const draft = "Startup QA draft";
 
 // This function runs inside the native fixture WebView. It waits on the actual
 // interface, including the tab switching needed to observe both sidebar lists.
-async function observeProjectStartup({
-  project,
-  chats,
-  file,
-  latest,
-  draft,
-  chatId,
-  measure,
-}) {
+async function observeProjectStartup({ project, file, latest, draft, chatId }) {
   const visible = (element) => Boolean(element?.getClientRects().length);
   const text = (selector, value) =>
     [...document.querySelectorAll(selector)].find(
       (element) => visible(element) && element.textContent.trim() === value,
     );
   const tab = (title) => text('[role="tab"]', title);
-  const exactButton = (selector, title) => text(selector + " button", title);
   const waitFor = (fn, stage) =>
     new Promise((resolve, reject) => {
       const watcher = new MutationObserver(check);
@@ -63,48 +54,10 @@ async function observeProjectStartup({
   const mark = (key) => {
     record[key] = performance.timeOrigin + performance.now();
   };
-  if (!measure) {
-    await waitFor(() => {
-      const mode = document.querySelector(
-        'button[aria-label*="Switch Cantrip mode"]',
-      );
-      if (mode?.getAttribute("aria-label").startsWith("IDE.")) return true;
-      const item = text('[role="menuitem"]', "Cantrip IDE");
-      if (item) item.click();
-      else if (mode && mode.getAttribute("aria-expanded") !== "true")
-        mode.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
-        );
-      return false;
-    }, "choose IDE mode");
-    await waitFor(() => {
-      const picker = document.querySelector(
-        'button[aria-label="Switch project"]',
-      );
-      if (picker?.textContent.includes(project)) return true;
-      const row = [
-        ...document.querySelectorAll('[data-slot="project-switcher-project"]'),
-      ].find(
-        (element) => visible(element) && element.textContent.includes(project),
-      );
-      if (row) row.click();
-      else if (picker && picker.getAttribute("aria-expanded") !== "true")
-        picker.click();
-      return false;
-    }, "choose project");
-    (await waitFor(() => tab("Chats"), "Chats tab")).click();
-    (
-      await waitFor(
-        () => exactButton('[aria-label="Active chats"]', chats[0]),
-        "saved chat",
-      )
-    ).click();
-  }
   const composer = () => {
     const message = text("p,span", latest);
     if (!message) return null;
     const pane = message.closest("[data-project-pane-id]");
-    if (!measure && !pane) return null;
     const input = (pane ?? document).querySelector(
       'textarea[aria-autocomplete="list"]:enabled',
     );
@@ -129,20 +82,12 @@ async function observeProjectStartup({
       mark("transcriptMs"),
     ),
     waitFor(composer, "composer").then(async (input) => {
-      if (!measure) {
-        // Select the actual chat pane before closing the hidden setup window.
-        // Typing a synthetic draft alone does not give the pane workspace focus.
-        input.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
-        );
-      }
       setDraft(input, draft);
-      await waitFor(
-        () =>
-          input.value === draft &&
-          document.querySelector('[data-slot="chat-composer-highlight"]'),
-        "draft accepted",
-      );
+      await waitFor(() => {
+        const current = composer();
+        // The textarea's controlled value has committed after the input event.
+        return current?.value === draft && current.defaultValue === draft;
+      }, "draft accepted");
       mark("composerMs");
     }),
     (async () => {
@@ -152,7 +97,12 @@ async function observeProjectStartup({
       mark("firstFileMs");
       (await waitFor(() => tab("Chats"), "Chats tab")).click();
       await waitFor(
-        () => exactButton('[aria-label="Active chats"]', chats[0]),
+        () =>
+          visible(
+            document.querySelector(
+              `[aria-label="Active chats"] button[data-conversation-id="${CSS.escape(chatId)}"]`,
+            ),
+          ),
         "first chat",
       );
       mark("firstChatMs");
@@ -169,7 +119,7 @@ async function observeProjectStartup({
           new URL(entry.name).pathname ===
             "/api/chats/" + chatId + "/messages" && entry.responseEnd > 0,
       );
-  if (measure && !latestResponse()) {
+  if (!latestResponse()) {
     await new Promise((resolve) => {
       const observer = new PerformanceObserver(() => {
         if (latestResponse()) finish();
@@ -193,6 +143,105 @@ async function observeProjectStartup({
       .map((entry) => [entry.name, Math.round(entry.startTime)]),
   );
   return record;
+}
+
+async function prepareSavedWorkspace(native, environment, input) {
+  environment.nativeSetupStage = "choose IDE mode";
+  await native.until("main", () => {
+    const mode = document.querySelector(
+      'button[aria-label*="Switch Cantrip mode"]',
+    );
+    if (mode?.getAttribute("aria-label").startsWith("IDE.")) return true;
+    const option = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.textContent.trim() === "Cantrip IDE",
+    );
+    if (option) option.click();
+    else if (mode && mode.getAttribute("aria-expanded") !== "true") {
+      mode.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+    }
+    return false;
+  });
+  environment.nativeSetupStage = "choose the seeded project";
+  await native.until(
+    "main",
+    (project) => {
+      const picker = document.querySelector(
+        'button[aria-label="Switch project"]',
+      );
+      if (picker?.textContent.includes(project)) return true;
+      const row = [
+        ...document.querySelectorAll('[data-slot="project-switcher-project"]'),
+      ].find(
+        (item) =>
+          item.getClientRects().length && item.textContent.includes(project),
+      );
+      if (row) row.click();
+      else if (picker && picker.getAttribute("aria-expanded") !== "true")
+        picker.click();
+      return false;
+    },
+    input.project,
+  );
+  environment.nativeSetupStage = "select the saved chat";
+  await native.until(
+    "main",
+    (chatId) => {
+      const chats = [...document.querySelectorAll('[role="tab"]')].find(
+        (item) => item.textContent.trim() === "Chats",
+      );
+      if (chats?.getAttribute("aria-selected") !== "true") {
+        chats?.click();
+        return false;
+      }
+      const row = document.querySelector(
+        `[aria-label="Active chats"] button[data-conversation-id="${CSS.escape(chatId)}"]`,
+      );
+      if (!row?.getClientRects().length) return false;
+      row.click();
+      return true;
+    },
+    input.chatId,
+  );
+  environment.nativeSetupStage =
+    "show the saved transcript and select its pane";
+  await native.until(
+    "main",
+    (latest) => {
+      const message = [...document.querySelectorAll("p,span")].find(
+        (item) =>
+          item.getClientRects().length && item.textContent.trim() === latest,
+      );
+      const composer = message
+        ?.closest("[data-project-pane-id]")
+        ?.querySelector('textarea[aria-autocomplete="list"]:enabled');
+      if (!composer?.getClientRects().length) return false;
+      composer.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      return true;
+    },
+    input.latest,
+  );
+  environment.nativeSetupStage = "open the Files sidebar";
+  await native.until(
+    "main",
+    (file) => {
+      const files = [...document.querySelectorAll('[role="tab"]')].find(
+        (item) => item.textContent.trim() === "Files",
+      );
+      if (files?.getAttribute("aria-selected") !== "true") {
+        files?.click();
+        return false;
+      }
+      return [...document.querySelectorAll("span,button")].some(
+        (item) =>
+          item.getClientRects().length && item.textContent.trim() === file,
+      );
+    },
+    input.file,
+  );
 }
 
 export async function benchmarkNativeStartup({
@@ -340,9 +389,11 @@ export async function benchmarkNativeStartup({
     environment.desktopPreparationMs = Math.round(performance.now() - prepare);
     environment.nativeLog = join(fixture.directory, "native-startup.log");
     await checkBackground(appPid);
+    environment.nativeSetupStage = "wait for recovery import";
     await native.until("main", () =>
       Boolean(document.querySelector('input[type="file"]')),
     );
+    environment.nativeSetupStage = "import the fixture recovery file";
     await native.evaluate(
       "main",
       (recovery) => {
@@ -358,7 +409,8 @@ export async function benchmarkNativeStartup({
       },
       await readFile(seeded.recoveryPath, "utf8"),
     );
-    await native.evaluate("main", observeProjectStartup, input);
+    await prepareSavedWorkspace(native, environment, input);
+    environment.nativeSetupStage = "persist the saved workspace snapshot";
     await native.until(
       "main",
       async ({ id, latest, file }) => {
@@ -376,8 +428,10 @@ export async function benchmarkNativeStartup({
       { id: seeded.projectId, latest: latestMessage, file: startupFile },
     );
     environment.encryptedResumeSeeded = true;
+    delete environment.nativeSetupStage;
     await stop();
 
+    const failures = [];
     for (let number = 1; number <= samples; number++) {
       const restartStarted = performance.now();
       if (scenario === "restarted")
@@ -392,7 +446,7 @@ export async function benchmarkNativeStartup({
         const { marks, ...timestamps } = await native.evaluate(
           "main",
           observeProjectStartup,
-          { ...input, measure: true },
+          input,
         );
         for (const [key, timestamp] of Object.entries(timestamps))
           record[key] = Math.round(timestamp - epoch);
@@ -403,9 +457,8 @@ export async function benchmarkNativeStartup({
         if (number === samples) {
           if (model) {
             record.verificationStage = "write first draft";
-            model.reply({
-              text: "The native startup prompt reached the local model.",
-            });
+            const answer = "The native startup prompt reached the local model.";
+            const reply = model.reply({ text: answer });
             await native.evaluate(
               "main",
               ({ value, latest }) => {
@@ -460,6 +513,23 @@ export async function benchmarkNativeStartup({
               return mark ? performance.timeOrigin + mark.startTime : null;
             });
             record.firstSendMs = Math.round(accepted - epoch);
+            record.verificationStage = "first reply visible";
+            const received = await native.until(
+              "main",
+              (message) => {
+                const visible = [...document.querySelectorAll("p,span")].some(
+                  (row) =>
+                    row.getClientRects().length &&
+                    row.textContent.trim() === message,
+                );
+                return visible
+                  ? performance.timeOrigin + performance.now()
+                  : null;
+              },
+              answer,
+            );
+            assert.ok(reply.request.completed);
+            record.firstReplyMs = Math.round(received - epoch);
           }
           record.verificationStage = "open Chats sidebar";
           await native.until("main", () => {
@@ -531,12 +601,18 @@ export async function benchmarkNativeStartup({
         }
       } catch (error) {
         record.error = error.message;
-        throw error;
+        failures.push(error);
       } finally {
         await saveRecord(record, start);
         await stop();
       }
       if (number < samples) await delay(intervalMs);
+    }
+    if (failures.length) {
+      throw new AggregateError(
+        failures,
+        `${failures.length} native startup samples failed`,
+      );
     }
   } finally {
     await stop();

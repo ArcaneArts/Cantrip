@@ -119,7 +119,9 @@ const restartsServer =
   scenario === "restarted" || scenario === "restarted-delayed";
 assert.ok(!testingReconnect || model, "chat-reconnect needs --codex and --cli");
 assert.ok(!consoleCount || model, "--consoles needs --codex and --cli");
-const native = values.native ? await nativeDesktopBridge() : null;
+const native = values.native
+  ? await nativeDesktopBridge({ sameOrigin: true })
+  : null;
 let fixture;
 try {
   fixture = await startEditorRecoveryFixture({
