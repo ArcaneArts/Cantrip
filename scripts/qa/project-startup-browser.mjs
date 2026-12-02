@@ -1006,6 +1006,19 @@ async function measure(
         { exact: true },
       );
       await offlineNotice.waitFor(readyTimeout);
+      const send = button(page, "Send prompt");
+      assert.ok(await send.isDisabled());
+      await composer(page).press("Enter");
+      assert.equal(await composer(page).inputValue(), retainedDraft);
+      assert.ok(await send.isDisabled());
+      assert.ok(
+        !observations.some(
+          ({ path, method, requestedAt }) =>
+            requestedAt >= start &&
+            method === "POST" &&
+            path === `/api/chats/${seeded.chatId}/turns`,
+        ),
+      );
       await fixture.inject({ type: "restart", process: "worker" });
       await page.waitForFunction(
         async (id) =>
@@ -1069,6 +1082,17 @@ async function measure(
       }
       await page.getByText(answer, { exact: true }).waitFor(readyTimeout);
       assert.ok(reply.request.completed);
+      if (testingReconnect || lateServerMs !== null) {
+        const attempts = observations.filter(
+          ({ path, method, requestedAt }) =>
+            requestedAt >= start &&
+            method === "POST" &&
+            path === `/api/chats/${seeded.chatId}/turns`,
+        );
+        record.turnSubmissionStatuses = attempts.map(({ status }) => status);
+        assert.equal(attempts.length, 1);
+        assert.ok(attempts[0].status >= 200 && attempts[0].status < 300);
+      }
       if (testingReconnect && seeded.retainedConsoles.length) {
         const deadline = performance.now() + readyTimeout.timeout;
         let restored = 0;

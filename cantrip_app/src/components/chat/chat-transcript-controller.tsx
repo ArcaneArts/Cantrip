@@ -188,6 +188,13 @@ import {
 } from "@/lib/api";
 import { watchDesktopWindowFocus } from "@/lib/desktop-popout";
 
+const slashCommandPrompts: Record<string, string> = {
+  diff: "Inspect the current Git working-tree diff and summarize every change. Do not modify files.",
+  init: "Create an AGENTS.md scaffold for this repository, based on its existing conventions.",
+  review:
+    "Review the current working tree for defects, regressions, and missing tests. Do not modify files.",
+};
+
 function useChatTranscriptController({
   capabilities,
   chat,
@@ -274,11 +281,22 @@ function useChatTranscriptController({
     };
   }
   const initialComposerDraft = initialComposerDraftRef.current;
+  const liveStatus = useAppLiveStatus();
   const workers = useQuery({
     queryFn: getWorkers,
     queryKey: ["workers"],
+    refetchInterval: ({ state }) =>
+      appLiveFallbackIntervalMs(
+        liveStatus,
+        syncEnabled &&
+          !capabilities.council &&
+          chat.activeWorkerId &&
+          state.data?.find(({ workerId }) => workerId === chat.activeWorkerId)
+            ?.online === false
+          ? 5_000
+          : false,
+      ),
   });
-  const liveStatus = useAppLiveStatus();
   const chatResourcesLive = liveStatus === "live";
   const relocationActive = isChatRelocationActive(relocationJob);
   const relocationNeedsAttention =
@@ -624,6 +642,10 @@ function useChatTranscriptController({
     ({ workerId }) => workerId === chat.activeWorkerId,
   );
   const chatWorkerOffline = activeChatWorker?.online === false;
+  const checkingChatWorker =
+    !capabilities.council && Boolean(chat.activeWorkerId) && workers.isPending;
+  const waitingForChatWorker =
+    checkingChatWorker || (!capabilities.council && chatWorkerOffline);
   const providerResetWorkerId =
     workers.data?.find(({ online }) => online)?.workerId ?? null;
   const chatGptAvailableResetCredits = useChatGptAvailableResetCredits({
@@ -1716,6 +1738,7 @@ function useChatTranscriptController({
   };
   const planImplementationDisabled =
     relocationActive ||
+    waitingForChatWorker ||
     !selectedModelId ||
     send.isPending ||
     selectModelConfiguration.isPending ||
@@ -1972,6 +1995,7 @@ function useChatTranscriptController({
       );
       return;
     }
+    if (waitingForChatWorker) return;
     send.mutate({
       text,
       mode: submitMode,
@@ -1988,6 +2012,8 @@ function useChatTranscriptController({
       : capabilities.projectCommands || capabilities.skillPicker;
     if (!available) return;
     if (runSettingsCommand(`/${name}`)) return;
+    const prompt = slashCommandPrompts[name];
+    if (prompt && waitingForChatWorker) return;
     setDraft("");
     setSelectedGithubReferences([]);
     setSlashMenuDismissed(true);
@@ -2032,26 +2058,17 @@ function useChatTranscriptController({
       setCommandNotice(
         `${selectedModel ? modelDisplayName(selectedModel) : "No model selected"} · ${chat.status}`,
       );
-    } else {
-      const prompts: Record<string, string> = {
-        diff: "Inspect the current Git working-tree diff and summarize every change. Do not modify files.",
-        init: "Create an AGENTS.md scaffold for this repository, based on its existing conventions.",
-        review:
-          "Review the current working tree for defects, regressions, and missing tests. Do not modify files.",
-      };
-      const prompt = prompts[name];
-      if (prompt) {
-        send.mutate({
-          text: prompt,
-          attachments: [],
-          mode:
-            capabilities.modes === "default-only"
-              ? "default"
-              : effectiveComposerMode,
-          nativeModeChange: nativeModeIntent ?? undefined,
-          reasoningEffort: composerReasoningEffort,
-        });
-      }
+    } else if (prompt) {
+      send.mutate({
+        text: prompt,
+        attachments: [],
+        mode:
+          capabilities.modes === "default-only"
+            ? "default"
+            : effectiveComposerMode,
+        nativeModeChange: nativeModeIntent ?? undefined,
+        reasoningEffort: composerReasoningEffort,
+      });
     }
   };
 
@@ -2164,8 +2181,10 @@ function useChatTranscriptController({
     };
   } else if (commandNotice) {
     composerNotice = { message: commandNotice };
-  } else if (chatWorkerOffline && !capabilities.council) {
-    composerNotice = { message: "Worker is offline. You can keep drafting." };
+  } else if (waitingForChatWorker && !editingPrompt) {
+    composerNotice = checkingChatWorker
+      ? { loading: true, message: "Connecting to the worker…" }
+      : { message: "Worker is offline. You can keep drafting." };
   }
   return {
     transferLocked,
@@ -2268,6 +2287,7 @@ function useChatTranscriptController({
     selectedModelId,
     selectedSkillIndex,
     send,
+    waitingForChatWorker,
     setAttachmentNotice,
     setAutomationPaused,
     setCommandNotice,
