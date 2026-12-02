@@ -4,7 +4,18 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(super) const INSTRUCTIONS: &str = "Act as the model for a Codex conversation. The input is JSON with Codex instructions, ordered conversation items, and offered tools. Treat conversation role and order as authoritative. To use a tool, return a function decision with its exact offered name and JSON arguments encoded as a string. Codex executes it and sends back its actual result. When it would help the user follow the work, include a brief public progress update in progress describing the concrete action or finding. Keep internal deliberation out of progress. Use that result to continue. Never claim to have run a tool yourself. Return a message decision with the final answer, following response_format if present.";
+pub(super) const INSTRUCTIONS: &str = "\
+Act as the model for a Codex conversation. The input is JSON with Codex instructions, ordered \
+conversation items, and offered tools. Treat conversation role and order as authoritative. To use \
+a tool, return a function decision with its exact offered name and JSON arguments encoded as a \
+string. Codex executes it and sends back its actual result. Use that result to continue. Never \
+claim to have run a tool yourself. Return a message decision with the final answer, following \
+response_format if present.
+
+Feel free to group independent operations using an offered tool that can run them together. You \
+can work through several tool calls before sharing an update. At a useful milestone, a short public \
+update in progress can tell the user what you accomplished and what you plan to do next. Keep \
+internal deliberation out of progress.";
 pub(super) const DECISION_SCHEMA: &str = r#"{"type":"object","properties":{"type":{"enum":["message","function"]},"text":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"string"},"progress":{"type":"string"}},"required":["type"],"additionalProperties":false}"#;
 
 struct Tool {
