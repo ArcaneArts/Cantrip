@@ -21,6 +21,7 @@ import {
 } from "react";
 
 import { ApplicationLoadingSplash } from "@/components/auth/application-loading-splash";
+import { loadStartingLocalServer } from "@/components/auth/local-startup-bootstrap";
 import { AnonymousRecoveryRequiredScreen } from "@/components/auth/anonymous-recovery-required-screen";
 import { AnonymousRecoverySetupScreen } from "@/components/auth/anonymous-recovery-setup-screen";
 import { DesktopWorkerRecoverySession } from "@/components/auth/desktop-worker-recovery-session";
@@ -207,14 +208,17 @@ function connectionFailure(
   return { kind: "connection-error", failureKind, message };
 }
 
-async function loadApplicationSession(): Promise<ApplicationSessionState> {
+async function loadApplicationSession(
+  signal: AbortSignal,
+): Promise<ApplicationSessionState> {
   const startedAt = performance.now();
   clientLogger.info("Loading the Cantrip application session", {
     event: "session.load.started",
     operation: "load-session",
     subsystem: "authentication",
   });
-  if (!getActiveServerConnection()) {
+  const connection = getActiveServerConnection();
+  if (!connection) {
     clearClientSession();
     clientLogger.info("Application session requires a server", {
       durationMs: Math.round(performance.now() - startedAt),
@@ -228,7 +232,12 @@ async function loadApplicationSession(): Promise<ApplicationSessionState> {
   let clearedConflictingSession = false;
   let bootstrap: ServerBootstrap;
   try {
-    bootstrap = await getServerBootstrap();
+    bootstrap =
+      import.meta.env.DEV &&
+      import.meta.env.VITE_CANTRIP_DEVTOP === "true" &&
+      connection.kind === "local"
+        ? await loadStartingLocalServer(signal)
+        : await getServerBootstrap({ signal });
   } catch (error) {
     const status =
       error && typeof error === "object" && "status" in error
@@ -236,8 +245,9 @@ async function loadApplicationSession(): Promise<ApplicationSessionState> {
         : null;
     if (status !== 401) throw error;
     clearedConflictingSession = true;
-    bootstrap = await getServerBootstrap();
+    bootstrap = await getServerBootstrap({ signal });
   }
+  signal.throwIfAborted();
   if (bootstrap.auth.mode === "none") {
     if (!bootstrap.auth.currentUser) {
       throw new Error("The local server did not provide its anonymous user.");
@@ -270,7 +280,8 @@ async function loadApplicationSession(): Promise<ApplicationSessionState> {
   }
   let session: Awaited<ReturnType<typeof getAuthSession>>;
   try {
-    session = await getAuthSession();
+    session = await getAuthSession({ signal });
+    signal.throwIfAborted();
   } catch (error) {
     const status =
       error && typeof error === "object" && "status" in error
@@ -876,7 +887,7 @@ export function ApplicationSession({
   const [state, setState] = useState<ApplicationSessionState>({
     kind: "loading",
   });
-  const localDevelopmentRetries = useRef(0);
+  const refreshController = useRef<AbortController | null>(null);
   const accountSession =
     state.kind === "authenticated" && state.bootstrap.auth.mode !== "none"
       ? state
@@ -895,11 +906,16 @@ export function ApplicationSession({
   );
 
   const refresh = useCallback(() => {
+    refreshController.current?.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    refreshController.current = controller;
     const startedAt = performance.now();
     setState({ kind: "loading" });
     void (async () => {
       try {
-        let next = await loadApplicationSession();
+        let next = await loadApplicationSession(signal);
+        signal.throwIfAborted();
         if (next.kind === "authenticated") {
           const context: AuthenticatedSessionContext = next;
           try {
@@ -921,6 +937,7 @@ export function ApplicationSession({
             };
           }
         }
+        signal.throwIfAborted();
         clientLogger.info("Application session refresh completed", {
           durationMs: Math.round(performance.now() - startedAt),
           event: "session.refresh.completed",
@@ -930,6 +947,7 @@ export function ApplicationSession({
         });
         setState(next);
       } catch (error) {
+        if (signal.aborted) return;
         const failure = connectionFailure(error);
         clientLogger.warn("Application session refresh failed", {
           durationMs: Math.round(performance.now() - startedAt),
@@ -941,6 +959,10 @@ export function ApplicationSession({
           subsystem: "authentication",
         });
         setState(failure);
+      } finally {
+        if (refreshController.current === controller) {
+          refreshController.current = null;
+        }
       }
     })();
   }, []);
@@ -956,6 +978,7 @@ export function ApplicationSession({
     });
     return () => {
       mounted = false;
+      refreshController.current?.abort();
     };
   }, [authenticatedContent, refresh]);
   useEffect(() => {
@@ -977,27 +1000,10 @@ export function ApplicationSession({
     );
   }, [accountSession, cacheGeneration, refresh]);
   useEffect(() => {
-    if (state.kind === "authenticated") localDevelopmentRetries.current = 0;
     if (state.kind !== "connection-error") return;
     window.addEventListener("online", refresh);
-    const local = getActiveServerConnection();
-    let retry: number | undefined;
-    if (
-      import.meta.env.DEV &&
-      import.meta.env.VITE_CANTRIP_DEVTOP === "true" &&
-      state.failureKind === "network" &&
-      local?.kind === "local"
-    ) {
-      const attempt = Math.min(localDevelopmentRetries.current++, 3);
-      retry = window.setTimeout(() => {
-        if (getActiveServerConnection()?.id === local.id) refresh();
-      }, 250 * 2 ** attempt);
-    }
-    return () => {
-      window.removeEventListener("online", refresh);
-      window.clearTimeout(retry);
-    };
-  }, [refresh, state]);
+    return () => window.removeEventListener("online", refresh);
+  }, [refresh, state.kind]);
   useEffect(
     () =>
       onAuthenticationRequired((reason) => {

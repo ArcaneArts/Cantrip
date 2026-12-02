@@ -31,18 +31,25 @@ export async function getSystemHealth() {
   return systemHealthSchema.parse(await request("/api/health"));
 }
 
-export async function getServerBootstrap() {
+function sessionRequestSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(10_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+export async function getServerBootstrap({
+  signal,
+}: { signal?: AbortSignal } = {}) {
   return serverBootstrapSchema.parse(
-    await request("/api/bootstrap", {
-      signal: AbortSignal.timeout(10_000),
-    }),
+    await request("/api/bootstrap", { signal: sessionRequestSignal(signal) }),
   );
 }
 
-export async function getAuthSession() {
+export async function getAuthSession({
+  signal,
+}: { signal?: AbortSignal } = {}) {
   return authSessionStateSchema.parse(
     await request("/api/auth/session", {
-      signal: AbortSignal.timeout(10_000),
+      signal: sessionRequestSignal(signal),
     }),
   );
 }

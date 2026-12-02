@@ -4,7 +4,11 @@
   width: 8rem;
   height: 8rem;
   overflow: hidden;
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--foreground, currentColor) 12%,
+    transparent
+  );
   -webkit-mask: url("/favicon.svg") center / contain no-repeat;
   mask: url("/favicon.svg") center / contain no-repeat;
 }
@@ -15,7 +19,7 @@
   background: linear-gradient(
     110deg,
     transparent 20%,
-    color-mix(in srgb, var(--foreground) 28%, transparent) 50%,
+    color-mix(in srgb, var(--foreground, currentColor) 28%, transparent) 50%,
     transparent 80%
   );
   transform: translateX(-100%);

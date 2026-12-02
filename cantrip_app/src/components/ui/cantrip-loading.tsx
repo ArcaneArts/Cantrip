@@ -1,5 +1,3 @@
-import "./cantrip-loading.css";
-
 export function CantripLoading({
   label = "Loading Cantrip…",
 }: {
