@@ -3,6 +3,7 @@ import { CantripApiError } from "@/lib/api-client";
 
 const unconfirmedStartupMs = 120_000;
 const maximumBackoffMs = 5_000;
+const buildRetryMs = 15_000;
 
 const loadingLabels = {
   building: "Building the local server…",
@@ -91,12 +92,14 @@ export async function loadStartingLocalServer(
   function onLaunchState(event: MessageEvent<string>) {
     const next = parseLaunchState(event.data);
     if (!next) return;
+    const wasBuilding = launchState?.phase === "building";
     if (next.phase === "ready" && launchState?.phase !== "ready") {
       connectingSince = performance.now();
     }
     launchState = next;
     reportStatus();
-    if (next.phase === "ready") wait?.abort();
+    if (next.phase === "ready" || (wasBuilding && next.phase !== "building"))
+      wait?.abort();
   }
 
   try {
@@ -117,8 +120,10 @@ export async function loadStartingLocalServer(
         events = new EventSource("/__cantrip_devtop/server-startup");
         events.addEventListener("message", onLaunchState);
         events.addEventListener("error", () => {
+          const wasBuilding = launchState?.phase === "building";
           launchState = null;
           reportStatus();
+          if (wasBuilding) wait?.abort();
         });
       }
       reportStatus();
@@ -126,7 +131,10 @@ export async function loadStartingLocalServer(
       wait = new AbortController();
       const retrySignal = AbortSignal.any([signal, wait.signal]);
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(finish, backoff);
+        // Even a confirmed build keeps a periodic HTTP fallback.
+        const retryMs =
+          launchState?.phase === "building" ? buildRetryMs : backoff;
+        const timer = setTimeout(finish, retryMs);
         function finish() {
           clearTimeout(timer);
           retrySignal.removeEventListener("abort", finish);

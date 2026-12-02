@@ -130,10 +130,27 @@ describe("local development startup connection", () => {
       label: "Building the local server…",
     });
     expect(status.mock.calls).toHaveLength(2);
+    expect(getServerBootstrap).toHaveBeenCalledTimes(10);
     const bootstrap = { server: { id: "ready-server" } };
     getServerBootstrap.mockResolvedValue(bootstrap);
     StartupEvents.current?.update({ phase: "ready" });
     await expect(result).resolves.toEqual(bootstrap);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("returns to the regular retry schedule when the launcher stream drops", async () => {
+    getServerBootstrap.mockRejectedValue(new TypeError("Load failed"));
+    const result = loadStartingLocalServer(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    StartupEvents.current?.update({ phase: "building" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getServerBootstrap).toHaveBeenCalledTimes(2);
+
+    const bootstrap = { server: { id: "ready-without-launcher" } };
+    getServerBootstrap.mockResolvedValue(bootstrap);
+    StartupEvents.current?.dispatchEvent(new Event("error"));
+    await expect(result).resolves.toEqual(bootstrap);
+    expect(getServerBootstrap).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
