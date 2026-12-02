@@ -340,6 +340,7 @@ function useChatTranscriptController({
   const [editingSentMessage, setEditingSentMessage] =
     useState<EditingSentMessage | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const copyFeedbackTimer = useRef<number | undefined>(undefined);
   const [commandNotice, setCommandNotice] = useState<string | null>(null);
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
@@ -1863,11 +1864,28 @@ function useChatTranscriptController({
     },
     [],
   );
-  const copyResponse = useCallback(async (messageId: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedMessageId(messageId);
-    window.setTimeout(() => setCopiedMessageId(null), 1_500);
-  }, []);
+  useEffect(() => () => window.clearTimeout(copyFeedbackTimer.current), []);
+  const copyMessage = useCallback(
+    async (messageId: string, text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (error) {
+        onToast({
+          message: errorText(error),
+          title: "Unable to copy message",
+          tone: "error",
+        });
+        return;
+      }
+      setCopiedMessageId(messageId);
+      window.clearTimeout(copyFeedbackTimer.current);
+      copyFeedbackTimer.current = window.setTimeout(
+        () => setCopiedMessageId(null),
+        1_500,
+      );
+    },
+    [onToast],
+  );
   const editSentMessage = useCallback((message: ChatMessage) => {
     setEditingSentMessage({
       error: null,
@@ -2173,7 +2191,7 @@ function useChatTranscriptController({
     composerReasoningEffort,
     composerRef,
     copiedMessageId,
-    copyResponse,
+    copyMessage,
     currentModelConfiguration,
     nativeModelSettings,
     desktopRuntime,

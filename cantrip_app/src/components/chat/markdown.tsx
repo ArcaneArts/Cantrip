@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import MarkdownRenderer, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -52,6 +52,12 @@ export const Markdown = memo(function Markdown({
   onNavigateLink?(href: string): boolean;
   headingAnchors?: boolean;
 }) {
+  const linkHandlers = useRef({ onOpenFile, onOpenLink, onNavigateLink });
+  useLayoutEffect(() => {
+    linkHandlers.current = { onOpenFile, onOpenLink, onNavigateLink };
+  }, [onOpenFile, onOpenLink, onNavigateLink]);
+
+  // Keep the rendered nodes mounted so browser text selections survive handler updates.
   const components = useMemo<Components>(
     () => ({
       a: ({ children: linkChildren, ...props }) => {
@@ -76,6 +82,8 @@ export const Markdown = memo(function Markdown({
             rel="noreferrer"
             target={filePath ? undefined : "_blank"}
             onClick={(event) => {
+              const { onOpenFile, onOpenLink, onNavigateLink } =
+                linkHandlers.current;
               if (props.href && onNavigateLink?.(props.href)) {
                 event.preventDefault();
                 return;
@@ -191,7 +199,7 @@ export const Markdown = memo(function Markdown({
         <ul className="my-3 list-disc space-y-1 pl-6">{listChildren}</ul>
       ),
     }),
-    [inverse, onOpenFile, onOpenLink, onNavigateLink],
+    [inverse],
   );
 
   return (

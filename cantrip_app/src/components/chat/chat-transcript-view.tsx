@@ -102,7 +102,7 @@ export function ChatTranscriptView({
     composerReasoningEffort,
     composerRef,
     copiedMessageId,
-    copyResponse,
+    copyMessage,
     currentModelConfiguration,
     nativeModelSettings,
     desktopRuntime,
@@ -458,7 +458,7 @@ export function ChatTranscriptView({
             retryPending={retrySentMessage.isPending}
             onCancelEditingMessage={cancelEditingSentMessage}
             onChangeEditingMessage={changeEditingSentMessage}
-            onCopyResponse={copyResponse}
+            onCopyMessage={copyMessage}
             onEditMessage={editSentMessage}
             onForkMessage={capabilities.council ? undefined : forkFromMessage}
             onOpenFile={onOpenFile}
