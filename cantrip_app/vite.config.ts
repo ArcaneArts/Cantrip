@@ -1,14 +1,66 @@
+import { readFileSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
+export function localServerStartup(stateFile?: string): Plugin {
+  return {
+    name: "cantrip-local-server-startup",
+    configureServer(server) {
+      if (!stateFile) return;
+      server.middlewares.use((request, response, next) => {
+        if (
+          request.method !== "GET" ||
+          request.url !== "/__cantrip_devtop/server-startup"
+        ) {
+          next();
+          return;
+        }
+        const filename = path.basename(stateFile);
+        let lastState: string | undefined;
+        const sendState = () => {
+          try {
+            const state = readFileSync(stateFile, "utf8");
+            if (state === lastState) return;
+            lastState = state;
+            response.write(`data: ${state}\n\n`);
+          } catch {
+            // The launcher may not have published its first state yet.
+          }
+        };
+        let watcher;
+        try {
+          watcher = watch(path.dirname(stateFile), (_event, changed) => {
+            if (!changed || changed === filename) sendState();
+          });
+        } catch {
+          response.writeHead(503).end();
+          return;
+        }
+        watcher.once("error", () => response.end());
+        response.once("close", () => watcher.close());
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+        });
+        response.write("retry: 5000\n\n");
+        sendState();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    localServerStartup(process.env.CANTRIP_DEVTOP_SERVER_STATE_FILE),
+  ],
   worker: { format: "es" },
   optimizeDeps: {
     exclude: ["@xterm/addon-fit", "@xterm/xterm"],

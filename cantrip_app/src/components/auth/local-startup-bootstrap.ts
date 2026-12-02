@@ -1,7 +1,49 @@
 import { getServerBootstrap } from "@/lib/api/account";
 import { CantripApiError } from "@/lib/api-client";
 
-const startupTimeoutMs = 120_000;
+const unconfirmedStartupMs = 120_000;
+const maximumBackoffMs = 5_000;
+
+const loadingLabels = {
+  building: "Building the local server…",
+  preparing: "Preparing the local server profile…",
+  starting: "Starting the local server…",
+  ready: "Connecting to the local server…",
+};
+
+const failureMessages = {
+  build:
+    "The local server build failed. Check the server output from pnpm devtop.",
+  profile:
+    "The local server could not prepare its database profile. Check the server output from pnpm devtop.",
+  port: "The local server could not listen because its port is already in use. Free the port and restart pnpm devtop.",
+  process:
+    "The local server process exited. Check the server output and restart pnpm devtop.",
+};
+
+type LaunchState =
+  | { phase: keyof typeof loadingLabels }
+  | { phase: "failed"; failure: keyof typeof failureMessages };
+
+export type LocalStartupStatus =
+  { kind: "loading"; label: string } | { kind: "failed"; message: string };
+
+function parseLaunchState(data: string): LaunchState | null {
+  try {
+    const state = JSON.parse(data);
+    if (typeof state?.phase !== "string") return null;
+    if (Object.hasOwn(loadingLabels, state.phase)) return state;
+    if (
+      state.phase === "failed" &&
+      typeof state.failure === "string" &&
+      Object.hasOwn(failureMessages, state.failure)
+    )
+      return state;
+  } catch {
+    // An unavailable launcher status stream never prevents an HTTP attempt.
+  }
+  return null;
+}
 
 function isTransient(error: unknown): boolean {
   if (error instanceof CantripApiError) {
@@ -13,48 +55,89 @@ function isTransient(error: unknown): boolean {
   return error instanceof DOMException && error.name === "TimeoutError";
 }
 
-function waitToRetry(milliseconds: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", cancel);
-      resolve();
-    }, milliseconds);
-    function cancel() {
-      clearTimeout(timer);
-      reject(signal.reason);
-    }
-    signal.addEventListener("abort", cancel, { once: true });
-  });
-}
-
 /** devtop starts the local server build and the desktop in parallel. */
-export async function loadStartingLocalServer(signal: AbortSignal) {
-  const deadline = new AbortController();
-  const timeout = setTimeout(() => deadline.abort(), startupTimeoutMs);
-  const attemptSignal = AbortSignal.any([signal, deadline.signal]);
+export async function loadStartingLocalServer(
+  signal: AbortSignal,
+  onStatus?: (status: LocalStartupStatus) => void,
+) {
+  let connectingSince = performance.now();
   let backoff = 250;
+  let events: EventSource | undefined;
+  let launchState: LaunchState | null = null;
+  let lastStatusText: string | undefined;
+  let wait: AbortController | undefined;
+
+  function reportStatus() {
+    const state = launchState;
+    const failed = state?.phase === "failed";
+    const unconfirmed = !state || state.phase === "ready";
+    const overdue =
+      unconfirmed &&
+      performance.now() - connectingSince >= unconfirmedStartupMs;
+    const label = failed
+      ? failureMessages[state.failure]
+      : overdue
+        ? "The local server has not responded. Cantrip will keep trying to connect."
+        : loadingLabels[state?.phase ?? "ready"];
+    if (lastStatusText === label || signal.aborted) return;
+    lastStatusText = label;
+    onStatus?.(
+      failed || overdue
+        ? { kind: "failed", message: label }
+        : { kind: "loading", label },
+    );
+  }
+
+  function onLaunchState(event: MessageEvent<string>) {
+    const next = parseLaunchState(event.data);
+    if (!next) return;
+    if (next.phase === "ready" && launchState?.phase !== "ready") {
+      connectingSince = performance.now();
+    }
+    launchState = next;
+    reportStatus();
+    if (next.phase === "ready") wait?.abort();
+  }
+
   try {
     for (;;) {
-      attemptSignal.throwIfAborted();
+      signal.throwIfAborted();
       try {
-        return await getServerBootstrap({ signal: attemptSignal });
+        const bootstrap = await getServerBootstrap({
+          signal,
+          logFailure: false,
+        });
+        signal.throwIfAborted();
+        return bootstrap;
       } catch (error) {
-        attemptSignal.throwIfAborted();
+        signal.throwIfAborted();
         if (!isTransient(error)) throw error;
       }
-      await waitToRetry(backoff, attemptSignal);
-      backoff = Math.min(backoff * 2, 2_000);
-    }
-  } catch (error) {
-    signal.throwIfAborted();
-    if (deadline.signal.aborted) {
-      throw new Error("The local server did not respond within 2 minutes.", {
-        cause: error,
+      if (!events && typeof EventSource !== "undefined") {
+        events = new EventSource("/__cantrip_devtop/server-startup");
+        events.addEventListener("message", onLaunchState);
+        events.addEventListener("error", () => {
+          launchState = null;
+          reportStatus();
+        });
+      }
+      reportStatus();
+      signal.throwIfAborted();
+      wait = new AbortController();
+      const retrySignal = AbortSignal.any([signal, wait.signal]);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(finish, backoff);
+        function finish() {
+          clearTimeout(timer);
+          retrySignal.removeEventListener("abort", finish);
+          resolve();
+        }
+        retrySignal.addEventListener("abort", finish, { once: true });
       });
+      wait = undefined;
+      backoff = Math.min(backoff * 2, maximumBackoffMs);
     }
-    throw error;
   } finally {
-    clearTimeout(timeout);
+    events?.close();
   }
 }

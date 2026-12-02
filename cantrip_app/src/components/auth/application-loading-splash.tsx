@@ -2,7 +2,7 @@ import { SessionWindowDragRegion } from "@/components/auth/session-window-drag-r
 import { CantripLoading } from "@/components/ui/cantrip-loading";
 import { isMacosDesktopRuntime } from "@/lib/desktop-popout";
 
-export function ApplicationLoadingSplash() {
+export function ApplicationLoadingSplash({ label }: { label?: string } = {}) {
   return (
     <>
       <SessionWindowDragRegion enabled={isMacosDesktopRuntime()} />
@@ -10,7 +10,7 @@ export function ApplicationLoadingSplash() {
         className="flex min-h-dvh flex-col overflow-hidden bg-background text-foreground"
         data-application-loading-splash=""
       >
-        <CantripLoading />
+        <CantripLoading label={label} showLabel={Boolean(label)} />
       </main>
     </>
   );

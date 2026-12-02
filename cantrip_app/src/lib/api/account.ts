@@ -38,9 +38,14 @@ function sessionRequestSignal(signal?: AbortSignal): AbortSignal {
 
 export async function getServerBootstrap({
   signal,
-}: { signal?: AbortSignal } = {}) {
+  logFailure,
+}: { signal?: AbortSignal; logFailure?: boolean } = {}) {
   return serverBootstrapSchema.parse(
-    await request("/api/bootstrap", { signal: sessionRequestSignal(signal) }),
+    await request(
+      "/api/bootstrap",
+      { signal: sessionRequestSignal(signal) },
+      { logFailure },
+    ),
   );
 }
 
