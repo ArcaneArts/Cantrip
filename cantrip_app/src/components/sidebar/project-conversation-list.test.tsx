@@ -66,9 +66,14 @@ const focusWindow = vi.fn();
 const controller = { openConversation } as unknown as WorkspaceCommandClient;
 function view(
   visible = true,
-  setup: Pick<
-    ComponentProps<typeof ProjectConversationList>,
-    "repositorySetup" | "repositorySetupJob"
+  setup: Partial<
+    Pick<
+      ComponentProps<typeof ProjectConversationList>,
+      | "repositorySetup"
+      | "repositorySetupJob"
+      | "controller"
+      | "connectionError"
+    >
   > = {},
 ) {
   return (
@@ -200,6 +205,75 @@ it("opens an offline Agent directly and focuses an existing window without creat
   expect(onOpened).toHaveBeenCalledTimes(1);
   expect(client.getQueryData(["chats", "project"])).toMatchObject([chat]);
 });
+it("opens a selected chat when the workspace finishes connecting", async () => {
+  await act(async () => root.render(view(true, { controller: null })));
+  const row = host.querySelector<HTMLButtonElement>(
+    '[data-conversation-id="agent"]',
+  )!;
+  await act(async () => row.click());
+  expect(openConversation).not.toHaveBeenCalled();
+  expect(row.getAttribute("aria-busy")).toBe("true");
+
+  await act(async () => root.render(view()));
+  expect(openConversation).toHaveBeenCalledExactlyOnceWith("agent", {
+    checkpoint: mocks.checkpoint,
+  });
+  expect(onOpened).toHaveBeenCalledOnce();
+  expect(row.getAttribute("aria-busy")).toBe("false");
+});
+
+it("does not replay a pending open after the account changes", async () => {
+  await act(async () => root.render(view(true, { controller: null })));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-conversation-id="agent"]')!
+      .click(),
+  );
+  mocks.matches.mockReturnValue(false);
+  await act(async () => root.render(view()));
+  expect(openConversation).not.toHaveBeenCalled();
+  expect(onOpened).not.toHaveBeenCalled();
+});
+
+it("reports an actual connection failure for a waiting chat", async () => {
+  await act(async () => root.render(view(true, { controller: null })));
+  const row = host.querySelector<HTMLButtonElement>(
+    '[data-conversation-id="agent"]',
+  )!;
+  await act(async () => row.click());
+
+  await act(async () =>
+    root.render(
+      view(true, {
+        controller: null,
+        connectionError: new Error("The workspace connection was rejected."),
+      }),
+    ),
+  );
+  expect(openConversation).not.toHaveBeenCalled();
+  expect(row.getAttribute("aria-busy")).toBe("false");
+  expect(host.textContent).toContain("The workspace connection was rejected.");
+});
+
+it("keeps a newly created chat ready to open while workspace ownership connects", async () => {
+  const create = vi.fn().mockResolvedValue(chat);
+  mocks.prepare.mockResolvedValue(create);
+  await act(async () => root.render(view(true, { controller: null })));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="New agent chat"]')!
+      .click(),
+  );
+  expect(create).toHaveBeenCalledOnce();
+  expect(openConversation).not.toHaveBeenCalled();
+
+  await act(async () => root.render(view()));
+  expect(openConversation).toHaveBeenCalledExactlyOnceWith("agent", {
+    checkpoint: mocks.checkpoint,
+  });
+  expect(create).toHaveBeenCalledOnce();
+});
+
 it("reuses a prepared creation after an uncertain reply and suppresses double clicks", async () => {
   const run = vi
     .fn()

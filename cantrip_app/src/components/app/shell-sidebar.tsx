@@ -525,6 +525,7 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                           controller={
                             workspaceConnection?.connection?.controller ?? null
                           }
+                          connectionError={workspaceConnection?.error}
                           selectedChatId={selectedChat?.id ?? null}
                           workers={workers.data ?? []}
                           onOpened={() => setDesktopSidebarDrawerOpen(false)}
@@ -557,7 +558,9 @@ export function ShellSidebar({ bindings }: { bindings: ShellSidebarBindings }) {
                         fileExplorer={sidebarExplorer}
                         fileDirectoryTarget={bindings.sidebarDirectoryTarget}
                         resumedDirectory={bindings.resumeDirectoryData}
-                        onDirectoryObserved={bindings.setObservedResumeDirectory}
+                        onDirectoryObserved={
+                          bindings.setObservedResumeDirectory
+                        }
                         getFileExplorer={bindings.getSidebarFileExplorer}
                         onFileActionError={(error) =>
                           bindings.showAppToast({

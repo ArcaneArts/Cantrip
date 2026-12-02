@@ -21,7 +21,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Bot, Loader2, Plus, WifiOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   ChatSummary,
@@ -62,6 +62,7 @@ export function ProjectConversationList({
   existingTitles = [],
   visible,
   controller,
+  connectionError,
   selectedChatId,
   workers,
   onOpened,
@@ -82,6 +83,7 @@ export function ProjectConversationList({
   existingTitles?: readonly string[];
   visible: boolean;
   controller: WorkspaceCommandClient | null;
+  connectionError?: unknown;
   selectedChatId: string | null;
   workers: readonly WorkerSummary[];
   onOpened(): void;
@@ -175,8 +177,8 @@ export function ProjectConversationList({
   }
 
   const mounted = useRef(false);
-  const currentScope = useRef({ projectId, controller });
-  currentScope.current = { projectId, controller };
+  const currentScope = useRef({ projectId, controller, connectionError });
+  currentScope.current = { projectId, controller, connectionError };
   const createBusy = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -184,12 +186,14 @@ export function ProjectConversationList({
       mounted.current = false;
     };
   }, []);
-  function captureAction() {
+  function captureAction(waitingForController = false) {
     const identity = getClientSessionIdentitySnapshot();
+    const actionController = currentScope.current.controller;
     const current = () =>
       mounted.current &&
       currentScope.current.projectId === projectId &&
-      currentScope.current.controller === controller &&
+      (currentScope.current.controller === actionController ||
+        (waitingForController && actionController === null)) &&
       Boolean(identity && clientSessionIdentityMatches(identity));
     return {
       current,
@@ -203,6 +207,11 @@ export function ProjectConversationList({
     };
   }
   const [error, setError] = useState<unknown>(null);
+  const [waitingChatId, setWaitingChatId] = useState<string | null>(null);
+  const queuedOpen = useRef<{
+    chat: ChatSummary;
+    action: ReturnType<typeof captureAction>;
+  } | null>(null);
   const retryRepositorySetup = useMutation({
     mutationFn: (job: RepositorySetupJob) =>
       retryProjectReplicaJob(job.id, { stateRevision: job.stateRevision }),
@@ -262,28 +271,50 @@ export function ProjectConversationList({
       ).map((chat) => [chat.id, chat]),
     ).values(),
   ]);
-  async function open(chat: ChatSummary, action = captureAction()) {
+  async function open(
+    chat: ChatSummary,
+    action: ReturnType<typeof captureAction>,
+  ) {
     action.assert();
-    if (!controller)
-      throw new Error(
-        "The workspace is still connecting. Try opening the chat again.",
-      );
+    const workspace = currentScope.current;
+    if (!workspace.controller) {
+      if (workspace.connectionError) throw workspace.connectionError;
+      queuedOpen.current = { chat, action };
+      setWaitingChatId(chat.id);
+      return;
+    }
+    queuedOpen.current = null;
+    setWaitingChatId(null);
+    const connectedAction = captureAction();
     queryClient.setQueryData<ChatSummary[]>(["chats", projectId], (current) => {
       const existing = current ?? [];
       return [...existing.filter((c) => c.id !== chat.id), chat];
     });
-    const receipt = await controller.openConversation(chat.id, {
+    const receipt = await workspace.controller.openConversation(chat.id, {
       checkpoint: checkpointChatView,
     });
-    action.assert();
+    if (!connectedAction.current()) return;
     if (receipt.focusWindowId) await focusWindow(receipt.focusWindowId);
-    action.assert();
-    onOpened();
+    if (connectedAction.current()) onOpened();
   }
+  const settleQueuedOpen = useEffectEvent(() => {
+    const request = queuedOpen.current;
+    if (!request || (!controller && !connectionError)) return;
+    queuedOpen.current = null;
+    setWaitingChatId(null);
+    if (!request.action.current()) return;
+    const action = captureAction();
+    void open(request.chat, action).catch((cause) => {
+      if (action.current()) setError(cause);
+    });
+  });
+  useEffect(() => {
+    settleQueuedOpen();
+  }, [controller, connectionError]);
   async function create() {
     if (createBusy.current) return;
     createBusy.current = true;
-    const action = captureAction();
+    const action = captureAction(true);
     setCreating(true);
     setError(null);
     try {
@@ -430,8 +461,12 @@ export function ProjectConversationList({
                   placementEnabled={
                     Boolean(onPlace) && !placementPending.has(chat.id)
                   }
-                  disabled={placementPending.has(chat.id)}
-                  aria-busy={placementPending.has(chat.id)}
+                  disabled={
+                    placementPending.has(chat.id) || waitingChatId === chat.id
+                  }
+                  aria-busy={
+                    placementPending.has(chat.id) || waitingChatId === chat.id
+                  }
                   type="button"
                   data-conversation-id={chat.id}
                   aria-current={selectedChatId === chat.id ? "true" : undefined}
@@ -451,7 +486,7 @@ export function ProjectConversationList({
                     }
                   }}
                   onClick={() => {
-                    const action = captureAction();
+                    const action = captureAction(true);
                     setError(null);
                     void open(chat, action).catch((cause) => {
                       if (action.current()) setError(cause);
@@ -459,7 +494,8 @@ export function ProjectConversationList({
                   }}
                 >
                   {lifecycle.pending.has(chat.id) ||
-                  placementPending.has(chat.id) ? (
+                  placementPending.has(chat.id) ||
+                  waitingChatId === chat.id ? (
                     <Loader2 className="size-3.5 shrink-0 animate-spin" />
                   ) : (
                     <Bot className="size-3.5 shrink-0" />
