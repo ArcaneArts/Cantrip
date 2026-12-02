@@ -26,6 +26,7 @@ const { values } = parseArgs({
     cli: { type: "string" },
     output: { type: "string" },
     "hold-ms": { type: "string", default: "125000" },
+    "timeout-ms": { type: "string", default: "300000" },
     "reuse-profile": { type: "string" },
   },
 });
@@ -34,6 +35,8 @@ for (const key of ["server-target", "desktop-target", "codex", "cli", "output"])
   assert.ok(values[key], "Pass --" + key);
 const holdMs = Number(values["hold-ms"]);
 assert.ok(Number.isSafeInteger(holdMs) && holdMs >= 0);
+const stageTimeoutMs = Number(values["timeout-ms"]);
+assert.ok(Number.isSafeInteger(stageTimeoutMs) && stageTimeoutMs > 0);
 
 const root = path.resolve(import.meta.dirname, "../..");
 const reportPath = path.resolve(values.output);
@@ -155,8 +158,8 @@ for (const stream of [child.stdout, child.stderr]) {
   });
 }
 
-async function until(predicate, label, timeout = 300_000) {
-  const deadline = Date.now() + timeout;
+async function until(predicate, label) {
+  const deadline = Date.now() + stageTimeoutMs;
   for (;;) {
     assert.ok(
       !exited,

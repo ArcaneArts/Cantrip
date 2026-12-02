@@ -19,9 +19,9 @@ export async function nativeDesktopBridge({ sameOrigin = false } = {}) {
     return new Promise((resolve) => {
       waitingForCommand.get(label)?.(null);
       const cancel = () => finish(null);
-      const timer = setTimeout(cancel, 3_000);
+      // A hidden WebView may suspend before it can issue a replacement read.
+      // Keep the current request until a command, disconnect, or fixture close.
       function finish(value) {
-        clearTimeout(timer);
         response.off("close", cancel);
         if (waitingForCommand.get(label) === finish)
           waitingForCommand.delete(label);
