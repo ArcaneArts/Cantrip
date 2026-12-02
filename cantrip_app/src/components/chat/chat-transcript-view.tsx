@@ -179,6 +179,7 @@ export function ChatTranscriptView({
     selectedModelId,
     selectedSkillIndex,
     send,
+    waitingForChatWorker,
     setAttachmentNotice,
     setAutomationPaused,
     setCommandNotice,
@@ -1306,6 +1307,7 @@ export function ChatTranscriptView({
                     (settingsCommand.name === "model" &&
                       selectModelConfiguration.isPending)
                   : relocationActive ||
+                    (waitingForChatWorker && !editingPrompt) ||
                     (!draft.trim() &&
                       !draftAttachments.some(
                         ({ error, uploading }) => !error && !uploading,
