@@ -71,6 +71,9 @@ import { cn } from "@/lib/utils";
 import { nativeSuspensionView } from "./native-suspension-view";
 import type { ChatTranscriptController } from "@/components/chat/use-chat-transcript-controller";
 
+const composerTextLayout =
+  "whitespace-pre-wrap break-words px-2 py-2 text-sm leading-5";
+
 export function ChatTranscriptView({
   controller,
 }: {
@@ -98,7 +101,6 @@ export function ChatTranscriptView({
     composerNotice,
     composerReasoningEffort,
     composerRef,
-    composerScrollTop,
     copiedMessageId,
     copyResponse,
     currentModelConfiguration,
@@ -185,7 +187,6 @@ export function ChatTranscriptView({
     setComposerMode,
     changeComposerMode,
     setComposerReasoningEffort,
-    setComposerScrollTop,
     setDraft,
     setDraftAttachments,
     setDraggingFiles,
@@ -262,6 +263,28 @@ export function ChatTranscriptView({
     enabled: Boolean(activeChatWorker?.online),
   });
   const composerContainerRef = useRef<HTMLFormElement>(null);
+  const composerHighlightRef = useRef<HTMLDivElement>(null);
+  const hasSkillHighlight = highlightedDraft !== null;
+  useLayoutEffect(() => {
+    const textarea = composerRef.current;
+    const highlight = composerHighlightRef.current;
+    if (!hasSkillHighlight || !textarea || !highlight) return;
+
+    // Match the native text area’s width after the scrollbar takes its space.
+    const syncViewport = () => {
+      highlight.style.width = `${textarea.clientWidth}px`;
+      highlight.scrollTop = textarea.scrollTop;
+    };
+    syncViewport();
+    const observer = new ResizeObserver(syncViewport);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [composerRef, hasSkillHighlight]);
+
+  const updateComposerCaret = (textarea: HTMLTextAreaElement) => {
+    const { selectionStart, selectionEnd } = textarea;
+    setComposerCaret(selectionStart === selectionEnd ? selectionStart : null);
+  };
   const [composerHeight, setComposerHeight] = useState(0);
   const reservedSidePanelWidth = `min(${sidePanelWidth}px, 100%)`;
   useLayoutEffect(() => {
@@ -878,33 +901,29 @@ export function ChatTranscriptView({
                 </div>
               ) : null}
               <div className="relative min-h-10 overflow-hidden">
-                {draft ? (
+                {highlightedDraft ? (
                   <div
                     aria-hidden="true"
                     data-slot="chat-composer-highlight"
-                    className="pointer-events-none absolute inset-0 overflow-hidden px-2 py-2 text-sm leading-5 text-foreground whitespace-pre-wrap break-words [scrollbar-gutter:stable]"
+                    ref={composerHighlightRef}
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 start-0 overflow-hidden text-transparent select-none forced-colors:hidden",
+                      composerTextLayout,
+                    )}
                   >
-                    <div
-                      style={{
-                        transform: `translateY(-${composerScrollTop}px)`,
-                      }}
-                    >
-                      {highlightedDraft.map((segment, index) =>
-                        segment.skill ? (
-                          <span
-                            key={`${index}:${segment.text}`}
-                            className="rounded-sm bg-violet-500/15 text-violet-600 dark:text-violet-400"
-                          >
-                            {segment.text}
-                          </span>
-                        ) : (
-                          <span key={`${index}:${segment.text}`}>
-                            {segment.text}
-                          </span>
-                        ),
-                      )}
-                      {draft.endsWith("\n") ? "\u00a0" : null}
-                    </div>
+                    {highlightedDraft.map((segment, index) =>
+                      segment.skill ? (
+                        <span
+                          key={index}
+                          className="rounded-sm bg-violet-500/15"
+                        >
+                          {segment.text}
+                        </span>
+                      ) : (
+                        segment.text
+                      ),
+                    )}
+                    {draft.endsWith("\n") ? "\u00a0" : null}
                   </div>
                 ) : null}
                 <textarea
@@ -977,7 +996,7 @@ export function ChatTranscriptView({
                       }
                     }
                     setDraft(nextDraft);
-                    setComposerCaret(event.target.selectionStart);
+                    updateComposerCaret(event.currentTarget);
                     setSlashMenuDismissed(false);
                     setSkillMenuDismissed(false);
                     setGithubMenuDismissed(false);
@@ -989,12 +1008,28 @@ export function ChatTranscriptView({
                     setCommandNotice(null);
                   }}
                   onSelect={(event) => {
-                    setComposerCaret(event.currentTarget.selectionStart);
+                    updateComposerCaret(event.currentTarget);
                   }}
                   onScroll={(event) => {
-                    setComposerScrollTop(event.currentTarget.scrollTop);
+                    if (composerHighlightRef.current) {
+                      composerHighlightRef.current.scrollTop =
+                        event.currentTarget.scrollTop;
+                    }
                   }}
                   onKeyDown={(event) => {
+                    const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
+                    const { selectionStart, selectionEnd } =
+                      event.currentTarget;
+                    const nativeArrow =
+                      (key === "ArrowDown" || key === "ArrowUp") &&
+                      (shiftKey ||
+                        altKey ||
+                        ctrlKey ||
+                        metaKey ||
+                        selectionStart !== selectionEnd);
+                    if (nativeArrow || (key === "Tab" && shiftKey)) {
+                      return;
+                    }
                     if (githubMenuOpen && event.key === "ArrowDown") {
                       event.preventDefault();
                       setSelectedGithubIndex((index) =>
@@ -1103,8 +1138,8 @@ export function ChatTranscriptView({
                                     : "Ask Cantrip to work on this repository…"
                   }
                   className={cn(
-                    "relative max-h-48 min-h-10 w-full field-sizing-content resize-none overflow-y-auto bg-transparent px-2 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground [scrollbar-gutter:stable]",
-                    draft && "text-transparent caret-foreground",
+                    "relative block max-h-48 min-h-10 w-full field-sizing-content resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground [scrollbar-gutter:stable]",
+                    composerTextLayout,
                   )}
                 />
               </div>
