@@ -74,6 +74,7 @@ export async function verifyAutonomousGoal({
   ];
   const cycles = answers.map(() => ({
     dispatch: Promise.withResolvers(),
+    started: Promise.withResolvers(),
     terminal: Promise.withResolvers(),
   }));
   const steps = [];
@@ -425,12 +426,23 @@ export async function verifyAutonomousGoal({
         steps.push("setter committed");
       }
     } else if (!result.executionComplete) {
-      assert.equal(result.status, "uncertain");
+      assert.equal(result.status, "applied");
+      assert.deepEqual(result.reconciliation, {
+        nativeTurnId: request.intent.expectedTurnId,
+        runtimeGeneration: request.session.runtimeGeneration,
+      });
       assert.deepEqual(
         await unseal("result", result.protectedResult, result.resultDigest),
         { accepted: true },
       );
-      steps.push("accepted " + ordinal);
+      if (ordinal === 0) {
+        claim.status = "consumed";
+        claim.goalOperationId = body.operationId;
+        claim.goalOperationGeneration = body.operationGeneration;
+        claim.nativeTurnId = result.reconciliation.nativeTurnId;
+      }
+      steps.push("started " + ordinal);
+      cycles[ordinal].started.resolve();
     } else {
       assert.equal(result.status, "applied");
       assert.equal(
@@ -462,11 +474,6 @@ export async function verifyAutonomousGoal({
         acknowledge: () => {
           assert.equal(settled++, ordinal);
           steps.push("completed " + ordinal);
-          if (ordinal === 0) {
-            claim.status = "consumed";
-            claim.goalOperationId = body.operationId;
-            claim.goalOperationGeneration = body.operationGeneration;
-          }
           receipt.status = result.status;
           send({ receipt });
         },
@@ -536,7 +543,11 @@ export async function verifyAutonomousGoal({
       return pending;
     };
     assert.equal(modelCalls(), before);
-    (await advance(0, first)).finish();
+    const firstRequest = await advance(0, first);
+    await available(cycles[0].started.promise);
+    assert.equal(settled, 0);
+    assert.equal(claim.status, "consumed");
+    firstRequest.finish();
     const firstResult = await available(cycles[0].terminal.promise);
     assert.equal(modelCalls(), before + 1);
     assert.equal(next, 1);
@@ -619,12 +630,12 @@ export async function verifyAutonomousGoal({
       "queue",
       "admit 0",
       "dispatch 0",
-      "accepted 0",
+      "started 0",
       "completed 0",
       "queue",
       "admit 1",
       "dispatch 1",
-      "accepted 1",
+      "started 1",
       "completed 1",
       "clear",
       "clear committed",

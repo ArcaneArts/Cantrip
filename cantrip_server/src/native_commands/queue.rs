@@ -120,9 +120,15 @@ pub(super) async fn settle(
     {
         return reject("goal-epoch-required");
     }
+    let native_turn = native_turn.filter(|s| !s.is_empty());
+    let observed_goal_start = truthy(claim.get("awaiting_goal"))
+        && row["origin"] == "autonomous"
+        && row["method"] == "turn/start"
+        && native_turn.is_some();
     let consumed = (!parent_goal || truthy(claim.get("goal_cancelled")))
         && row["status"] == "applied"
-        && ((truthy(row.get("protected_result")) && truthy(row.get("result_digest")))
+        && (observed_goal_start
+            || (truthy(row.get("protected_result")) && truthy(row.get("result_digest")))
             || (row["method"] == "turn/steer"
                 && row["terminal_evidence"]["kind"] == "council-steer-observed"));
     let deferred = row["status"] == "rejected"
@@ -154,7 +160,6 @@ pub(super) async fn settle(
     } else {
         claim["status"].as_str().unwrap_or("")
     };
-    let native_turn = native_turn.filter(|s| !s.is_empty());
     if let Some(turn) = native_turn {
         tx.query(
             "UPDATE managed_queue_claims SET status=$1,native_turn_id=$2 WHERE id=$3",
