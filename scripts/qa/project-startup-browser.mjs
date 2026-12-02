@@ -534,15 +534,13 @@ async function configure(page) {
   const retainedConsoles = [];
   if (consoleCount) {
     for (let index = 0; index < consoleCount; index++) {
-      const console = await page.evaluate(
-        ({ projectId, index }) =>
-          window.__qaProjectStartup.prepareRetainedConsole(
-            projectId,
-            "Retained console " + (index + 1),
-          ),
-        { projectId: project.id, index },
+      const title = "Retained console " + (index + 1);
+      const preparation = await page.evaluate(
+        ({ projectId, title }) =>
+          window.__qaProjectStartup.prepareRetainedConsole(projectId, title),
+        { projectId: project.id, title },
       );
-      retainedConsoles.push(console);
+      retainedConsoles.push({ ...preparation, title });
     }
   }
   await sidebarTab(page, "Files").click();
@@ -1094,33 +1092,25 @@ async function measure(
         assert.ok(attempts[0].status >= 200 && attempts[0].status < 300);
       }
       if (testingReconnect && seeded.retainedConsoles.length) {
-        const deadline = performance.now() + readyTimeout.timeout;
-        let restored = 0;
-        do {
-          restored = await page.evaluate(async (retained) => {
-            const after = await Promise.all(
-              retained.map(({ chatId }) =>
-                window.__qaProjectStartup
-                  .consolePreparation(chatId)
-                  .catch(() => null),
-              ),
-            );
-            return after.filter(
-              (state, index) =>
-                state?.phase === "ready" &&
-                state.generation !== retained[index].generation,
-            ).length;
-          }, seeded.retainedConsoles);
-          if (restored === seeded.retainedConsoles.length) break;
-          await delay(500);
-        } while (performance.now() < deadline);
-        assert.equal(
-          restored,
-          seeded.retainedConsoles.length,
-          "Retained consoles recovered on the new worker",
+        const beforeOpen = await page.evaluate(async (retained) => {
+          return Promise.all(
+            retained.map(({ chatId }) =>
+              window.__qaProjectStartup.consolePreparation(chatId),
+            ),
+          );
+        }, seeded.retainedConsoles);
+        assert.deepEqual(
+          beforeOpen.map(({ generation }) => generation),
+          seeded.retainedConsoles.map(({ generation }) => generation),
+          "Idle console preparations did not rerun after worker reconnect",
         );
-        record.restoredConsoles = seeded.retainedConsoles.length;
-        clock("retainedConsolesReadyMs");
+        record.idleConsolesPreserved = beforeOpen.length;
+        await chatRow(page, seeded.retainedConsoles[0].title).click();
+        await button(page, "Show Codex console").click();
+        await page
+          .locator('[data-slot="terminal-view"]:visible [data-elite-global]')
+          .waitFor(readyTimeout);
+        clock("requestedConsoleReadyMs");
       }
     } else {
       await composer(page).fill("");

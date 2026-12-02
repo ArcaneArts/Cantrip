@@ -104,7 +104,27 @@ impl Repository {
             Ok(row)
         })).await
     }
-    pub async fn for_worker(&self, owner: &str, worker: &str) -> Result<Vec<(String, bool)>> {
-        self.database.query("SELECT p.chat_id, p.phase IN ('pending','thread','console') FROM managed_chat_preparations p INNER JOIN chats c ON c.id=p.chat_id WHERE p.owner_id=$1 AND p.worker_id=$2 AND c.archived_at IS NULL ORDER BY p.updated_at DESC", &[&owner,&worker]).await?.iter().map(|r|Ok((r.get(0)?,r.get(1)?))).collect()
+    pub async fn for_worker(
+        &self,
+        owner: &str,
+        worker: &str,
+        recovery_chats: Option<&[String]>,
+    ) -> Result<Vec<String>> {
+        let rows = self
+            .database
+            .query(
+                "SELECT p.chat_id FROM managed_chat_preparations p
+                JOIN chats c ON c.id = p.chat_id
+                WHERE p.owner_id = $1 AND p.worker_id = $2 AND c.archived_at IS NULL
+                AND (
+                    $3::text[] IS NULL
+                    OR p.phase IN ('pending','thread','console')
+                    OR p.chat_id = ANY($3::text[])
+                )
+                ORDER BY p.updated_at DESC",
+                &[&owner, &worker, &recovery_chats],
+            )
+            .await?;
+        rows.iter().map(|row| Ok(row.get(0)?)).collect()
     }
 }

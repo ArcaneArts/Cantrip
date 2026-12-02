@@ -39,7 +39,7 @@ pub async fn run(database: Arc<Database>, input: &Value) -> Result<Value> {
         }
         "preparation-worker" => {
             return Ok(Value::Array(
-                jobs.for_worker(owner, text(input, "worker")?)
+                jobs.for_worker(owner, text(input, "worker")?, None)
                     .await?
                     .into_iter()
                     .map(|v| Value::String(v.into()))
@@ -183,12 +183,17 @@ async fn runtime(database: Arc<Database>, input: &Value) -> Result<Value> {
         service.settle(owner, chat).await?;
     }
     if input["reconnect"] == true {
+        let worker = text(input, "worker")?;
+        if input["reconnectPending"] == true {
+            service.repository.request(owner, chat, worker).await?;
+        }
+        let mut recoveries = std::collections::HashMap::new();
+        if input["reconnectActive"] == true {
+            let recovery = async { Ok(()) }.boxed().shared();
+            recoveries.insert(chat.to_owned(), recovery);
+        }
         service
-            .worker_connected(
-                owner,
-                text(input, "worker")?,
-                &std::collections::HashMap::new(),
-            )
+            .worker_connected(owner, worker, &recoveries, || true)
             .await?;
         service.settle(owner, chat).await?;
     }
