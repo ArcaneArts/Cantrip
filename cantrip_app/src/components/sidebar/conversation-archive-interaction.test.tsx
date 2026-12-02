@@ -347,8 +347,13 @@ it("renames through the shared encrypted chat action and refreshes the catalog",
   );
   await act(async () => item("Rename").click());
   const input = document.querySelector<HTMLInputElement>(
-    '[aria-label="Chat name"]',
+    '[role="dialog"] input',
   )!;
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([
+    0,
+    chat.title.length,
+  ]);
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -356,7 +361,7 @@ it("renames through the shared encrypted chat action and refreshes the catalog",
     )!.set!.call(input, "Renamed agent");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => button("Rename").click());
+  await act(async () => input.form!.requestSubmit());
   await flush();
   expect(api.rename).toHaveBeenCalledWith("one", "Renamed agent");
   expect(host.textContent).toContain("Renamed agent");

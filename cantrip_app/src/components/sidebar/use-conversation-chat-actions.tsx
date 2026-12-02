@@ -8,7 +8,15 @@ import {
 } from "@/lib/client-session";
 import { prepareConversationFork } from "@/lib/api/conversations";
 import { errorMessage } from "@/lib/error-message";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { InlineAlert } from "@/components/ui/inline-alert";
 import { Input } from "@/components/ui/input";
 
 /** Reuses the encrypted chat actions; sidebar forks are resources, not tabs. */
@@ -41,6 +49,12 @@ export function useConversationChatActions(projectId: string) {
   const [errors, setErrors] = useState(new Map<string, unknown>());
   const [target, setTarget] = useState<ChatSummary | null>(null);
   const [title, setTitle] = useState("");
+  const nameInput = useRef<HTMLInputElement>(null);
+  const renamePending = target !== null && pending.has(target.id);
+  const renameError =
+    target && errors.has(target.id)
+      ? errorMessage(errors.get(target.id))
+      : null;
   useEffect(() => {
     setTarget(null);
     setErrors(new Map());
@@ -116,36 +130,68 @@ export function useConversationChatActions(projectId: string) {
       void run(chat, "fork");
     },
     dialog: (
-      <ConfirmDialog
+      <Dialog
         open={Boolean(target)}
         onOpenChange={(open) => {
-          if (!open) setTarget(null);
+          if (!open && !renamePending) setTarget(null);
         }}
-        title="Rename chat"
-        description={
-          <label className="block">
-            Chat name
-            <Input
-              aria-label="Chat name"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </label>
-        }
-        confirmLabel="Rename"
-        confirmPendingLabel="Renaming…"
-        confirmVariant="default"
-        confirmDisabled={!title.trim()}
-        pending={Boolean(target && pending.has(target.id))}
-        error={
-          target && errors.has(target.id)
-            ? errorMessage(errors.get(target.id))
-            : undefined
-        }
-        onConfirm={() => {
-          if (target) void run(target, "rename");
-        }}
-      />
+      >
+        <DialogContent
+          aria-describedby={undefined}
+          className="gap-3"
+          showClose={!renamePending}
+          onOpenAutoFocus={(event) => {
+            const input = nameInput.current;
+            if (!input) return;
+            event.preventDefault();
+            input.focus();
+            input.select();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Rename chat</DialogTitle>
+          </DialogHeader>
+          <form
+            className="grid gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (target && title.trim() && !renamePending)
+                void run(target, "rename");
+            }}
+          >
+            <label className="grid gap-1 text-sm text-muted-foreground">
+              Chat name
+              <Input
+                ref={nameInput}
+                className="text-foreground"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+            {renameError !== null ? (
+              <InlineAlert tone="error">{renameError}</InlineAlert>
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                disabled={renamePending}
+                onClick={() => setTarget(null)}
+                variant="outline"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={!title.trim()}
+                pending={renamePending}
+                pendingLabel="Renaming…"
+              >
+                Rename
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     ),
   };
 }
