@@ -7,7 +7,7 @@ import {
 } from "../devtop-processes.mjs";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -91,6 +91,9 @@ export async function startEditorRecoveryFixture({
   const runId = randomUUID();
   const directory = path.join(root, ".qa", `editor-${runId}`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const startupStateFile = developmentServerLauncher
+    ? path.join(directory, "server-startup.json")
+    : null;
   const repositorySeed = repositoryProject
     ? await (
         await import("./editor-repository-fixture.mjs")
@@ -138,6 +141,7 @@ export async function startEditorRecoveryFixture({
   let proxy;
   let vite;
   let control;
+  let portBlocker;
   let fixture;
   try {
     proxy = http.createServer((request, response) => {
@@ -364,6 +368,13 @@ export async function startEditorRecoveryFixture({
         : {}),
       plugins: [
         ...clientPlugins,
+        ...(startupStateFile
+          ? [
+              (
+                await import("../../cantrip_app/vite.config.ts")
+              ).localServerStartup(startupStateFile),
+            ]
+          : []),
         ...(projectAlerts
           ? [
               (
@@ -501,7 +512,13 @@ export async function startEditorRecoveryFixture({
         name === "server" ? serverExecutable : workerExecutable;
       const environment =
         name === "server"
-          ? { ...childEnvironment, ...serverEnvironment }
+          ? {
+              ...childEnvironment,
+              ...serverEnvironment,
+              ...(startupStateFile
+                ? { CANTRIP_DEVTOP_SERVER_STATE_FILE: startupStateFile }
+                : {}),
+            }
           : cuaBinary
             ? { ...childEnvironment, CANTRIP_CUA_BIN: cuaBinary }
             : childEnvironment;
@@ -663,10 +680,34 @@ export async function startEditorRecoveryFixture({
               "Only fixture-owned server and worker processes can restart.",
             );
           await stop(input.process);
+          if (input.process === "server" && portBlocker) {
+            await new Promise((resolve) => portBlocker.close(resolve));
+            portBlocker = undefined;
+          }
           launch(input.process);
           if (input.process === "server") await waitForServer();
         } else if (input.type === "stop-server") {
           await stop("server");
+          if (startupStateFile) {
+            await rm(startupStateFile, { force: true });
+            if (input.portConflict) {
+              portBlocker = http.createServer((_request, response) => {
+                response.writeHead(502, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: "QA port owner" }));
+              });
+              trackSockets(portBlocker);
+              await new Promise((resolve, reject) => {
+                portBlocker.once("error", reject);
+                portBlocker.listen(serverPort, "127.0.0.1", resolve);
+              });
+              launch("server");
+            } else if (input.showBuild) {
+              await writeFile(
+                startupStateFile,
+                JSON.stringify({ phase: "building" }),
+              );
+            }
+          }
         } else if (input.type === "stop-worker") {
           await stop("worker");
         } else if (input.type === "carrier") {
@@ -702,6 +743,7 @@ export async function startEditorRecoveryFixture({
         await Promise.all([
           new Promise((resolve) => proxy.close(resolve)),
           new Promise((resolve) => control.close(resolve)),
+          portBlocker && new Promise((resolve) => portBlocker.close(resolve)),
         ]);
         for (const stream of logStreams) stream.end();
         event("fixture.closed", { sockets: sockets.size });

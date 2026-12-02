@@ -1,10 +1,11 @@
 // Development build/watch controller. The native child owns profile preparation
 // and serving. This controller builds compatibility tools on demand.
 import { spawn } from "node:child_process";
-import { watch } from "node:fs";
+import { renameSync, watch, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { buildRustServer, repositoryRoot } from "./build.mjs";
 
@@ -19,10 +20,12 @@ const environment = {
   CANTRIP_DATA_DIR:
     process.env.CANTRIP_DATA_DIR ?? path.join(repositoryRoot, ".cantrip/dev"),
 };
+const startupStateFile = environment.CANTRIP_DEVTOP_SERVER_STATE_FILE;
 const legacyPostgres = environment.CANTRIP_LEGACY_POSTGRES_BIN_DIR;
 const legacyPostgresRequiredExit = 78;
 const watchers = [];
 let active,
+  serving,
   stopping = false,
   restarting = false,
   building = false,
@@ -30,11 +33,28 @@ let active,
   timer;
 const controller = new AbortController();
 
-function launch(command, args) {
+function publishStartup(phase, failure) {
+  if (!startupStateFile || stopping) return;
+  try {
+    const temporaryPath = `${startupStateFile}.tmp`;
+    writeFileSync(temporaryPath, JSON.stringify({ phase, failure }), {
+      mode: 0o600,
+    });
+    renameSync(temporaryPath, startupStateFile);
+  } catch (error) {
+    console.warn(
+      "Could not publish development server startup status.",
+      error.code,
+    );
+  }
+}
+
+function launch(command, args, observeServer = false) {
+  const observe = observeServer && Boolean(startupStateFile);
   const child = spawn(command, args, {
     cwd: repositoryRoot,
     env: environment,
-    stdio: ["pipe", "inherit", "inherit"],
+    stdio: observe ? ["pipe", "pipe", "pipe"] : ["pipe", "inherit", "inherit"],
   });
   const completion = new Promise((resolve, reject) => {
     child.once("error", reject);
@@ -115,17 +135,55 @@ async function start(binary) {
   try {
     // Profile upgrades and serving use the same database. Release the old
     // process only after Cargo has produced the replacement executable.
+    serving = undefined;
+    publishStartup("preparing");
     await stop();
     if (stopping) return;
-    await prepare(binary);
+    try {
+      await prepare(binary);
+    } catch (error) {
+      publishStartup("failed", "profile");
+      throw error;
+    }
     if (stopping) return;
-    const server = launch(binary, ["--shutdown-on-stdin-close"]);
+    publishStartup("starting");
+    const server = launch(binary, ["--shutdown-on-stdin-close"], true);
+    serving = server;
+    let portInUse = false;
+    if (server.child.stdout) {
+      server.child.stdout.pipe(process.stdout, { end: false });
+      createInterface({ input: server.child.stdout }).on("line", (line) => {
+        if (
+          serving === server &&
+          line.startsWith('{"event":"server.listening",')
+        ) {
+          publishStartup("ready");
+        }
+      });
+    }
+    if (server.child.stderr) {
+      server.child.stderr.pipe(process.stderr, { end: false });
+      createInterface({ input: server.child.stderr }).on("line", (line) => {
+        if (/^Error: Address already in use\b/i.test(line)) portInUse = true;
+      });
+    }
+    const ended = (failure) => {
+      if (serving !== server) return false;
+      serving = undefined;
+      if (active === server) active = undefined;
+      if (stopping || restarting) return false;
+      publishStartup("failed", failure);
+      return true;
+    };
     void server.completion
       .then(({ code, signal }) => {
-        if (active === server && !stopping && !restarting && !values.watch)
+        if (ended(portInUse ? "port" : "process") && !values.watch) {
           process.exitCode = code ?? (signal ? 1 : 0);
+        }
       })
-      .catch(fail);
+      .catch((error) => {
+        if (ended("process")) fail(error);
+      });
   } finally {
     restarting = false;
   }
@@ -145,13 +203,23 @@ async function rebuild() {
   try {
     while (dirty && !stopping) {
       dirty = false;
+      let binary;
+      if (!serving && !values.binary) publishStartup("building");
       try {
-        const binary = values.binary
+        binary = values.binary
           ? path.resolve(values.binary)
           : await buildRustServer({ signal: controller.signal });
-        if (!dirty && !stopping) await start(binary);
       } catch (error) {
+        if (!serving && !dirty) publishStartup("failed", "build");
         fail(error);
+        continue;
+      }
+      if (!dirty && !stopping) {
+        try {
+          await start(binary);
+        } catch (error) {
+          fail(error);
+        }
       }
     }
   } finally {
@@ -161,6 +229,7 @@ async function rebuild() {
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
+    publishStartup("failed", "process");
     stopping = true;
     clearTimeout(timer);
     for (const watcher of watchers) watcher.close();

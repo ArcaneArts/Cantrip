@@ -34,6 +34,8 @@ const { values } = parseArgs({
     samples: { type: "string", default: "20" },
     "interval-ms": { type: "string", default: "4500" },
     "late-server-ms": { type: "string", default: "125000" },
+    "late-server-unconfirmed": { type: "boolean", default: false },
+    "late-server-port-conflict": { type: "boolean", default: false },
     projects: { type: "string", default: "8" },
     worktrees: { type: "string", default: "0" },
     messages: { type: "string", default: "140" },
@@ -60,6 +62,12 @@ const consoleCount = integer("consoles", 0);
 const { scenario } = values;
 const lateServerMs =
   scenario === "late-server" ? integer("late-server-ms", 1) : null;
+const lateServerUnconfirmed = values["late-server-unconfirmed"];
+const lateServerPortConflict = values["late-server-port-conflict"];
+assert.ok(
+  !(lateServerUnconfirmed && lateServerPortConflict),
+  "Choose either unconfirmed startup or a port conflict",
+);
 assert.ok(
   [
     "running",
@@ -155,6 +163,8 @@ const environment = {
       : "built assets",
   scenario,
   lateServerMs,
+  lateServerUnconfirmed,
+  lateServerPortConflict,
   samples,
   intervalMs,
   projectCount,
@@ -681,9 +691,25 @@ async function measure(
       ]);
     if (earlyBootstrap) {
       clock("firstBootstrapMs");
+      const building = page.getByRole("status", {
+        name: "Building the local server…",
+      });
+      const expectBuild = !lateServerUnconfirmed && !lateServerPortConflict;
+      if (expectBuild) await building.waitFor(readyTimeout);
+      if (lateServerPortConflict) {
+        await page.getByText(/port is already in use/).waitFor(readyTimeout);
+        clock("portConflictVisibleMs");
+      }
       await delay(lateServerMs);
       const unavailable = page.getByText("Server unavailable", { exact: true });
+      const expectUnavailable =
+        lateServerPortConflict ||
+        (lateServerUnconfirmed && lateServerMs >= 120_000);
+      if (expectUnavailable) await unavailable.waitFor(readyTimeout);
       record.unavailableBeforeRelease = await unavailable.isVisible();
+      record.buildingBeforeRelease = await building.isVisible();
+      assert.equal(record.unavailableBeforeRelease, expectUnavailable);
+      assert.equal(record.buildingBeforeRelease, expectBuild);
       clock("releaseServerMs");
       await fixture.inject({ type: "restart", process: "server" });
       clock("serverReadyMs");
@@ -1412,7 +1438,13 @@ try {
       const restartStarted = performance.now();
       if (restartsServer)
         await fixture.inject({ type: "restart", process: "server" });
-      if (lateServerMs !== null) await fixture.inject({ type: "stop-server" });
+      if (lateServerMs !== null) {
+        await fixture.inject({
+          type: "stop-server",
+          portConflict: lateServerPortConflict,
+          showBuild: !lateServerUnconfirmed && !lateServerPortConflict,
+        });
+      }
       await measure(
         page,
         seeded,

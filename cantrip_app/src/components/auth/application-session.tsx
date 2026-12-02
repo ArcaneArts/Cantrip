@@ -21,7 +21,10 @@ import {
 } from "react";
 
 import { ApplicationLoadingSplash } from "@/components/auth/application-loading-splash";
-import { loadStartingLocalServer } from "@/components/auth/local-startup-bootstrap";
+import {
+  loadStartingLocalServer,
+  type LocalStartupStatus,
+} from "@/components/auth/local-startup-bootstrap";
 import { AnonymousRecoveryRequiredScreen } from "@/components/auth/anonymous-recovery-required-screen";
 import { AnonymousRecoverySetupScreen } from "@/components/auth/anonymous-recovery-setup-screen";
 import { DesktopWorkerRecoverySession } from "@/components/auth/desktop-worker-recovery-session";
@@ -149,7 +152,7 @@ function serverSessionLogFields(bootstrap: ServerBootstrap) {
 }
 
 type ApplicationSessionState =
-  | { kind: "loading" }
+  | { kind: "loading"; label?: string }
   | { kind: "server-required" }
   | {
       kind: "connection-error";
@@ -210,6 +213,7 @@ function connectionFailure(
 
 async function loadApplicationSession(
   signal: AbortSignal,
+  onStartupStatus: (status: LocalStartupStatus) => void,
 ): Promise<ApplicationSessionState> {
   const startedAt = performance.now();
   clientLogger.info("Loading the Cantrip application session", {
@@ -236,7 +240,7 @@ async function loadApplicationSession(
       import.meta.env.DEV &&
       import.meta.env.VITE_CANTRIP_DEVTOP === "true" &&
       connection.kind === "local"
-        ? await loadStartingLocalServer(signal)
+        ? await loadStartingLocalServer(signal, onStartupStatus)
         : await getServerBootstrap({ signal });
   } catch (error) {
     const status =
@@ -914,9 +918,34 @@ export function ApplicationSession({
     setState({ kind: "loading" });
     void (async () => {
       try {
-        let next = await loadApplicationSession(signal);
+        let next = await loadApplicationSession(signal, (status) => {
+          if (status.kind === "failed") {
+            clientLogger.warn(
+              "Local server connection is waiting for recovery",
+              {
+                event: "session.startup.waiting",
+                operation: "load-session",
+                recoveryMessage: status.message,
+                status: "waiting",
+                subsystem: "authentication",
+              },
+            );
+            setState({
+              kind: "connection-error",
+              failureKind: "network",
+              message: status.message,
+            });
+          } else {
+            setState(status);
+          }
+        });
         signal.throwIfAborted();
         if (next.kind === "authenticated") {
+          setState((current) =>
+            current.kind === "loading" && current.label === undefined
+              ? current
+              : { kind: "loading" },
+          );
           const context: AuthenticatedSessionContext = next;
           try {
             next = await encryptionSessionState(context);
@@ -1050,7 +1079,7 @@ export function ApplicationSession({
     [refresh],
   );
   if (state.kind === "loading") {
-    return <ApplicationLoadingSplash />;
+    return <ApplicationLoadingSplash label={state.label} />;
   }
   if (state.kind === "connection-error") {
     return <ConnectionErrorScreen {...state} onRetry={refresh} />;

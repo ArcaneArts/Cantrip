@@ -81,6 +81,11 @@ const workerReadyFile = path.join(
   `worker-ready-${randomUUID()}.json`,
 );
 
+const serverStateFile = path.join(
+  stateDirectory,
+  `server-startup-${randomUUID()}.json`,
+);
+
 function hardStopActiveChild() {
   if (activeChild?.pid) {
     forceKillSpawnedProcessGroup(activeChild.pid);
@@ -167,6 +172,8 @@ async function cleanup() {
     clearOwnedDevtopState(stateFile, state),
     rm(workerReadyFile, { force: true }),
     rm(`${workerReadyFile}.tmp`, { force: true }),
+    rm(serverStateFile, { force: true }),
+    rm(`${serverStateFile}.tmp`, { force: true }),
   ]);
 }
 
@@ -177,6 +184,7 @@ try {
     ),
   );
   process.env.CANTRIP_DEVTOP_WORKER_READY_FILE = workerReadyFile;
+  process.env.CANTRIP_DEVTOP_SERVER_STATE_FILE = serverStateFile;
   process.env.CANTRIP_CLI_BIN ??= cantripCliBinaryPath(repositoryRoot);
   // Tauri starts Vite while server and worker preparation proceeds. Its linked
   // workers use the executable that this launch passes through workerReadyFile.

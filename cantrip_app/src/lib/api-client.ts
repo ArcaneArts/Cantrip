@@ -40,6 +40,8 @@ export class CantripApiError extends Error {
 
 export interface ApiRequestBehavior {
   allowCsrfRecovery?: boolean;
+  /** The caller owns failure reporting for a series of startup attempts. */
+  logFailure?: boolean;
   /** Pins a request to one authenticated lifetime, including delayed errors.
    * Bound mutations are never automatically replayed for CSRF recovery.
    */
@@ -312,22 +314,23 @@ export async function requestResponse(
     ) {
       throw error;
     }
-    clientLogger.rateLimited(
-      `api:${method}:${route}:network`,
-      "error",
-      "Cantrip API request failed before a response",
-      {
-        durationMs: Math.round(performance.now() - startedAt),
-        ...operationalErrorMetadata(error),
-        event: "api.request.failed",
-        method,
-        operation: "request",
-        path: route,
-        reasonCode: "network-error",
-        status: "failed",
-        subsystem: "api",
-      },
-    );
+    if (behavior.logFailure !== false)
+      clientLogger.rateLimited(
+        `api:${method}:${route}:network`,
+        "error",
+        "Cantrip API request failed before a response",
+        {
+          durationMs: Math.round(performance.now() - startedAt),
+          ...operationalErrorMetadata(error),
+          event: "api.request.failed",
+          method,
+          operation: "request",
+          path: route,
+          reasonCode: "network-error",
+          status: "failed",
+          subsystem: "api",
+        },
+      );
     throw error;
   }
   assertRequestIdentity(expectedIdentity);
@@ -368,25 +371,26 @@ export async function requestResponse(
     const workerId = safeIdentifier(body?.workerId);
     const workerRequestId = safeIdentifier(body?.workerRequestId);
     const failureStage = safeFailureStage(body?.failureStage);
-    clientLogger.rateLimited(
-      `api:${method}:${route}:${response.status}`,
-      response.status >= 500 ? "error" : "warn",
-      "Cantrip API request returned an error",
-      {
-        durationMs: Math.round(performance.now() - startedAt),
-        event: "api.request.failed",
-        method,
-        operation: "request",
-        path: route,
-        reasonCode,
-        requestId,
-        ...(workerId ? { workerId } : {}),
-        ...(workerRequestId ? { workerRequestId } : {}),
-        ...(failureStage ? { failureStage } : {}),
-        statusCode: response.status,
-        subsystem: "api",
-      },
-    );
+    if (behavior.logFailure !== false)
+      clientLogger.rateLimited(
+        `api:${method}:${route}:${response.status}`,
+        response.status >= 500 ? "error" : "warn",
+        "Cantrip API request returned an error",
+        {
+          durationMs: Math.round(performance.now() - startedAt),
+          event: "api.request.failed",
+          method,
+          operation: "request",
+          path: route,
+          reasonCode,
+          requestId,
+          ...(workerId ? { workerId } : {}),
+          ...(workerRequestId ? { workerRequestId } : {}),
+          ...(failureStage ? { failureStage } : {}),
+          statusCode: response.status,
+          subsystem: "api",
+        },
+      );
     throw new CantripApiError(
       apiErrorMessage(body, response.status),
       response.status,
