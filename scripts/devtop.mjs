@@ -252,7 +252,9 @@ try {
   );
   process.env.CANTRIP_DEVTOP_WORKER_READY_FILE = workerReadyFile;
   process.env.CANTRIP_DEVTOP_SERVER_STATE_FILE = serverStateFile;
-  process.env.CANTRIP_CLI_BIN ??= cantripCliBinaryPath(repositoryRoot);
+  const reuseCli = Boolean(process.env.CANTRIP_CLI_BIN);
+  if (!reuseCli)
+    process.env.CANTRIP_CLI_BIN = cantripCliBinaryPath(repositoryRoot);
   // Tauri starts Vite while server and worker preparation proceeds. Its linked
   // workers use the executable that this launch passes through workerReadyFile.
   reportStartup("devtop.launch-services");
@@ -270,7 +272,7 @@ try {
     "--prefix-colors",
     "blue,magenta,green",
     `cross-env FORCE_COLOR=1 CANTRIP_DATA_DIR=${relativeStateDirectory} CANTRIP_SERVICE_LOG_DIR=${relativeStateDirectory}/logs/server pnpm server:dev`,
-    `cross-env FORCE_COLOR=1 CANTRIP_WORKER_DATA_DIR=${packageStateDirectory}/worker CANTRIP_SERVICE_LOG_DIR=${packageStateDirectory}/logs/worker CANTRIP_WORKER_DEVELOPMENT_BOOTSTRAP=true pnpm worker:dev --devtop`,
+    `cross-env FORCE_COLOR=1 CANTRIP_WORKER_DATA_DIR=${packageStateDirectory}/worker CANTRIP_SERVICE_LOG_DIR=${packageStateDirectory}/logs/worker CANTRIP_WORKER_DEVELOPMENT_BOOTSTRAP=true pnpm worker:dev --devtop${reuseCli ? " --reuse-cli" : ""}`,
     `cross-env CARGO_TARGET_DIR=${tauriTargetDirectory} CANTRIP_DEVELOPMENT_KEY_VAULT=1 VITE_CANTRIP_DISABLE_LEGACY_WEBCRYPTO=true VITE_CANTRIP_DEVTOP=true pnpm --filter @cantrip/app exec tauri dev --config ${tauriConfigPath}${desktopQaOptions}`,
   ]);
 } finally {
