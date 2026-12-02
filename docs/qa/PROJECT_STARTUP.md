@@ -30,7 +30,7 @@ Use `--scenario worktree-files` in Chromium to switch to a linked worktree while
 
 Use `--scenario large-worktree` in Chromium to put the changed files in the active checkout. The final sample makes another real change, observes its bounded App Live status summary, and reads every changed path through revision-bound pages of up to 250 files.
 
-Use `--scenario warm-resume --samples 1` in Chromium to close the app with an encrypted resume snapshot, add a chat message, and replace a root file. Hold the fresh reads on launch and verify that Cantrip shows the saved data until the new message and file arrive. Reopen after deleting the disposable project to check that its snapshot is discarded.
+Use `--scenario warm-resume --samples 1` in Chromium to close the app with an encrypted resume snapshot, add a chat message, and replace a root file. Hold the fresh reads on launch and verify that Cantrip shows the saved data until the new message and file arrive. Reopen after deleting the disposable project to check that its snapshot is discarded. Add `--warm-resume-directory-failures` to exhaust the normal directory retry budget with controlled HTTP 503s. The saved rows must stay visible and refresh when Retry gets a successful response.
 
 ## Time the full devtop command
 

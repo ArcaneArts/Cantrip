@@ -37,6 +37,7 @@ const { values } = parseArgs({
     "late-server-ms": { type: "string", default: "125000" },
     "late-server-unconfirmed": { type: "boolean", default: false },
     "late-server-port-conflict": { type: "boolean", default: false },
+    "warm-resume-directory-failures": { type: "boolean" },
     projects: { type: "string", default: "8" },
     worktrees: { type: "string", default: "0" },
     messages: { type: "string", default: "140" },
@@ -116,6 +117,12 @@ assert.ok(!testingWarmResume || samples === 1, "warm-resume uses --samples 1");
 const oldResumeFile = "resume-old-project.txt";
 const newResumeFile = "resume-new-project.txt";
 const newResumeMessage = "Saved while the project window was closed";
+const failResumeDirectory = values["warm-resume-directory-failures"];
+assert.ok(
+  !failResumeDirectory || testingWarmResume,
+  "Directory failure QA requires warm-resume",
+);
+let resumeDirectoryAttempts = 0;
 const workerLatencyMs = scenario === "slow-worker" ? 500 : 0;
 const startsOffline = scenario === "offline" || testingReconnect;
 const restartsServer =
@@ -872,6 +879,21 @@ async function measure(
       );
       record.encryptedResumeShown = true;
       warmRelease();
+      if (failResumeDirectory) {
+        const retry = page
+          .getByRole("region", { name: "Files", exact: true })
+          .getByRole("button", { name: "Retry", exact: true });
+        await retry.waitFor(readyTimeout);
+        assert.ok(
+          await page
+            .getByText(oldResumeFile, { exact: true })
+            .first()
+            .isVisible(),
+          "The verified cached file disappeared after transient worker errors",
+        );
+        record.cachedFileSurvived = true;
+        await retry.click();
+      }
       await Promise.all([
         page
           .getByText(newResumeFile, { exact: true })
@@ -1516,6 +1538,19 @@ try {
           pathname.endsWith("/directory")
         ) {
           await gate.promise;
+        }
+        if (
+          failResumeDirectory &&
+          pathname.endsWith("/directory") &&
+          resumeDirectoryAttempts < 4
+        ) {
+          resumeDirectoryAttempts++;
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Controlled worker reconnect" }),
+          });
+          return;
         }
         await route.continue();
       });

@@ -114,9 +114,21 @@ export function useExplorerDirectory({
     retry: false,
     staleTime: EXPLORER_DIRECTORY_STALE_TIME_MS,
   });
+  // React Query drops placeholder data once a refresh fails. A temporary
+  // transport failure does not invalidate a verified resume snapshot.
+  const cachedAfterFailure =
+    resumedDirectory &&
+    directory.error instanceof CantripApiError &&
+    [502, 503, 504].includes(directory.error.status)
+      ? resumedDirectory
+      : undefined;
+  const displayDirectory = directory.data ?? cachedAfterFailure;
+  const showingCachedDirectory =
+    Boolean(resumedDirectory && directory.isPlaceholderData) ||
+    Boolean(!directory.data && cachedAfterFailure);
   const entries = useMemo(
-    () => sortExplorerEntries(directory.data?.entries ?? []),
-    [directory.data?.entries],
+    () => sortExplorerEntries(displayDirectory?.entries ?? []),
+    [displayDirectory?.entries],
   );
   const commitByPath = useMemo<ReadonlyMap<string, ExplorerLastCommit | null>>(
     () =>
@@ -128,5 +140,5 @@ export function useExplorerDirectory({
       ),
     [commits.data?.entries],
   );
-  return { commitByPath, commits, directory, entries };
+  return { commitByPath, commits, directory, entries, showingCachedDirectory };
 }

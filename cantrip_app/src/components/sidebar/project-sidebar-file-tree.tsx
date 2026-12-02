@@ -835,7 +835,11 @@ export function ProjectSidebarFileTree({
     },
     [],
   );
-  const { directory, entries } = useExplorerDirectory({
+  const {
+    directory,
+    entries,
+    showingCachedDirectory: showingCachedFiles,
+  } = useExplorerDirectory({
     directoryTarget,
     resumedDirectory,
     enabled: Boolean(explorer) && visible && streamEncryption.ready,
@@ -869,8 +873,6 @@ export function ProjectSidebarFileTree({
     directoryTarget?.cantripOsRuntimeGeneration,
     onDirectoryObserved,
   ]);
-  const showingCachedFiles =
-    directory.isPlaceholderData && Boolean(resumedDirectory);
   useEffect(() => {
     if (visible && showingCachedFiles) performance.mark("cantrip.resume.files");
   }, [showingCachedFiles, visible]);
@@ -882,7 +884,10 @@ export function ProjectSidebarFileTree({
     error || streamEncryption.error || directoryFailed,
   );
   const fileTreeReady = Boolean(
-    explorer && streamEncryption.ready && directory.data,
+    explorer &&
+    streamEncryption.ready &&
+    directory.isSuccess &&
+    !directory.isPlaceholderData,
   );
   const retryCurrentFailure = useCallback(() => {
     if (error) {
@@ -1155,7 +1160,7 @@ export function ProjectSidebarFileTree({
           </div>
         ) : error ||
           (streamEncryption.error && !(showingCachedFiles && !workerOnline)) ||
-          (explorer && directory.isError && !directory.data) ? (
+          (directoryFailed && !showingCachedFiles) ? (
           <div className="space-y-2 px-2 py-3 text-center">
             <p className="text-[10px] leading-4 text-destructive">
               {error ??
@@ -1188,13 +1193,23 @@ export function ProjectSidebarFileTree({
           </div>
         ) : explorer ? (
           <>
-            {showingCachedFiles && !workerOnline ? (
-              <p
-                className="px-3 py-1 text-xs text-muted-foreground"
-                role="status"
-              >
-                Worker offline · Cached files
-              </p>
+            {showingCachedFiles && (!workerOnline || directoryFailed) ? (
+              <div className="flex items-center justify-between gap-2 px-3 py-1">
+                <p className="text-xs text-muted-foreground" role="status">
+                  {workerOnline
+                    ? "Cached files"
+                    : "Worker offline · Cached files"}
+                </p>
+                {workerOnline && directoryFailed ? (
+                  <Button
+                    onClick={retryCurrentFailure}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Retry
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             <SidebarFilesContextMenu
               createPending={createPending || renamePending || newFile.pending}
