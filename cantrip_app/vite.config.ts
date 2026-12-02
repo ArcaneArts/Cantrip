@@ -76,7 +76,9 @@ export default defineConfig({
     proxy: {
       "/api": {
         changeOrigin: true,
-        target: "http://127.0.0.1:4310",
+        target:
+          process.env.CANTRIP_DEVTOP_QA_SERVER_ORIGIN ??
+          "http://127.0.0.1:4310",
         ws: true,
       },
     },

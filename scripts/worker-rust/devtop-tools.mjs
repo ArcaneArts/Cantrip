@@ -35,7 +35,9 @@ export function prepareDevelopmentWorker({ signal, environment }) {
   // Codex can fail before the server build completes. Keep the original error
   // for publish(), and show it immediately in the development terminal.
   void codex.catch(reportFailure);
-  void runTool("cua:install:dev", true).catch(reportFailure);
+  if (!environment.CANTRIP_DEVTOP_QA_PORTS) {
+    void runTool("cua:install:dev", true).catch(reportFailure);
+  }
   const server = waitForDevelopmentServer(signal, { environment });
   void server.catch(() => {});
   let cli = environment.CARGO_TARGET_DIR

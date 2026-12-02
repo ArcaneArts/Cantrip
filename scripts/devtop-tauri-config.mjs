@@ -66,6 +66,29 @@ export function parseDevtopProfileArguments(
   );
 }
 
+export function devtopQaPorts(environment = process.env) {
+  const value = environment.CANTRIP_DEVTOP_QA_PORTS;
+  if (!value) return null;
+  const ports = value.split(",").map(Number);
+  if (
+    process.platform !== "darwin" ||
+    ports.length !== 2 ||
+    ports[0] === ports[1] ||
+    ports.some(
+      (port) =>
+        !Number.isInteger(port) ||
+        port < 1024 ||
+        port > 65535 ||
+        [1420, 4310].includes(port),
+    )
+  ) {
+    throw new Error(
+      "Devtop QA requires two distinct non-default macOS loopback ports.",
+    );
+  }
+  return { server: ports[0], app: ports[1] };
+}
+
 export function developmentProfileStateDirectory(repositoryRoot, profileName) {
   const validated = validateDevelopmentProfileName(profileName);
   return validated === DEFAULT_DEVELOPMENT_PROFILE

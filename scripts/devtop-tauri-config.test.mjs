@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   developmentProfileConfigPath,
   developmentProfileStateDirectory,
+  devtopQaPorts,
   ensureDevtopTauriConfig,
   parseDevtopProfileArguments,
 } from "./devtop-tauri-config.mjs";
@@ -240,4 +241,25 @@ test("default and named state paths preserve the existing default contract", () 
     developmentProfileStateDirectory("/repo", "clean-test"),
     path.join("/repo", ".cantrip", "dev-profiles", "clean-test"),
   );
+});
+
+test("isolated native QA avoids development ports", () => {
+  assert.equal(devtopQaPorts({}), null);
+  for (const ports of [
+    "4310,19000",
+    "19000,1420",
+    "19000,19000",
+    "19000,70000",
+  ]) {
+    assert.throws(
+      () => devtopQaPorts({ CANTRIP_DEVTOP_QA_PORTS: ports }),
+      /distinct non-default/,
+    );
+  }
+  if (process.platform === "darwin") {
+    assert.deepEqual(
+      devtopQaPorts({ CANTRIP_DEVTOP_QA_PORTS: "19000,19001" }),
+      { server: 19000, app: 19001 },
+    );
+  }
 });

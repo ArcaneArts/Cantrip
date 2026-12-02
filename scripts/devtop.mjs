@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +17,7 @@ import {
 } from "./devtop-processes.mjs";
 import {
   developmentProfileStateDirectory,
+  devtopQaPorts,
   ensureDevtopTauriConfig,
   parseDevtopProfileArguments,
 } from "./devtop-tauri-config.mjs";
@@ -46,6 +47,12 @@ const repositoryRoot = path.resolve(
 const repositoryCommonDirectory =
   resolveRepositoryCommonDirectory(repositoryRoot);
 const developmentProfile = parseDevtopProfileArguments();
+const qaPorts = devtopQaPorts();
+if (qaPorts && !developmentProfile.startsWith("qa-")) {
+  throw new Error(
+    "Use a disposable qa- profile for an isolated devtop launch.",
+  );
+}
 // Project the selected named profile into preparation and worker children.
 // Native helper installation must not accidentally use default for --profile.
 process.env.CANTRIP_DEV_PROFILE = developmentProfile;
@@ -62,16 +69,17 @@ const relativeStateDirectory =
     ? ".cantrip/dev"
     : `.cantrip/dev-profiles/${developmentProfile}`;
 const packageStateDirectory = `../${relativeStateDirectory}`;
-const tauriTargetDirectory = `../../${relativeStateDirectory}/tauri/target`;
+const tauriTargetDirectory =
+  qaPorts && process.env.CANTRIP_DEVTOP_QA_TAURI_TARGET
+    ? '"$CANTRIP_DEVTOP_QA_TAURI_TARGET"'
+    : `../../${relativeStateDirectory}/tauri/target`;
 const tauriConfigPath = `../${relativeStateDirectory}/tauri-dev.conf.json`;
 // All Cantrip worktrees contend for the same development ports and local
 // worker identity. Keep the owner record in shared Git metadata so a launch
 // from one worktree can stop the complete process tree started by another.
-const stateFile = path.join(
-  repositoryCommonDirectory,
-  "cantrip",
-  "devtop-process.json",
-);
+const stateFile = qaPorts
+  ? path.join(stateDirectory, "devtop-process.json")
+  : path.join(repositoryCommonDirectory, "cantrip", "devtop-process.json");
 
 let activeChild = null;
 let shuttingDown = false;
@@ -158,11 +166,70 @@ console.log(
   `Using Cantrip development profile ${developmentProfile} (${developmentIdentity.config.identifier}).`,
 );
 
-// A new devtop owns the fixed development ports. Remove the previous tree
-// immediately instead of requesting graceful shutdown and waiting for it.
+// Ordinary devtop owns the standard ports across worktrees. Isolated QA
+// touches only its own process record and lets the listeners bind normally.
 await forceKillRecordedDevtop(stateFile, repositoryCommonDirectory);
-forceKillLegacyDevtop(repositoryRoot);
-forceKillDevelopmentPortListeners(undefined, undefined, repositoryRoot);
+if (!qaPorts) {
+  forceKillLegacyDevtop(repositoryRoot);
+  forceKillDevelopmentPortListeners(undefined, undefined, repositoryRoot);
+} else {
+  const appOrigin = `http://127.0.0.1:${qaPorts.app}`;
+  const serverOrigin = `http://127.0.0.1:${qaPorts.server}`;
+  const base = JSON.parse(
+    await readFile(
+      path.join(repositoryRoot, "cantrip_app", "src-tauri", "tauri.conf.json"),
+      "utf8",
+    ),
+  );
+  const identifier = developmentIdentity.config.identifier.replace(
+    "art.cantrip.dev.h",
+    "art.cantrip.qa.workspace",
+  );
+  await writeFile(
+    developmentIdentity.launchConfigPath,
+    JSON.stringify({
+      ...developmentIdentity.config,
+      identifier,
+      build: { devUrl: appOrigin },
+      app: {
+        windows: base.app.windows.map((window) => ({
+          ...window,
+          focus: false,
+          visible: false,
+        })),
+      },
+    }),
+  );
+  Object.assign(process.env, {
+    CANTRIP_SERVER_HOST: "127.0.0.1",
+    CANTRIP_SERVER_PORT: String(qaPorts.server),
+    CANTRIP_SERVER_URL: serverOrigin,
+    CANTRIP_DEVTOP_QA_SERVER_ORIGIN: serverOrigin,
+    CANTRIP_DEVTOP_QA_APP_PORT: String(qaPorts.app),
+    CANTRIP_APP_ORIGINS: appOrigin,
+    CANTRIP_PUBLIC_ORIGIN: serverOrigin,
+    CANTRIP_AUTH_MODE: "none",
+    CANTRIP_DEPLOYMENT_MODE: "local",
+    CANTRIP_QA_BUNDLE_ID: identifier,
+    CANTRIP_QA_FIXTURE_DIR: stateDirectory,
+    CANTRIP_QA_BACKGROUND: "true",
+    CANTRIP_DESKTOP_DATA_DIR: path.join(stateDirectory, "desktop"),
+    CANTRIP_WORKER_ID: developmentProfile,
+    CANTRIP_WORKER_NAME: "Devtop QA",
+    CODEX_HOME: path.join(stateDirectory, "codex-home"),
+  });
+  for (const name of [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "CANTRIP_SERVER_INSTANCE_ID",
+    "CANTRIP_WORKER_CREDENTIAL",
+    "CANTRIP_WORKER_TOKEN",
+    "CANTRIP_WORKER_ENROLLMENT_CODE",
+    "CANTRIP_WORKER_REPLACES_ID",
+    "CANTRIP_WORKER_REPLACES_CREDENTIAL",
+  ])
+    delete process.env[name];
+}
 
 state = createDevtopState(repositoryRoot, repositoryCommonDirectory);
 await writeDevtopState(stateFile, state);
@@ -189,6 +256,9 @@ try {
   // Tauri starts Vite while server and worker preparation proceeds. Its linked
   // workers use the executable that this launch passes through workerReadyFile.
   reportStartup("devtop.launch-services");
+  const desktopQaOptions = qaPorts
+    ? " --no-watch --runner ../../scripts/qa/workspace-native-runner.mjs"
+    : "";
   process.exitCode = await runPnpm([
     "exec",
     "concurrently",
@@ -201,7 +271,7 @@ try {
     "blue,magenta,green",
     `cross-env FORCE_COLOR=1 CANTRIP_DATA_DIR=${relativeStateDirectory} CANTRIP_SERVICE_LOG_DIR=${relativeStateDirectory}/logs/server pnpm server:dev`,
     `cross-env FORCE_COLOR=1 CANTRIP_WORKER_DATA_DIR=${packageStateDirectory}/worker CANTRIP_SERVICE_LOG_DIR=${packageStateDirectory}/logs/worker CANTRIP_WORKER_DEVELOPMENT_BOOTSTRAP=true pnpm worker:dev --devtop`,
-    `cross-env CARGO_TARGET_DIR=${tauriTargetDirectory} CANTRIP_DEVELOPMENT_KEY_VAULT=1 VITE_CANTRIP_DISABLE_LEGACY_WEBCRYPTO=true VITE_CANTRIP_DEVTOP=true pnpm --filter @cantrip/app exec tauri dev --config ${tauriConfigPath}`,
+    `cross-env CARGO_TARGET_DIR=${tauriTargetDirectory} CANTRIP_DEVELOPMENT_KEY_VAULT=1 VITE_CANTRIP_DISABLE_LEGACY_WEBCRYPTO=true VITE_CANTRIP_DEVTOP=true pnpm --filter @cantrip/app exec tauri dev --config ${tauriConfigPath}${desktopQaOptions}`,
   ]);
 } finally {
   hardStopActiveChild();
