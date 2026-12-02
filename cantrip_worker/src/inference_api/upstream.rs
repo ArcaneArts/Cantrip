@@ -24,10 +24,22 @@ pub(super) struct Call {
     operation: Operation,
     model: String,
     stream: bool,
+    collect_stream: bool,
     show_usage: bool,
 }
 
 impl Call {
+    pub(super) fn chatgpt(mut self, token: &str, account: &str) -> Result<Self, Error> {
+        let mut workspace =
+            reqwest::header::HeaderValue::from_str(account).map_err(|_| Error::unavailable())?;
+        workspace.set_sensitive(true);
+        self.request = self
+            .request
+            .bearer_auth(token)
+            .header("ChatGPT-Account-ID", workspace);
+        Ok(self)
+    }
+
     pub(super) fn new(
         client: &reqwest::Client,
         route: &Value,
@@ -53,6 +65,18 @@ impl Call {
             }
         }
         body.insert("model".into(), json!(native));
+        // The subscription backend serves Responses over SSE. Adapt JSON clients
+        // by collecting the terminal response instead of changing their contract.
+        let collect_stream = family == "chatgpt" && !input.stream;
+        if family == "chatgpt" {
+            body.insert("stream".into(), json!(true));
+            if let Some(text) = body.get("input").and_then(Value::as_str) {
+                let items = json!([{"type":"message","role":"user","content":[
+                    {"type":"input_text","text":text}
+                ]}]);
+                body.insert("input".into(), items);
+            }
+        }
         let show_usage = body
             .get("stream_options")
             .and_then(|options| options["include_usage"].as_bool())
@@ -60,7 +84,8 @@ impl Call {
         if family == "openai" && input.operation == Operation::ChatCompletions && input.stream {
             body.insert("stream_options".into(), json!({"include_usage":true}));
         }
-        if input.operation == Operation::Responses && matches!(family, "openai" | "xai") {
+        if input.operation == Operation::Responses && matches!(family, "openai" | "xai" | "chatgpt")
+        {
             body.insert("store".into(), json!(false));
         }
 
@@ -69,7 +94,7 @@ impl Call {
             base.clone(),
             input.operation,
             &input.body,
-            input.stream,
+            input.stream || collect_stream,
             key,
         )?;
         let fallback = (input.operation == Operation::Responses
@@ -95,6 +120,7 @@ impl Call {
             operation: input.operation,
             model: input.model,
             stream: input.stream,
+            collect_stream,
             show_usage,
         })
     }
@@ -127,7 +153,7 @@ impl Call {
             if !response.status().is_success() {
                 return Err(upstream_error(response.status()));
             }
-            if self.stream
+            if (self.stream || self.collect_stream)
                 && !response
                     .headers()
                     .get("content-type")
@@ -147,6 +173,15 @@ impl Call {
             }
         };
 
+        if self.collect_stream {
+            let result = collect_response(response).await.map(|mut body| {
+                settle(&receipt, &body);
+                rewrite_model_id(&mut body, &self.model);
+                Head::Json(Bytes::from(body.to_string()))
+            });
+            let _ = started.send(result);
+            return Ok(());
+        }
         if !self.stream {
             let result = read_json(response, MAX_RESPONSE_BYTES)
                 .await
@@ -201,6 +236,38 @@ impl Call {
         }
         Ok(())
     }
+}
+
+async fn collect_response(response: reqwest::Response) -> Result<Value, Error> {
+    let mut events = Events {
+        response,
+        buffer: Vec::new(),
+        data: Vec::new(),
+    };
+    let mut items = Vec::new();
+    let mut item_bytes = 0_usize;
+    while let Some(data) = events.next().await? {
+        let mut event: Value = serde_json::from_slice(&data).map_err(|_| Error::upstream())?;
+        match event["type"].as_str() {
+            Some("response.output_item.done") if event["item"].is_object() => {
+                item_bytes = item_bytes.saturating_add(data.len());
+                if item_bytes > MAX_RESPONSE_BYTES {
+                    return Err(Error::upstream());
+                }
+                items.push(event["item"].take());
+            }
+            Some("response.completed" | "response.incomplete") if event["response"].is_object() => {
+                let mut response = event["response"].take();
+                if response["output"].as_array().is_none_or(Vec::is_empty) {
+                    response["output"] = json!(items);
+                }
+                return Ok(response);
+            }
+            Some("response.failed" | "error") => return Err(Error::upstream()),
+            _ => {}
+        }
+    }
+    Err(Error::upstream())
 }
 
 fn request(
@@ -450,6 +517,102 @@ mod tests {
         )
         .unwrap();
         (call, task)
+    }
+
+    #[tokio::test]
+    async fn chatgpt_responses_preserve_native_compaction_and_account_scope() {
+        let handler = Router::new().route(
+            "/v1/responses",
+            post(|headers: HeaderMap, Json(input): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer subscription-fixture");
+                assert_eq!(headers["chatgpt-account-id"], "workspace-fixture");
+                assert_eq!(input["model"], "sol");
+                assert_eq!(input["store"], false);
+                assert_eq!(input["stream"], true);
+                assert_eq!(input["input"][0]["encrypted_content"], "reasoning-fixture");
+                assert_eq!(input["input"][1]["type"], "compaction_trigger");
+                let events = [
+                    json!({"type":"response.output_item.done","item":{
+                        "type":"compaction","encrypted_content":"compaction-fixture"
+                    }}),
+                    json!({"type":"response.completed","response":{
+                        "model":"sol","usage":{"input_tokens":3,"output_tokens":2}
+                    }}),
+                ];
+                let data = events
+                    .iter()
+                    .map(|event| format!("data: {event}\n\n"))
+                    .collect::<String>();
+                ([("content-type", "text/event-stream")], data)
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = Url::parse(&format!("http://{}/v1", listener.local_addr().unwrap())).unwrap();
+        let provider = tokio::spawn(async move { axum::serve(listener, handler).await.unwrap() });
+        let mut request = InferenceRequest::parse(
+            Operation::Responses,
+            json!({
+                "model":"chatgpt:sol","stream":true,"input":[
+                    {"type":"reasoning","encrypted_content":"reasoning-fixture","summary":[]},
+                    {"type":"compaction_trigger"}
+                ]
+            }),
+        )
+        .unwrap();
+        let call = Call::new(
+            &reqwest::Client::new(),
+            &Value::Null,
+            InferenceRequest::parse(Operation::Responses, request.body.clone()).unwrap(),
+            base.clone(),
+            "sol",
+            "chatgpt",
+            None,
+        )
+        .unwrap()
+        .chatgpt("subscription-fixture", "workspace-fixture")
+        .unwrap();
+        let (send, head) = oneshot::channel();
+        let (items, mut output) = mpsc::channel(8);
+        let usage = Arc::new(Mutex::new(Receipt::default()));
+        call.relay(send, items, usage.clone()).await.unwrap();
+        assert!(matches!(head.await.unwrap().unwrap(), Head::Stream));
+        let compaction = output.recv().await.unwrap().unwrap();
+        assert!(
+            String::from_utf8_lossy(&compaction)
+                .contains("\"encrypted_content\":\"compaction-fixture\"")
+        );
+        let finished = output.recv().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&finished).contains("\"model\":\"chatgpt:sol\""));
+        assert_eq!(
+            usage.lock().unwrap().usage.as_ref().unwrap()["input_tokens"],
+            3
+        );
+        request.body["stream"] = json!(false);
+        let request = InferenceRequest::parse(Operation::Responses, request.body).unwrap();
+        let call = Call::new(
+            &reqwest::Client::new(),
+            &Value::Null,
+            request,
+            base,
+            "sol",
+            "chatgpt",
+            None,
+        )
+        .unwrap()
+        .chatgpt("subscription-fixture", "workspace-fixture")
+        .unwrap();
+        let (send, head) = oneshot::channel();
+        let (items, _) = mpsc::channel(8);
+        call.relay(send, items, Arc::new(Mutex::new(Receipt::default())))
+            .await
+            .unwrap();
+        let Head::Json(body) = head.await.unwrap().unwrap() else {
+            panic!("Expected JSON reply");
+        };
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["model"], "chatgpt:sol");
+        assert_eq!(body["output"][0]["encrypted_content"], "compaction-fixture");
+        provider.abort();
     }
 
     #[tokio::test]

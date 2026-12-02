@@ -8,6 +8,8 @@ use url::{Host, Url};
 
 mod endpoint;
 mod selection;
+mod subscriptions;
+pub(crate) use subscriptions::Subscription;
 
 #[derive(Clone)]
 pub(crate) struct Candidate {
@@ -22,6 +24,10 @@ pub(crate) struct Candidate {
 impl Candidate {
     pub(crate) fn provider_id(&self) -> &str {
         &self.provider_id
+    }
+
+    pub(crate) fn subscription_account(&self) -> Option<&str> {
+        self.runtime["provider"]["accountId"].as_str()
     }
 
     pub(crate) fn select_worker<'a>(
@@ -73,6 +79,7 @@ impl SettingsRepository {
     pub(crate) async fn inference_api_routes(&self, owner: &str) -> Result<Vec<Candidate>> {
         let rows = self.json_rows(
             "SELECT jsonb_build_object('route',to_jsonb(r),'provider',to_jsonb(p),'profile',to_jsonb(m),'catalog',to_jsonb(c),
+              'accountId',a.id,'boundWorker',a.bound_worker_id,
               'observedWorkers', ARRAY(
                  SELECT DISTINCT a.worker_id FROM provider_model_availability a
                  JOIN provider_models c ON c.id=a.provider_model_id AND c.provider_id=p.id
@@ -84,18 +91,42 @@ impl SettingsRepository {
              JOIN model_providers p ON p.id=r.provider_id AND p.owner_id=$1
              LEFT JOIN provider_models c ON c.provider_id=p.id
                AND (c.id=r.provider_model_id OR (r.provider_model_id IS NULL AND c.native_model_id=r.model_name))
+             LEFT JOIN inference_subscription_opt_ins consent ON consent.owner_id=p.owner_id AND consent.provider_kind=p.kind
+             LEFT JOIN model_provider_accounts a ON a.provider_id=p.id AND a.enabled AND consent.owner_id IS NOT NULL AND (
+                 (p.kind='chatgpt' AND a.credential_state='signed-in' AND a.protected_credential IS NOT NULL)
+                 OR (p.kind='claude-code' AND EXISTS (
+                     SELECT 1 FROM model_provider_account_workers b
+                     JOIN workers w ON w.id=b.worker_id AND w.owner_id=p.owner_id
+                     WHERE b.account_id=a.id AND b.worker_id=a.bound_worker_id AND b.auth_state='signed-in'
+                 ))
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM provider_model_availability denied
+                 WHERE denied.provider_model_id=c.id AND denied.provider_account_id=a.id
+                   AND denied.state='unavailable'
+             )
              WHERE m.owner_id=$1 AND m.operation='language' AND r.enabled
-             ORDER BY r.position, r.id",
+               AND (p.kind NOT IN ('chatgpt','claude-code') OR a.id IS NOT NULL)
+             ORDER BY r.position, r.id, a.position, a.id",
             &[&owner],
         ).await?;
 
         Ok(rows.into_iter().filter_map(|row| {
             let (route, provider, profile) = (&row["route"], &row["provider"], &row["profile"]);
             let native = route["model_name"].as_str()?;
-            let model = external_model(provider, native)?;
-            let url = Url::parse(provider["base_url"].as_str()?).ok()?;
+            let account = row["accountId"].as_str();
             let provider_id = provider["id"].as_str()?.to_owned();
             let kind = provider["kind"].as_str()?;
+            let (model, worker_scoped, observed_workers) = if account.is_some() {
+                let bound = row["boundWorker"].as_str().map(str::to_owned);
+                (Model::new(kind, native), bound.is_some(), bound.into_iter().collect())
+            } else {
+                let url = Url::parse(provider["base_url"].as_str()?).ok()?;
+                (
+                    external_model(provider, native)?,
+                    worker_scoped(kind, &url),
+                    serde_json::from_value(row["observedWorkers"].clone()).ok()?,
+                )
+            };
             let connection_revision = i32::try_from(provider["connection_revision"].as_i64()?).ok()?;
             let runtime = json!({
                 "routeId": route["id"],
@@ -106,6 +137,8 @@ impl SettingsRepository {
                 "provider": {
                     "id": provider["id"],
                     "kind": provider["kind"],
+                    "accountId": account,
+                    "boundWorkerId": row["boundWorker"],
                     "baseUrl": provider["base_url"],
                     "protectedApiKey": provider["protected_api_key"],
                     "maxConcurrentInference": provider["max_concurrent_inference"],
@@ -118,8 +151,8 @@ impl SettingsRepository {
                 runtime,
                 connection_revision,
                 provider_id,
-                worker_scoped: worker_scoped(kind, &url),
-                observed_workers: serde_json::from_value(row["observedWorkers"].clone()).ok()?,
+                worker_scoped,
+                observed_workers,
             })
         }).collect())
     }
@@ -132,7 +165,9 @@ fn catalog_model(model: Model, native: &str, metadata: &Value) -> CatalogModel {
         .as_str()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(native);
-    let protocols = if chat_completions_contract(&model.owned_by) {
+    let protocols = if matches!(model.owned_by.as_str(), "chatgpt" | "claude-code") {
+        vec![Operation::Responses]
+    } else if chat_completions_contract(&model.owned_by) {
         vec![Operation::ChatCompletions, Operation::Responses]
     } else {
         Vec::new()
@@ -145,8 +180,16 @@ fn catalog_model(model: Model, native: &str, metadata: &Value) -> CatalogModel {
     entry.max_output_tokens = metadata["max_output_tokens"]
         .as_u64()
         .filter(|tokens| *tokens > 0);
-    entry.supports_tools = metadata["supports_tools"].as_bool();
-    entry.supports_vision = metadata["supports_vision"].as_bool();
+    entry.supports_tools = if entry.model.owned_by == "claude-code" {
+        Some(true) // The worker adapter exposes caller-executed function tools.
+    } else {
+        metadata["supports_tools"].as_bool()
+    };
+    entry.supports_vision = if entry.model.owned_by == "claude-code" {
+        Some(false)
+    } else {
+        metadata["supports_vision"].as_bool()
+    };
     entry.supports_reasoning = metadata["supports_reasoning"].as_bool();
     entry
 }

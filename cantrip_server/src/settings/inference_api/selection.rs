@@ -168,7 +168,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_callers_share_the_persisted_account() -> Result<()> {
+    async fn persistent_inference_routes_share_accounts_and_enforce_subscription_consent()
+    -> Result<()> {
         use crate::database::Database;
         use cantrip_inference_api::Model;
         use std::sync::Arc;
@@ -230,6 +231,8 @@ mod tests {
                 .provider_id(),
             "second"
         );
+        // PGlite can only open once per process, even after closing.
+        super::super::subscriptions::verify_subscription_routes(&retained).await?;
         retained.database.close().await?;
         Ok(())
     }

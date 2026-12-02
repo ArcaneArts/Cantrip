@@ -18,6 +18,7 @@ import {
   loadInferenceEndpointKey,
   useServerInferenceEndpointStatus,
 } from "./server-inference-endpoint-settings";
+import { SubscriptionInferenceSettings } from "./subscription-inference-settings";
 
 import {
   externalToolConfig,
@@ -89,6 +90,7 @@ export function ExternalInferenceSetup() {
         : null,
   };
   const [desiredEndpoint, setDesiredEndpoint] = useState<Endpoint>("desktop");
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const endpoint = endpoints[desiredEndpoint]
     ? desiredEndpoint
     : (Object.keys(endpoints) as Endpoint[]).find((name) => endpoints[name]);
@@ -107,6 +109,13 @@ export function ExternalInferenceSetup() {
           client.
         </p>
       </div>
+      {identity ? (
+        <SubscriptionInferenceSettings
+          key={identity.incarnationId}
+          identity={identity}
+          onChanged={() => setCatalogRevision((revision) => revision + 1)}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={endpointSelect} className="text-xs font-medium">
           Endpoint
@@ -133,7 +142,7 @@ export function ExternalInferenceSetup() {
       </div>
       {endpoint && baseUrl ? (
         <EndpointSetup
-          key={`${identity?.incarnationId ?? "local"}:${identity?.generation ?? 0}:${endpoint}:${baseUrl}`}
+          key={`${identity?.incarnationId ?? "local"}:${identity?.generation ?? 0}:${endpoint}:${baseUrl}:${catalogRevision}`}
           identity={identity}
           endpoint={endpoint}
           baseUrl={baseUrl}
@@ -425,6 +434,14 @@ function EndpointSetup({
           model_catalog_json file. Switch back to your previous provider from
           the same settings.
         </p>
+        {catalog?.models.some(({ id }) => id.startsWith("chatgpt:")) ? (
+          <p className="text-muted-foreground">
+            For OpenAI compaction, use a separate Cantrip ChatGPT provider with
+            catalog URL{" "}
+            <code className="break-all">{codexCatalogUrl}?chatgpt=true</code>{" "}
+            and provider capability <code>remote_compaction = "v2"</code>.
+          </p>
+        ) : null}
       </details>
       <details className="space-y-2 rounded-md border p-3 text-xs">
         <summary className="cursor-pointer font-medium">

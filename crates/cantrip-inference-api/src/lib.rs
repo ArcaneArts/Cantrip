@@ -5,7 +5,7 @@ mod health;
 mod listener;
 mod model;
 
-pub use codex::{CODEX_CATALOG_PATH, codex_catalog};
+pub use codex::{CODEX_CATALOG_PATH, CodexCatalogQuery, codex_catalog};
 pub use health::{AccountHealth, LimitKind, RateLimit, Receipt};
 pub use listener::{
     CLIENT_PORT, WORKER_ENDPOINT_FILE, WORKER_PORT, WorkerEndpoint, bind_loopback, serve_loopback,
@@ -14,7 +14,7 @@ pub use model::{Catalog, CatalogModel, Model, chat_completions_contract, provide
 
 use axum::{
     Json, Router, body,
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -204,6 +204,16 @@ impl Error {
                 "provider_authentication_failed",
                 "The model endpoint rejected its configured credentials.",
             ),
+            "subscription_account_unavailable" => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "subscription_account_unavailable",
+                "This conversation’s ChatGPT account is unavailable. Restore the original account or start a new conversation.",
+            ),
+            "provider_timed_out" => Self::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                "provider_timed_out",
+                "The subscription provider timed out.",
+            ),
             _ => Self::upstream(),
         }
     }
@@ -264,8 +274,11 @@ async fn catalog<B: Backend>(State(backend): State<B>) -> Result<Response, Error
         .into_response())
 }
 
-async fn codex_models<B: Backend>(State(backend): State<B>) -> Result<Response, Error> {
-    let models = codex_catalog(&backend.catalog().await?);
+async fn codex_models<B: Backend>(
+    State(backend): State<B>,
+    Query(query): Query<CodexCatalogQuery>,
+) -> Result<Response, Error> {
+    let models = codex_catalog(&backend.catalog().await?, query);
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(models)).into_response())
 }
 

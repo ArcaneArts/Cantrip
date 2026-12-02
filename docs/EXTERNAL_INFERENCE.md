@@ -18,6 +18,23 @@ machine as the listener. Use the server HTTPS URL and its key from a different
 machine. If the port has changed, copy the new base URL and update the tool.
 Use **Refresh models** after adding or removing models in Cantrip.
 
+## Subscription models
+
+In **Connect external tools**, enable **Include models from ChatGPT
+subscriptions** or **Include models from Claude subscriptions** and confirm the
+provider terms notice. These settings apply to the selected Cantrip server,
+including its models offered by local endpoints and its optional HTTPS
+endpoint. Anyone with access to an enabled endpoint can use its model
+allowance. Turn either setting off to revoke access for new external requests.
+
+ChatGPT uses a signed-in Cantrip account with portable credentials. Claude
+uses the signed-in Claude Code profile on its connected worker. Both expose
+the Responses API to external clients. Select the qualified model ID shown
+in the catalog after refreshing. Claude Code tools run in the external client
+when that client receives a function call.
+
+[OpenAI Terms of Use](https://openai.com/policies/terms-of-use/) · [Anthropic Consumer Terms of Service](https://www.anthropic.com/legal/consumer-terms)
+
 ## Headless setup
 
 Test the current listener for the worker profile, including a fallback port,
@@ -87,10 +104,25 @@ switching providers so it can be restored from the same settings.
 
 Codex uses the gateway's HTTP Responses route. When a documented Chat
 Completions provider explicitly lacks Responses, Cantrip can translate text,
-images where supported, and client function-tool history, including named tool namespaces. The gateway uses
-local Codex compaction and caller-executed tools. The native catalog shows
+images where supported, and client function-tool history, including named tool
+namespaces. The general Cantrip profile uses local Codex compaction and
+caller-executed tools. The native catalog shows
 models where Cantrip has protocol information and identifies any missing
 function-tool metadata.
+
+For native OpenAI compaction on an opted-in ChatGPT subscription, use a
+separate Cantrip ChatGPT provider. It uses the same base URL, the catalog URL
+with `?chatgpt=true`, and provider capability `remote_compaction = "v2"`.
+Export the full provider and profile configuration with:
+
+```sh
+cantrip inference codex --chatgpt --worker-data-dir /path/to/worker-profile
+```
+
+Codex sends a native compaction request on that profile. When it supplies a
+conversation cache key, Cantrip keeps the selected ChatGPT account for that
+conversation and passes encrypted history items through. Restore that account
+or start a new conversation if it becomes unavailable.
 
 [Codex model provider and catalog setup](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway)
 

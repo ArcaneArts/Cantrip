@@ -1,14 +1,24 @@
 //! The Codex model picker has its own model catalog wire format.
 use crate::{Catalog, CatalogModel, Operation};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const CODEX_CATALOG_PATH: &str = "/v1/cantrip/codex-models";
 
-pub fn codex_catalog(catalog: &Catalog) -> Value {
+#[derive(Default, Deserialize)]
+pub struct CodexCatalogQuery {
+    #[serde(default)]
+    pub chatgpt: bool,
+}
+
+pub fn codex_catalog(catalog: &Catalog, query: CodexCatalogQuery) -> Value {
     let models = catalog
         .models
         .iter()
-        .filter(|entry| entry.protocols.contains(&Operation::Responses))
+        .filter(|entry| {
+            entry.protocols.contains(&Operation::Responses)
+                && (!query.chatgpt || entry.model.owned_by == "chatgpt")
+        })
         .enumerate()
         .map(|(priority, entry)| model_info(entry, priority))
         .collect::<Vec<_>>();
@@ -68,7 +78,10 @@ mod tests {
         native.protocols = vec![Operation::Responses];
 
         let unknown = Model::new("compatible", "fixture").into();
-        let catalog = codex_catalog(&Catalog::new(vec![unknown, native]));
+        let catalog = codex_catalog(
+            &Catalog::new(vec![unknown, native]),
+            CodexCatalogQuery::default(),
+        );
         let models = catalog["models"].as_array().unwrap();
         assert_eq!(models.len(), 1);
         assert_eq!(models[0]["slug"], "openai:fixture@7ae9cc452caf79ab");
