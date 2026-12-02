@@ -13,6 +13,7 @@ const { values } = parseArgs({
     watch: { type: "boolean" },
     binary: { type: "string" },
     devtop: { type: "boolean" },
+    "reuse-cli": { type: "boolean" },
   },
 });
 const environment = values.watch ? developmentWorkerEnvironment() : process.env;
@@ -27,6 +28,7 @@ const initialBuild = values.devtop
   ? (await import("./devtop-tools.mjs")).prepareDevelopmentWorker({
       signal: controller.signal,
       environment,
+      reuseCli: values["reuse-cli"],
     })
   : null;
 let publishedInitialBuild = false;

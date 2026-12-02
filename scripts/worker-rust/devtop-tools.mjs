@@ -4,7 +4,7 @@ import { repositoryRoot } from "../build-rust-executable.mjs";
 import { pnpmCommand } from "../pnpm-command.mjs";
 import { waitForDevelopmentServer } from "../wait-for-server.mjs";
 
-export function prepareDevelopmentWorker({ signal, environment }) {
+export function prepareDevelopmentWorker({ signal, environment, reuseCli }) {
   const readyFile = environment.CANTRIP_DEVTOP_WORKER_READY_FILE;
   const startedAt = performance.now();
 
@@ -40,9 +40,10 @@ export function prepareDevelopmentWorker({ signal, environment }) {
   }
   const server = waitForDevelopmentServer(signal, { environment });
   void server.catch(() => {});
-  let cli = environment.CARGO_TARGET_DIR
-    ? undefined
-    : runTool("cli:build").catch(reportFailure);
+  let cli =
+    !reuseCli && !environment.CARGO_TARGET_DIR
+      ? runTool("cli:build").catch(reportFailure)
+      : undefined;
 
   function reportFailure(error) {
     if (!signal.aborted) console.error(error);
@@ -51,7 +52,7 @@ export function prepareDevelopmentWorker({ signal, environment }) {
   return {
     server,
     async publish(binary) {
-      cli ??= runTool("cli:build").catch(reportFailure);
+      if (!reuseCli) cli ??= runTool("cli:build").catch(reportFailure);
       await Promise.all([cli, codex]);
       if (signal.aborted || !readyFile) return;
       const temporary = `${readyFile}.tmp`;
