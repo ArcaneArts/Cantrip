@@ -77,8 +77,17 @@ export async function startEditorRecoveryFixture({
   serverEnvironment = {},
   clientPlugins = [],
   developmentFrontend = false,
+  developmentServerLauncher = false,
   observeTraffic,
 } = {}) {
+  if (
+    developmentServerLauncher &&
+    (!serverExecutable || !developmentFrontend)
+  ) {
+    throw new Error(
+      "The development server fixture needs a Rust server binary and Vite development mode.",
+    );
+  }
   const runId = randomUUID();
   const directory = path.join(root, ".qa", `editor-${runId}`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -206,9 +215,20 @@ export async function startEditorRecoveryFixture({
         },
       );
       upstream.on("error", (error) => {
-        if (!response.headersSent)
+        if (!response.headersSent) {
+          const body = JSON.stringify({ error: error.message });
+          if (observeTraffic)
+            observeTraffic({
+              requestedAt,
+              method: request.method,
+              path: request.url.split("?")[0],
+              status: 502,
+              bytes: Buffer.byteLength(body),
+              durationMs: performance.now() - requestedAt,
+            });
           response.writeHead(502, { "content-type": "application/json" });
-        response.end(JSON.stringify({ error: error.message }));
+          response.end(body);
+        } else response.destroy(error);
       });
       response.on("close", () => upstream.destroy());
       request.pipe(upstream);
@@ -335,6 +355,13 @@ export async function startEditorRecoveryFixture({
       root: path.join(root, "cantrip_app"),
       cacheDir: path.join(directory, "vite-cache"),
       configFile: path.join(root, "cantrip_app/vite.config.ts"),
+      ...(developmentServerLauncher
+        ? {
+            define: {
+              "import.meta.env.VITE_CANTRIP_DEVTOP": JSON.stringify("true"),
+            },
+          }
+        : {}),
       plugins: [
         ...clientPlugins,
         ...(projectAlerts
@@ -478,22 +505,33 @@ export async function startEditorRecoveryFixture({
           : cuaBinary
             ? { ...childEnvironment, CANTRIP_CUA_BIN: cuaBinary }
             : childEnvironment;
+      const useDevelopmentLauncher =
+        name === "server" && developmentServerLauncher;
       const child = spawn(
-        nativeExecutable ? path.resolve(nativeExecutable) : process.execPath,
-        nativeExecutable
-          ? []
-          : [
-              "--import",
-              "tsx",
-              name === "server"
-                ? path.join(
-                    root,
-                    projectAlerts
-                      ? "scripts/qa/project-alerts-server.mts"
-                      : "scripts/qa/editor-recovery-server.mts",
-                  )
-                : "src/index.ts",
-            ],
+        nativeExecutable && !useDevelopmentLauncher
+          ? path.resolve(nativeExecutable)
+          : process.execPath,
+        useDevelopmentLauncher
+          ? [
+              path.join(root, "scripts/server-rust/dev.mjs"),
+              "--watch",
+              "--binary",
+              path.resolve(nativeExecutable),
+            ]
+          : nativeExecutable
+            ? []
+            : [
+                "--import",
+                "tsx",
+                name === "server"
+                  ? path.join(
+                      root,
+                      projectAlerts
+                        ? "scripts/qa/project-alerts-server.mts"
+                        : "scripts/qa/editor-recovery-server.mts",
+                    )
+                  : "src/index.ts",
+              ],
         {
           cwd: path.join(root, `cantrip_${name}`),
           env: environment,
@@ -512,7 +550,11 @@ export async function startEditorRecoveryFixture({
       event("process.start", {
         name,
         pid: child.pid,
-        runtime: nativeExecutable ? "rust" : "node-reference",
+        runtime: useDevelopmentLauncher
+          ? "rust-development-launcher"
+          : nativeExecutable
+            ? "rust"
+            : "node-reference",
       });
       return child;
     };
@@ -570,7 +612,11 @@ export async function startEditorRecoveryFixture({
           const response = await fetch(`${proxyOrigin}/api/bootstrap`, {
             signal: AbortSignal.timeout(2_000),
           });
-          if (response.ok) return await response.json();
+          if (response.ok) {
+            const bootstrap = await response.json();
+            event("server.bootstrap-ready");
+            return bootstrap;
+          }
           lastError = new Error(`Bootstrap returned ${response.status}`);
         } catch (error) {
           lastError = error;
@@ -619,6 +665,8 @@ export async function startEditorRecoveryFixture({
           await stop(input.process);
           launch(input.process);
           if (input.process === "server") await waitForServer();
+        } else if (input.type === "stop-server") {
+          await stop("server");
         } else if (input.type === "stop-worker") {
           await stop("worker");
         } else if (input.type === "carrier") {

@@ -33,6 +33,7 @@ const { values } = parseArgs({
     output: { type: "string" },
     samples: { type: "string", default: "20" },
     "interval-ms": { type: "string", default: "4500" },
+    "late-server-ms": { type: "string", default: "125000" },
     projects: { type: "string", default: "8" },
     worktrees: { type: "string", default: "0" },
     messages: { type: "string", default: "140" },
@@ -57,10 +58,13 @@ const messageCount = integer("messages", 1);
 const changeCount = integer("changes", 0);
 const consoleCount = integer("consoles", 0);
 const { scenario } = values;
+const lateServerMs =
+  scenario === "late-server" ? integer("late-server-ms", 1) : null;
 assert.ok(
   [
     "running",
     "restarted",
+    "late-server",
     "restarted-delayed",
     "cold-cache",
     "slow-unrelated",
@@ -113,7 +117,8 @@ try {
   fixture = await startEditorRecoveryFixture({
     repositoryProject: true,
     nativeLoopbackOrigin: Boolean(native),
-    developmentFrontend: Boolean(values["vite-dev"]),
+    developmentFrontend: Boolean(values["vite-dev"]) || lateServerMs !== null,
+    developmentServerLauncher: lateServerMs !== null,
     serverExecutable: values.server,
     workerExecutable: values.worker,
     serverEnvironment: {
@@ -144,8 +149,12 @@ const environment = {
   logicalCpus: cpus().length,
   memoryBytes: totalmem(),
   runtime: "headless Chromium",
-  frontend: values["vite-dev"] ? "Vite development" : "built assets",
+  frontend:
+    values["vite-dev"] || lateServerMs !== null
+      ? "Vite development"
+      : "built assets",
   scenario,
+  lateServerMs,
   samples,
   intervalMs,
   projectCount,
@@ -183,6 +192,7 @@ const summary = () => {
     "freshMessagesMs",
     "serverRestartMs",
     "restartAndUsableMs",
+    "serverReadyMs",
     "firstFileMs",
     "firstChatMs",
     "composerMs",
@@ -229,7 +239,12 @@ async function save() {
 }
 
 function captureTraffic(record, start) {
-  const loadEnded = start + (record.usableMs ?? performance.now() - start);
+  const loadEnded =
+    record.usableMs !== undefined
+      ? start + record.usableMs
+      : record.automaticWaitEndedMs !== undefined
+        ? start + record.automaticWaitEndedMs
+        : performance.now();
   const traffic = observations.filter(
     ({ requestedAt }) => requestedAt >= start && requestedAt <= loadEnded,
   );
@@ -638,7 +653,7 @@ async function measure(
         event.request().method() === "GET" &&
         new URL(event.url()).pathname ===
           `/api/chats/${seeded.chatId}/messages`,
-      readyTimeout,
+      { timeout: readyTimeout.timeout + (lateServerMs ?? 0) },
     )
     .then(async (response) => {
       await response.body();
@@ -648,9 +663,32 @@ async function measure(
       record.freshError = error.message.split("\n")[0];
     });
   try {
+    const earlyBootstrap =
+      lateServerMs === null
+        ? null
+        : page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === "/api/bootstrap" &&
+              response.status() === 502,
+            readyTimeout,
+          );
     if (warmRelease)
       await page.goto(fixture.origin, { waitUntil: "commit", ...readyTimeout });
-    else await page.reload({ waitUntil: "commit", ...readyTimeout });
+    else
+      await Promise.all([
+        page.reload({ waitUntil: "commit", ...readyTimeout }),
+        earlyBootstrap,
+      ]);
+    if (earlyBootstrap) {
+      clock("firstBootstrapMs");
+      await delay(lateServerMs);
+      const unavailable = page.getByText("Server unavailable", { exact: true });
+      record.unavailableBeforeRelease = await unavailable.isVisible();
+      clock("releaseServerMs");
+      await fixture.inject({ type: "restart", process: "server" });
+      clock("serverReadyMs");
+      record.unavailableAtServerReady = await unavailable.isVisible();
+    }
     const transcript = page.getByText(latestMessage, { exact: true });
     const transcriptReady = transcript
       .waitFor(readyTimeout)
@@ -1189,9 +1227,28 @@ async function measure(
     }
   } catch (error) {
     record.error = error.message;
+    if (lateServerMs !== null) clock("automaticWaitEndedMs");
     await page
       .screenshot({ path: output + ".png", timeout: 3_000 })
       .catch(() => {});
+    if (lateServerMs !== null && record.serverReadyMs !== undefined) {
+      const retry = button(page, "Try again");
+      if (await retry.isVisible()) {
+        const retryStarted = performance.now();
+        try {
+          await retry.click();
+          await page
+            .getByText(latestMessage, { exact: true })
+            .waitFor(readyTimeout);
+          await composer(page).waitFor(readyTimeout);
+          record.manualRecoveryMs = Math.round(
+            performance.now() - retryStarted,
+          );
+        } catch (cause) {
+          record.manualRecoveryError = cause.message;
+        }
+      }
+    }
   } finally {
     warmRelease?.();
     page.off("request", observeRequest);
@@ -1355,6 +1412,7 @@ try {
       const restartStarted = performance.now();
       if (restartsServer)
         await fixture.inject({ type: "restart", process: "server" });
+      if (lateServerMs !== null) await fixture.inject({ type: "stop-server" });
       await measure(
         page,
         seeded,
