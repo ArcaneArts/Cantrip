@@ -1078,7 +1078,7 @@ async function initializeNativeProfile(input: {
   service: ClientEncryptionService;
   storage: DurableClientEncryptionStorage;
 }): Promise<{
-  binding: InstallationAccountBinding;
+  binding: InstallationAccountBinding | null;
   result: AccountEncryptionProfileInitializeResult;
 }> {
   const accountPassword =
@@ -1142,12 +1142,7 @@ async function initializeNativeProfile(input: {
           device: input.device,
           masterKeyRevision: result.profile.activeMasterKeyRevision,
         });
-        if (!authorization) {
-          throw new ClientEncryptionError(
-            "locked",
-            "Anonymous encryption was initialized elsewhere and requires its existing device key or recovery artifact.",
-          );
-        }
+        if (!authorization) return { binding: null, result };
         await input.service.unlockWithKeyProvider({
           device: input.device,
           grant: authorization.grant,
@@ -1447,6 +1442,13 @@ export async function prepareDurableClientEncryption(
         keyAlias: coordinates.keyAlias,
         principalId: provisioned.principalId,
       });
+      if (!initialized.binding) {
+        startup.emit({
+          masterKeyRevision: initialized.result.profile.activeMasterKeyRevision,
+          type: "profile-initialized-elsewhere",
+        });
+        return recoveryAccess("anonymous-binding-missing");
+      }
       if (provisioned.replaced) {
         const completedReplacement = await completedDeviceKeyReplacement({
           catalog: input.storage.catalog,
