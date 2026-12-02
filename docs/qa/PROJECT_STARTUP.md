@@ -30,6 +30,20 @@ Use `--scenario large-worktree` in Chromium to put the changed files in the acti
 
 Use `--scenario warm-resume --samples 1` in Chromium to close the app with an encrypted resume snapshot, add a chat message, and replace a root file. Hold the fresh reads on launch and verify that Cantrip shows the saved data until the new message and file arrive. Reopen after deleting the disposable project to check that its snapshot is discarded.
 
+## Time the full devtop command
+
+Run the macOS launcher probe with disposable ports and a hidden desktop.
+
+```sh
+node scripts/qa/devtop-startup.mjs \
+  --server-target "$CANTRIP_BENCH_SERVER_TARGET" \
+  --desktop-target "$CANTRIP_BENCH_DESKTOP_TARGET" \
+  --codex "$CANTRIP_BENCH_CODEX" --cli "$CANTRIP_BENCH_CLI" \
+  --output /tmp/cantrip-devtop-startup.json
+```
+
+Pass isolated Cargo target directories. The probe uses the real Cargo build and inserts a controlled 125-second wait before the server build. The report separates that wait from Cargo and records the native process, server listener, native session, and worker connection. Chromium observes the loading bolt and automatic bootstrap on the same dev frontend. Add `--hold-ms 0 --reuse-profile /tmp/cantrip-devtop-startup.json` and choose a new output path to time an unchanged relaunch with the same disposable profile, ports, and artifacts. Do not reuse a fixture report from an active run.
+
 ## Read the report
 
 - `usableMs` ends when the selected project, saved transcript, draft input, and real sidebar rows have been exercised. Files and Chats use separate sidebar tabs. The harness switches between them as part of the measurement.

@@ -154,7 +154,7 @@ function runCommand(command, args) {
   });
 }
 
-function processStartMarker(pid, platform = process.platform) {
+export function processStartMarker(pid, platform = process.platform) {
   try {
     if (platform === "win32") {
       return runCommand("powershell.exe", [
