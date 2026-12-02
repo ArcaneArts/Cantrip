@@ -116,6 +116,10 @@ export type ClientEncryptionStartupEvent =
         type: "profile-initialized";
       })
   | (StartupEventWithGeneration & {
+      masterKeyRevision: number;
+      type: "profile-initialized-elsewhere";
+    })
+  | (StartupEventWithGeneration & {
       status: "available" | "corrupt" | "missing" | "unsupported";
       type: "legacy-device-loaded";
     })
@@ -331,6 +335,16 @@ export function transitionClientEncryptionStartup(
       }
       if (event.type === "profile-initialized") {
         return finishWithBinding(state, event, event);
+      }
+      if (
+        event.type === "profile-initialized-elsewhere" &&
+        state.authMode === "none"
+      ) {
+        return advance(state, "recovery-required", {
+          deviceKeyAvailable: true,
+          recoveryReason: "anonymous-binding-missing",
+          serverMasterKeyRevision: event.masterKeyRevision,
+        });
       }
       break;
     case "locating-device-key":

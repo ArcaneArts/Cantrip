@@ -669,6 +669,55 @@ describe("durable native account encryption", () => {
     };
   }
 
+  it("offers recovery when another installation initializes the anonymous profile first", async () => {
+    const api = new MemoryAccountEncryptionApi("unused");
+    const first = new ClientEncryptionService(null);
+    await expect(
+      prepareClientEncryption({
+        api,
+        authMode: "none",
+        durableStorage: durableStorage(),
+        identity,
+        service: first,
+      }),
+    ).resolves.toMatchObject({ status: "recovery-artifact-required" });
+
+    // The second installation had already read the profile before the winner
+    // committed. The real initialize operation still returns the existing one.
+    vi.spyOn(api, "getProfile").mockResolvedValueOnce({
+      profile: null,
+      status: "uninitialized",
+    });
+    const second = new ClientEncryptionService(null);
+    const storage = durableStorage();
+    const onStartupState = vi.fn();
+    await expect(
+      prepareClientEncryption({
+        api,
+        authMode: "none",
+        durableStorage: storage,
+        identity,
+        onStartupState,
+        service: second,
+      }),
+    ).resolves.toMatchObject({
+      reason: "anonymous-binding-missing",
+      status: "recovery-required",
+    });
+    expect(onStartupState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        phase: "recovery-required",
+        serverMasterKeyRevision: 1,
+      }),
+    );
+    expect(first.getSnapshot().status).toBe("ready");
+    expect(second.getSnapshot().status).toBe("locked");
+    expect(api.principals.size).toBe(1);
+    await expect(
+      storage.catalog.getAccountBinding(identity.serverId, identity.ownerId),
+    ).resolves.toBeNull();
+  });
+
   it("uses the stable development vault without blocking on recovery acknowledgement", async () => {
     const api = new MemoryAccountEncryptionApi("unused");
     const catalog = new MemoryInstallationCatalog();
