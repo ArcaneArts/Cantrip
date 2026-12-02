@@ -97,7 +97,8 @@ export function noticeRetryLabel(
     return `Retry started${attemptLabel}`;
   }
   if (activity.willRetry === true) return "Codex is reconnecting.";
-  if (activity.willRetry === false) return "Codex will not retry.";
+  if (activity.willRetry === false)
+    return "Automatic retries ended for this turn.";
   return null;
 }
 

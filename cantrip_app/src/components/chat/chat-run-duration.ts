@@ -28,24 +28,27 @@ export function resolveRunningAgentStartedAtMs(
       ? suspension.active
       : null;
   if (active) {
-    for (const message of messages) {
-      for (const content of message.content) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]!;
+      for (let item = message.content.length - 1; item >= 0; item -= 1) {
+        const content = message.content[item];
         if (
-          content.type !== "activity" ||
+          content?.type !== "activity" ||
           content.activity.type !== "turnSummary"
         )
           continue;
         const summary = content.activity;
         if (
-          summary.status === "running" &&
           summary.correlation?.threadId === active.threadId &&
           summary.correlation.turnId === active.turnId
-        )
+        ) {
+          if (summary.status !== "running") return null;
           return (
             epochMilliseconds(summary.startedAtMs) ??
             epochMilliseconds(summary.startedAt) ??
             timestampMilliseconds(message.createdAt)
           );
+        }
       }
     }
     const original = messages.find(
@@ -84,11 +87,13 @@ export function resolveRunningAgentStartedAtMs(
       const content = message.content[contentIndex];
       if (
         content?.type !== "activity" ||
-        content.activity.type !== "turnSummary" ||
-        content.activity.status !== "running"
+        content.activity.type !== "turnSummary"
       ) {
         continue;
       }
+      // A goal continuation can start without a new user prompt. A completed
+      // turn ends the search for its successor's start time.
+      if (content.activity.status !== "running") return null;
       return (
         epochMilliseconds(content.activity.startedAtMs) ??
         epochMilliseconds(content.activity.startedAt) ??

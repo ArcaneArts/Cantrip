@@ -124,6 +124,51 @@ describe("running agent duration", () => {
     ).toBe(startedAtMs);
   });
 
+  it("waits for a new start when a goal continues without another user prompt", () => {
+    const startedAt = Date.parse("2026-08-23T12:00:00.000Z");
+    const previousTurn = message("assistant", "2026-08-23T12:00:05.000Z", [
+      {
+        type: "activity",
+        activity: {
+          type: "turnSummary",
+          id: "previous",
+          status: "failed",
+          durationMs: 5_000,
+          startedAt: null,
+          startedAtMs: startedAt,
+          completedAt: null,
+        },
+      },
+    ]);
+    const rows = [
+      message("user", "2026-08-23T12:00:00.000Z", []),
+      previousTurn,
+    ];
+    expect(
+      resolveRunningAgentStartedAtMs(rows, "2026-08-23T18:10:00.000Z"),
+    ).toBeNull();
+    const resumedAt = "2026-08-23T18:10:01.000Z";
+    rows.push(
+      message("assistant", resumedAt, [
+        {
+          type: "activity",
+          activity: {
+            type: "turnSummary",
+            id: "resumed",
+            status: "running",
+            durationMs: null,
+            startedAt: null,
+            startedAtMs: Date.parse(resumedAt),
+            completedAt: null,
+          },
+        },
+      ]),
+    );
+    expect(
+      resolveRunningAgentStartedAtMs(rows, "2026-08-23T18:10:02.000Z"),
+    ).toBe(Date.parse(resumedAt));
+  });
+
   it("falls back to the latest turn anchor while activity is starting", () => {
     expect(
       resolveRunningAgentStartedAtMs(

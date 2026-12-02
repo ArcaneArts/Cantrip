@@ -621,6 +621,8 @@ export function ExplorerView({
       fileAccess?.cacheKey ?? explorer.id,
       selectedPath,
       streamEncryption.bindingKey,
+      explorer.projectId,
+      explorer.worktreeId,
     ],
   });
   const saveFile = useMutation({
@@ -1001,6 +1003,8 @@ export function ExplorerView({
           fileAccess?.cacheKey ?? explorer.id,
           path,
           bindingKey,
+          explorer.projectId,
+          explorer.worktreeId,
         ],
         refetchType: "none",
       });
@@ -1017,6 +1021,8 @@ export function ExplorerView({
             fileAccess?.cacheKey ?? explorer.id,
             path,
             bindingKey,
+            explorer.projectId,
+            explorer.worktreeId,
           ],
         });
       } catch (error) {
@@ -1158,6 +1164,8 @@ export function ExplorerView({
             fileAccess?.cacheKey ?? explorer.id,
             savedFile.path,
             bindingKey,
+            explorer.projectId,
+            explorer.worktreeId,
           ],
           savedFile,
         );

@@ -718,6 +718,7 @@ function provisionalMessageSequence(continuitySequence: number): number {
 
 function directObservationQueryKeys(
   envelope: WorkerObservationEnvelope,
+  queryClient: QueryClient,
 ): QueryKey[] {
   if (envelope.payload.topic === "chat-progress") return [];
   const notification = envelope.payload.notification;
@@ -730,10 +731,39 @@ function directObservationQueryKeys(
         notification.projectId && notification.worktreeId
           ? [notification.projectId, notification.worktreeId]
           : projectScope;
+      const files = notification.changes?.length
+        ? queryClient.getQueryCache().findAll({ queryKey: ["explorer-file"] })
+        : null;
+      const changedPaths =
+        notification.changes?.map(({ path }) => path.replaceAll("\\", "/")) ??
+        [];
       return [
         ["explorer-directory", ...worktreeScope],
         ["explorer-directory-commits", ...worktreeScope],
-        ["explorer-file"],
+        ...(files
+          ? files
+              .filter(({ queryKey: [, , path, , projectId, worktreeId] }) => {
+                if (
+                  notification.projectId &&
+                  typeof projectId === "string" &&
+                  projectId !== notification.projectId
+                )
+                  return false;
+                if (
+                  notification.worktreeId &&
+                  typeof worktreeId === "string" &&
+                  worktreeId !== notification.worktreeId
+                )
+                  return false;
+                if (typeof path !== "string") return true;
+                const file = path.replaceAll("\\", "/");
+                return changedPaths.some(
+                  (changed) =>
+                    file === changed || file.startsWith(`${changed}/`),
+                );
+              })
+              .map(({ queryKey }) => queryKey)
+          : [["explorer-file"]]),
         ["project-repository-stats", ...projectScope],
       ];
     }
@@ -855,7 +885,7 @@ export class AppLiveQueryBridge {
         notification: envelope.payload.notification,
       });
     }
-    const queryKeys = directObservationQueryKeys(envelope);
+    const queryKeys = directObservationQueryKeys(envelope, this.#queryClient);
     this.#rememberWorkerObservationKeys(workerId, queryKeys);
     this.#enqueueInvalidations(queryKeys, true);
   }

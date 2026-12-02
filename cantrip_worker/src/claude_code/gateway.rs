@@ -131,6 +131,18 @@ impl Gateway {
         account: JsString,
         verify: VerifyOwner,
     ) -> Result<Self> {
+        Self::start_with_response_time(data, owner, server, account, verify, MANAGED_RESPONSE_TIME)
+            .await
+    }
+
+    async fn start_with_response_time(
+        data: &Path,
+        owner: JsString,
+        server: JsString,
+        account: JsString,
+        verify: VerifyOwner,
+        response_time: Duration,
+    ) -> Result<Self> {
         verify()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let path = format!("/{}/v1/responses", uuid::Uuid::new_v4().simple());
@@ -146,6 +158,7 @@ impl Gateway {
             account: WireValue::String(account),
             verify,
             manager: Manager::new(data),
+            response_time,
             turns: Mutex::default(),
         });
         let (stop, stopped) = watch::channel(false);
@@ -195,6 +208,7 @@ struct Service {
     account: WireValue,
     verify: VerifyOwner,
     manager: Manager,
+    response_time: Duration,
     turns: Mutex<HashMap<String, Continuation>>,
 }
 
@@ -381,33 +395,29 @@ impl Service {
                 );
             }
             let turn = pending.lease.as_ref().unwrap();
-            let deadline = Instant::now() + MANAGED_RESPONSE_TIME;
-            let attempt = || {
-                infer(
-                    turn,
-                    &input,
-                    deadline.saturating_duration_since(Instant::now()),
-                    &signal,
-                )
-            };
-            let reply = match attempt().await {
-                Err(error)
-                    if error
-                        .downcast_ref::<Failure>()
-                        .is_some_and(|failure| failure.can_retry_decision())
-                        && deadline.saturating_duration_since(Instant::now())
-                            > Duration::from_secs(1) =>
-                {
-                    // No decision was returned to Codex, so none of its tool
-                    // calls can have executed as a result of this request.
+            let deadline = Instant::now() + self.response_time;
+            let reply = match infer(turn, &input, self.response_time, &signal).await {
+                Ok(reply) => reply,
+                Err(error) => {
+                    let retry_time = match error.downcast_ref::<Failure>() {
+                        // A timed-out subprocess returned no tool decision. Retry once
+                        // with a fresh bounded window, preserving the native turn.
+                        Some(Failure::Timeout) => self.response_time,
+                        Some(failure) if failure.can_retry_decision() => {
+                            deadline.saturating_duration_since(Instant::now())
+                        }
+                        _ => return Err(error),
+                    };
+                    if retry_time <= Duration::from_secs(1) {
+                        return Err(error);
+                    }
                     tokio::select! {
                         reason = signal.cancelled() => return Err(reason.into()),
                         _ = tokio::time::sleep(Duration::from_millis(250)) => {}
                     }
                     (self.verify)()?;
-                    attempt().await?
+                    infer(turn, &input, retry_time, &signal).await?
                 }
-                result => result?,
             };
             (self.verify)()?;
             signal.check()?;
@@ -661,6 +671,65 @@ echo '{"type":"result","subtype":"success","is_error":false,"structured_output":
                 })
                 .count(),
             1
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retries_one_timed_out_managed_decision_and_reports_exhaustion() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let manager = Manager::new(data.path());
+        install_fixture(
+            &manager,
+            r#"#!/bin/sh
+prompt=$(/bin/cat)
+printf 'attempt\n' >> "$PWD/fixture-attempts"
+if [ ! -f "$PWD/fixture-attempted" ] || [ "${prompt#*always-hang}" != "$prompt" ]; then
+  : > "$PWD/fixture-attempted"
+  /bin/sleep 8
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"type":"message","text":"Resumed."}}'
+"#,
+        )?;
+        let owner = JsString::from("owner");
+        let server = JsString::from("server");
+        let account = uuid::Uuid::new_v4();
+        let command = manager
+            .installation()
+            .await?
+            .account_command(Profile::bound(&owner, &server, account))?;
+        let profile = command.as_std().get_current_dir().unwrap();
+        let gateway = Gateway::start_with_response_time(
+            data.path(),
+            owner,
+            server,
+            account.to_string().into(),
+            Arc::new(|| Ok(())),
+            Duration::from_millis(1_500),
+        )
+        .await?;
+        let client = reqwest::Client::new();
+        let request = |id: &str, prompt: &str| {
+            client
+                .post(format!("{}/responses", gateway.url))
+                .header("content-type", "application/json")
+                .header("x-codex-turn-metadata", json!({"turn_id":id}).to_string())
+                .body(json!({"model":"opus","input":prompt}).to_string())
+        };
+        let response = request("resumed", "Continue the goal.").send().await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.text().await?.contains("Resumed."));
+        let response = request("exhausted", "always-hang").send().await?;
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response.text().await?)?["error"]["code"],
+            "claude-code-timeout"
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("fixture-attempts"))?
+                .lines()
+                .count(),
+            4
         );
         Ok(())
     }

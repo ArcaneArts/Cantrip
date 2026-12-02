@@ -35,7 +35,8 @@ pub fn activity_path(filename: &JsString) -> Option<JsString> {
     }
     Some(JsString::new(units))
 }
-pub fn bounded_changes(changes: impl IntoIterator<Item = Value>) -> Vec<Value> {
+// A broad refresh is required when the observation cannot carry every path.
+fn bounded_changes(changes: impl IntoIterator<Item = Value>) -> Option<Vec<Value>> {
     let mut result = Vec::new();
     let mut seen = IndexSet::new();
     let mut bytes = 2;
@@ -48,25 +49,31 @@ pub fn bounded_changes(changes: impl IntoIterator<Item = Value>) -> Vec<Value> {
         }
         let size = change.stringify().len() + 1;
         if result.len() >= MAX_CHANGES || bytes + size > MAX_BYTES {
-            break;
+            return None;
         }
         seen.insert(path.clone());
         result.push(change);
         bytes += size;
     }
-    result
+    Some(result)
 }
-pub fn commit_changes(output: &str) -> Vec<Value> {
+fn commit_changes(output: &str) -> Option<Vec<Value>> {
     let tokens: Vec<_> = output.split('\0').collect();
     bounded_changes(tokens.chunks_exact(2).filter_map(|pair| {
         if pair[0].is_empty() || activity_path(&pair[1].into()).is_none_or(|p|p.is_empty()) {return None;}
         Some(json!({"path":pair[1],"kind":match pair[0] {"A"=>"added","D"=>"deleted",_=>"modified"}}))
     }))
 }
+#[derive(Default)]
+struct PendingChanges {
+    paths: IndexSet<JsString>,
+    overflowed: bool,
+}
+
 pub struct Activity {
     root: PathBuf,
     known: Queue<IndexSet<JsString>>,
-    pending: Mutex<IndexSet<JsString>>,
+    pending: Mutex<PendingChanges>,
     head: Mutex<Option<Value>>,
 }
 impl Activity {
@@ -109,22 +116,24 @@ impl Activity {
         }
     }
     pub fn record(&self, filename: &JsString) {
+        let Some(path) = activity_path(filename).filter(|path| !path.is_empty()) else {
+            return;
+        };
         let mut pending = self.pending.lock().unwrap();
-        if pending.len() < MAX_CHANGES
-            && let Some(path) = activity_path(filename)
-            && !path.is_empty()
-        {
-            pending.insert(path);
+        if pending.paths.len() < MAX_CHANGES {
+            pending.paths.insert(path);
+        } else if !pending.paths.contains(&path) {
+            pending.overflowed = true;
         }
     }
-    pub async fn flush(&self) -> Vec<Value> {
+    pub async fn flush(&self) -> Option<Vec<Value>> {
         // Snapshot before waiting for previous filesystem work, matching the
         // source queue's batch ownership during concurrent saves.
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());
         let mut known = self.known.lock().await;
         let mut changes = Vec::new();
         let mut directories = IndexSet::new();
-        for file in pending {
+        for file in pending.paths {
             // Node path.join concatenates a leading slash in a later segment;
             // PathBuf::join would replace the root for inputs such as .//file.
             let mut filename = self.root.as_os_str().to_os_string();
@@ -153,6 +162,9 @@ impl Activity {
                 Err(_) => {}
             }
         }
+        if pending.overflowed {
+            return None;
+        }
         bounded_changes(
             changes
                 .iter()
@@ -171,10 +183,10 @@ impl Activity {
                 .cloned(),
         )
     }
-    pub async fn observe_head(&self, head: &Value, scope: &Scope) -> Vec<Value> {
+    pub async fn observe_head(&self, head: &Value, scope: &Scope) -> Option<Vec<Value>> {
         let previous = self.head.lock().unwrap().replace(head.clone());
         let Some(previous) = previous.filter(|previous| previous != head && !head.is_null()) else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let head = head.as_str().unwrap();
         let args = if let Some(previous) = previous.as_str() {
@@ -201,5 +213,27 @@ impl Activity {
             ]
         };
         commit_changes(&raw(&self.root, &args, scope).await.unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_path_batches_report_a_broad_refresh() {
+        let changes = |count| {
+            (0..count).map(|index| json!({"path":format!("file-{index}"),"kind":"modified"}))
+        };
+        assert_eq!(
+            bounded_changes(changes(MAX_CHANGES)).unwrap().len(),
+            MAX_CHANGES
+        );
+        assert!(bounded_changes(changes(MAX_CHANGES + 1)).is_none());
+
+        let long_paths = (0..64).map(
+            |index| json!({"path":format!("{index}-{}", "a".repeat(8_000)),"kind":"modified"}),
+        );
+        assert!(bounded_changes(long_paths).is_none());
     }
 }

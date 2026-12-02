@@ -119,6 +119,23 @@ describe("Goal automation pause", () => {
     expect(markup).not.toContain("Running");
   });
 
+  it("shows Resuming while a failed goal is being resumed", () => {
+    const markup = renderToStaticMarkup(
+      <GoalPanel
+        goal={{ ...goal, timeUsedSeconds: 1144 }}
+        executionFailed
+        resumePending
+        pending
+        onClear={vi.fn()}
+        onUpdate={vi.fn()}
+      />,
+    );
+    expect(markup).toContain("Resuming");
+    expect(markup).toContain("19m 4s goal time");
+    expect(markup).not.toContain("Failed");
+    expect(markup).not.toContain("Running");
+  });
+
   it("shows Resume instead of a misleading Running badge when chat automation is paused", () => {
     const markup = renderToStaticMarkup(
       <GoalPanel

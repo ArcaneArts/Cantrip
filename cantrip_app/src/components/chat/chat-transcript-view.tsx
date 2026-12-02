@@ -738,6 +738,12 @@ export function ChatTranscriptView({
                 waitingForInference={Boolean(inferenceQueue.data)}
                 automationPaused={chat.automationPaused}
                 executionFailed={chat.status === "failed"}
+                resumePending={
+                  (updateGoal.isPending &&
+                    updateGoal.variables?.status === "active") ||
+                  (setAutomationPaused.isPending &&
+                    setAutomationPaused.variables === false)
+                }
                 error={
                   updateGoal.isError
                     ? errorText(updateGoal.error)

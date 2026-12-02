@@ -132,7 +132,7 @@ import { providerCatalogQueryOptions } from "@/components/settings/use-provider-
 import { useChatGptAvailableResetCredits } from "@/components/settings/use-provider-reset-credits";
 import { errorMessage as errorText } from "@/lib/error-message";
 import { clientLogger, operationalErrorMetadata } from "@/lib/client-log-relay";
-import { useAppLiveStatus } from "@/lib/app-live-react";
+import { useAppLiveScope, useAppLiveStatus } from "@/lib/app-live-react";
 import {
   chatResourceRefreshIntervalMs,
   chatTranscriptNeedsFastRefresh,
@@ -282,6 +282,7 @@ function useChatTranscriptController({
   }
   const initialComposerDraft = initialComposerDraftRef.current;
   const liveStatus = useAppLiveStatus();
+  useAppLiveScope({ kind: "chat", chatId: chat.id });
   const workers = useQuery({
     queryFn: getWorkers,
     queryKey: ["workers"],
@@ -881,24 +882,49 @@ function useChatTranscriptController({
     retry: 3,
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const consoleSyncQueryKey = ["chat-sync", chat.id];
   useQuery({
     enabled: shouldSyncChatWithExternalConsole(
       capabilities.context,
       syncEnabled && !transferLocked && !chatWorkerOffline,
     ),
     queryFn: async () => {
+      const previous =
+        queryClient.getQueryData<Awaited<ReturnType<typeof syncChat>>>(
+          consoleSyncQueryKey,
+        );
       const result = await syncChat(chat.id);
       if (result.turns.length > 0 || result.statusSource === "native-thread") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["messages", chat.id] }),
-          queryClient.invalidateQueries({
-            queryKey: projectChatQueryKey,
-          }),
-        ]);
+        const statusChanged =
+          previous?.status !== result.status ||
+          previous.threadId !== result.threadId;
+        const transcriptKey = chatMessagePagesQueryKey(chat.id);
+        const lastTranscriptRead =
+          queryClient.getQueryState(transcriptKey)?.dataUpdatedAt ?? 0;
+        // Durable history can commit independently of the native status read.
+        // Keep a catch-up read for missed publications without restarting reads
+        // already launched by App Live.
+        if (
+          statusChanged ||
+          result.turns.length > 0 ||
+          !chatResourcesLive ||
+          Date.now() - lastTranscriptRead >= 10_000
+        ) {
+          void queryClient.invalidateQueries(
+            { queryKey: transcriptKey, exact: true },
+            { cancelRefetch: false },
+          );
+        }
+        if (statusChanged) {
+          void queryClient.invalidateQueries(
+            { queryKey: projectChatQueryKey },
+            { cancelRefetch: false },
+          );
+        }
       }
       return result;
     },
-    queryKey: ["chat-sync", chat.id],
+    queryKey: consoleSyncQueryKey,
     // A live socket can remain healthy while a turn's lifecycle publication
     // was lost. Observe the actual runtime even when there are no new messages.
     // Retry actual observation failures at a slower cadence. Sending a message
