@@ -1,3 +1,5 @@
+import { useAlertDestinationReveal } from "@/lib/alert-navigation";
+import { ChatTranscriptView } from "./chat-transcript-view";
 import { appLiveFallbackIntervalMs } from "@/lib/app-live-client";
 import { noteConversationUsage } from "@/lib/conversation-usage";
 import {
@@ -186,7 +188,7 @@ import {
 } from "@/lib/api";
 import { watchDesktopWindowFocus } from "@/lib/desktop-popout";
 
-export function useChatTranscriptController({
+function useChatTranscriptController({
   capabilities,
   chat,
   desktopRuntime = false,
@@ -2313,3 +2315,15 @@ export type ChatTranscriptProps = Parameters<
 export type ChatTranscriptController = ReturnType<
   typeof useChatTranscriptController
 >;
+
+// Keep the component with its hook so Fast Refresh can compare both signatures.
+export function ChatTranscript(props: ChatTranscriptProps) {
+  const root = useRef<HTMLDivElement>(null);
+  useAlertDestinationReveal(props.chat.projectId, props.chat.id, root);
+  const controller = useChatTranscriptController(props);
+  return (
+    <div ref={root} className="contents" inert={controller.transferLocked}>
+      <ChatTranscriptView controller={controller} />
+    </div>
+  );
+}

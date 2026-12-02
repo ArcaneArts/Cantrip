@@ -69,7 +69,7 @@ import {
 import { chatAttachmentContentUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { nativeSuspensionView } from "./native-suspension-view";
-import type { ChatTranscriptController } from "@/components/chat/use-chat-transcript-controller";
+import type { ChatTranscriptController } from "@/components/chat/chat-transcript-controller";
 
 const composerTextLayout =
   "whitespace-pre-wrap break-words px-2 py-2 text-sm leading-5";
