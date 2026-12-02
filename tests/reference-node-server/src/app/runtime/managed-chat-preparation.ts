@@ -282,8 +282,15 @@ export function createManagedChatPreparation(deps: Dependencies) {
       workerId: string,
       recoveries: ReadonlyMap<string, Promise<void>> = new Map(),
     ) {
-      for (const chatId of await jobs.forWorker(ownerId, workerId))
-        start(ownerId, chatId, true, recoveries.get(chatId));
+      for (const chatId of await jobs.forWorker(ownerId, workerId)) {
+        const recovery = recoveries.get(chatId);
+        const receipt = await jobs.get(ownerId, chatId);
+        if (
+          recovery ||
+          (receipt && ["pending", "thread", "console"].includes(receipt.phase))
+        )
+          start(ownerId, chatId, true, recovery);
+      }
     },
     async settle(ownerId: string, chatId: string) {
       await active.get(key(ownerId, chatId))?.finished;

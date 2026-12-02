@@ -163,7 +163,16 @@ async function runPreparation(repository, input) {
       await preparation.settle(input.owner, input.chat);
     }
     if (input.reconnect) {
-      await preparation.workerConnected(input.owner, input.worker);
+      if (input.reconnectPending) {
+        await repository.managedChatPreparations.request(
+          input.owner,
+          input.chat,
+          input.worker,
+        );
+      }
+      const recoveries = new Map();
+      if (input.reconnectActive) recoveries.set(input.chat, Promise.resolve());
+      await preparation.workerConnected(input.owner, input.worker, recoveries);
       await preparation.settle(input.owner, input.chat);
     }
     const state = await repository.managedChatPreparations.get(

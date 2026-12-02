@@ -265,8 +265,20 @@ try {
   );
   const scenarios = [
     {
-      name: "worker reconnect keeps durable console identity",
+      name: "worker reconnect leaves an idle console settled",
       reconnect: true,
+      phase: "ready",
+    },
+    {
+      name: "worker reconnect resumes a pending preparation",
+      reconnect: true,
+      reconnectPending: true,
+      phase: "ready",
+    },
+    {
+      name: "worker reconnect resumes a tracked native handoff",
+      reconnect: true,
+      reconnectActive: true,
       phase: "ready",
     },
     {
@@ -372,12 +384,8 @@ try {
       }
       if (scenario.reconnect) {
         assert.equal(
-          new Set(
-            v.calls
-              .filter((c) => c.command.type === "terminal.open")
-              .map((c) => c.command.terminalId),
-          ).size,
-          1,
+          v.calls.filter((c) => c.command.type === "terminal.open").length,
+          scenario.reconnectPending || scenario.reconnectActive ? 2 : 1,
         );
       }
     }

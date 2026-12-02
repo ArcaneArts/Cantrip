@@ -14,15 +14,14 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use futures::{
-    FutureExt, StreamExt,
+    FutureExt,
     future::{BoxFuture, Shared},
-    stream,
 };
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use tokio::sync::{Notify, Semaphore, oneshot};
+use tokio::sync::{Notify, oneshot};
 
 pub type Recovery = Shared<BoxFuture<'static, Result<(), Arc<anyhow::Error>>>>;
 pub type Request = Arc<
@@ -59,7 +58,6 @@ pub struct Service {
     pub(super) logger: Logger,
     pub(super) state: Mutex<State>,
     pub(super) changed: Notify,
-    reconnect_console_slots: Semaphore,
 }
 fn shared(receiver: oneshot::Receiver<Result<(), Arc<anyhow::Error>>>) -> Recovery {
     async move {
@@ -137,7 +135,6 @@ impl Service {
             logger: logging::server_logger(),
             state: Mutex::new(State::default()),
             changed: Notify::new(),
-            reconnect_console_slots: Semaphore::new(2),
         })
     }
     pub(super) fn publish_preparation(&self, owner: &str, chat: &str) {
@@ -264,31 +261,20 @@ impl Service {
         recoveries: &HashMap<String, Recovery>,
         is_current: impl Fn() -> bool,
     ) -> Result<()> {
-        let mut idle = Vec::new();
-        for (chat, pending) in self.repository.for_worker(owner, worker).await? {
+        // A completed preparation can keep its terminal identity. Attaching
+        // the console opens its PTY on demand, even after a worker restart.
+        let recovery_chats = recoveries.keys().cloned().collect::<Vec<_>>();
+        for chat in self
+            .repository
+            .for_worker(owner, worker, Some(&recovery_chats))
+            .await?
+        {
             if !is_current() {
                 return Ok(());
             }
             let recovery = recoveries.get(&chat).cloned();
-            if pending || recovery.is_some() {
-                self.start(owner, &chat, true, recovery)?;
-            } else {
-                idle.push(chat);
-            }
+            self.start(owner, &chat, true, recovery)?;
         }
-        let is_current = &is_current;
-        stream::iter(idle)
-            .for_each_concurrent(2, |chat| async move {
-                let Ok(_slot) = self.reconnect_console_slots.acquire().await else {
-                    return;
-                };
-                if is_current()
-                    && let Ok(job) = self.start(owner, &chat, false, None)
-                {
-                    let _ = job.finished.clone().await;
-                }
-            })
-            .await;
         Ok(())
     }
     pub async fn settle(&self, owner: &str, chat: &str) -> Result<()> {
