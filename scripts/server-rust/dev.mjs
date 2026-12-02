@@ -110,23 +110,25 @@ async function prepare(binary) {
     );
 }
 
-async function start() {
+async function start(binary) {
   restarting = true;
-  await stop();
-  const binary = values.binary
-    ? path.resolve(values.binary)
-    : await buildRustServer({ signal: controller.signal });
-  if (stopping) return;
-  await prepare(binary);
-  if (stopping) return;
-  const server = launch(binary, ["--shutdown-on-stdin-close"]);
-  restarting = false;
-  void server.completion
-    .then(({ code, signal }) => {
-      if (active === server && !stopping && !restarting && !values.watch)
-        process.exitCode = code ?? (signal ? 1 : 0);
-    })
-    .catch(fail);
+  try {
+    // Profile upgrades and serving use the same database. Release the old
+    // process only after Cargo has produced the replacement executable.
+    await stop();
+    if (stopping) return;
+    await prepare(binary);
+    if (stopping) return;
+    const server = launch(binary, ["--shutdown-on-stdin-close"]);
+    void server.completion
+      .then(({ code, signal }) => {
+        if (active === server && !stopping && !restarting && !values.watch)
+          process.exitCode = code ?? (signal ? 1 : 0);
+      })
+      .catch(fail);
+  } finally {
+    restarting = false;
+  }
 }
 
 function fail(error) {
@@ -141,12 +143,17 @@ async function rebuild() {
   if (building || stopping) return;
   building = true;
   try {
-    do {
+    while (dirty && !stopping) {
       dirty = false;
-      await start();
-    } while (dirty && !stopping);
-  } catch (error) {
-    fail(error);
+      try {
+        const binary = values.binary
+          ? path.resolve(values.binary)
+          : await buildRustServer({ signal: controller.signal });
+        if (!dirty && !stopping) await start(binary);
+      } catch (error) {
+        fail(error);
+      }
+    }
   } finally {
     building = false;
   }
@@ -178,6 +185,10 @@ if (!stopping && values.watch) {
         (_event, filename) => {
           if (selected && !selected.has(filename)) return;
           clearTimeout(timer);
+          if (building) {
+            dirty = true;
+            return;
+          }
           timer = setTimeout(() => void rebuild(), 150);
         },
       ),
