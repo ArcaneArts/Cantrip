@@ -241,10 +241,17 @@ async fn cycle(
     ));
 
     let (stop, stop_rx) = watch::channel(false);
+    let provider_access = crate::provider_access::Access::new(
+        configuration.clone(),
+        encryption.clone(),
+        client.clone(),
+    );
     let inference_gateway = crate::inference_api::Gateway::new(
         configuration.clone(),
         encryption.clone(),
         codex.clone(),
+        provider_access.clone(),
+        claude_code.clone(),
     )?;
     let inference_commands = Arc::new(crate::inference_api::commands::Commands::new(
         inference_gateway.clone(),
@@ -363,11 +370,6 @@ async fn cycle(
         auth_observations.clone(),
         environment,
     )?;
-    let provider_access = crate::provider_access::Access::new(
-        configuration.clone(),
-        encryption.clone(),
-        client.clone(),
-    );
     grok_auth.install_proxy(provider_access.clone(), encryption.clone())?;
     let grok_catalog = crate::grok::catalog::Catalog::new(
         grok_auth.clone(),

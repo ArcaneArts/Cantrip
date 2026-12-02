@@ -1,7 +1,7 @@
 //! Per-Codex-runtime Responses listener. The capability and account stay on the worker.
 use super::{
     Manager,
-    inference::{Failure, Prompt, Turn},
+    inference::{Failure, Prompt, Reply, Turn},
     responses::{DECISION_SCHEMA, INSTRUCTIONS, Input},
 };
 use crate::metadata::{Abort, Signal};
@@ -32,6 +32,61 @@ const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 const RESPONSE_TIME: Duration = Duration::from_secs(150);
 const CONTINUATION_LIFETIME: Duration = Duration::from_secs(30 * 60);
 const TURN_LIMIT: usize = 128;
+
+pub(crate) struct InferenceReply {
+    pub body: String,
+    pub usage: Option<Value>,
+}
+
+impl Manager {
+    pub(crate) async fn external_responses(
+        &self,
+        owner: &JsString,
+        server: &JsString,
+        account: &WireValue,
+        public_model: &str,
+        request: &Value,
+        signal: &Signal,
+    ) -> Result<InferenceReply> {
+        if !request["context_management"].is_null() {
+            return Err(
+                cantrip_inference_api::Error::from_code("unsupported_inference_operation").into(),
+            );
+        }
+        let input = Input::parse(request).map_err(|_| {
+            cantrip_inference_api::Error::from_code("unsupported_inference_operation")
+        })?;
+        let turn = self.turn(owner, server, account, signal).await?;
+        let mut output = input.reply(infer(&turn, &input, RESPONSE_TIME, signal).await?)?;
+        output.response["model"] = json!(public_model);
+        let usage = output
+            .response
+            .get("usage")
+            .filter(|usage| usage.is_object())
+            .cloned();
+        let body = if input.stream {
+            output.events()
+        } else {
+            output.response.to_string()
+        };
+        Ok(InferenceReply { body, usage })
+    }
+}
+
+async fn infer(turn: &Turn, input: &Input, timeout: Duration, signal: &Signal) -> Result<Reply> {
+    turn.infer(
+        Prompt {
+            model: &input.model,
+            instructions: INSTRUCTIONS,
+            text: &input.prompt,
+        },
+        input.effort,
+        Some(DECISION_SCHEMA),
+        timeout,
+        signal,
+    )
+    .await
+}
 
 pub(crate) struct Gateway {
     pub url: String,
@@ -325,14 +380,9 @@ impl Service {
             let turn = pending.lease.as_ref().unwrap();
             let deadline = Instant::now() + RESPONSE_TIME;
             let attempt = || {
-                turn.infer(
-                    Prompt {
-                        model: &input.model,
-                        instructions: INSTRUCTIONS,
-                        text: &input.prompt,
-                    },
-                    input.effort,
-                    Some(DECISION_SCHEMA),
+                infer(
+                    turn,
+                    &input,
                     deadline.saturating_duration_since(Instant::now()),
                     &signal,
                 )
@@ -401,6 +451,56 @@ mod tests {
         Ok(serde_json::from_slice(
             &response.error_for_status()?.bytes().await?,
         )?)
+    }
+
+    #[tokio::test]
+    async fn external_responses_use_the_worker_profile_and_preserve_caller_tool_results()
+    -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let manager = Manager::new(data.path());
+        install_fixture(
+            &manager,
+            r#"#!/bin/sh
+input=$(/bin/cat)
+case "$input" in
+  *external-tool-result*) decision='{"type":"message","text":"Received the caller tool result."}' ;;
+  *) decision='{"type":"function","name":"Read","arguments":"{}"}' ;;
+esac
+printf '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":8,"output_tokens":3},"structured_output":%s}\n' "$decision"
+"#,
+        )?;
+        let owner = "owner".into();
+        let server = "server".into();
+        let account = WireValue::String(uuid::Uuid::new_v4().to_string().into());
+        let (_abort, signal) = Abort::new();
+        let model = "claude-code:sonnet";
+        let first = manager
+            .external_responses(
+                &owner,
+                &server,
+                &account,
+                model,
+                &json!({
+                    "model":"sonnet","input":"Read the fixture.",
+                    "tools":[{"type":"function","name":"Read","parameters":{"type":"object"}}]
+                }),
+                &signal,
+            )
+            .await?;
+        let first: Value = serde_json::from_str(&first.body)?;
+        assert_eq!(first["model"], model);
+        let call = &first["output"][0];
+        assert_eq!(call["name"], "Read");
+        let second = manager.external_responses(&owner, &server, &account, model, &json!({
+            "model":"sonnet","stream":true,"input":[
+                {"type":"message","role":"user","content":"Read the fixture."},
+                call, {"type":"function_call_output","call_id":call["call_id"],"output":"external-tool-result"}
+            ]
+        }), &signal).await?;
+        assert!(second.body.contains("Received the caller tool result."));
+        assert!(second.body.contains("event: response.completed"));
+        assert_eq!(second.usage.unwrap()["total_tokens"], 11);
+        Ok(())
     }
 
     #[tokio::test]

@@ -99,6 +99,25 @@ async function endpointSettings(method = "GET", suffix = "", body) {
   return response.json();
 }
 
+async function subscriptionSettings(change, expected = 200) {
+  const response = await fetch(
+    server.origin + "/api/settings/inference-subscriptions",
+    {
+      method: change ? "PATCH" : "GET",
+      headers: {
+        origin: "http://127.0.0.1:5173",
+        "content-type": "application/json",
+      },
+      body: change && JSON.stringify(change),
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  assert.equal(response.status, expected);
+  if (response.ok)
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  return response.json();
+}
+
 async function bearer(route, key, expected, options = {}) {
   const response = await fetch(server.origin + "/v1/" + route, {
     ...options,
@@ -521,6 +540,30 @@ try {
     { cwd: dir, env },
   );
   const ownerId = "00000000-0000-0000-0000-000000000001";
+  assert.deepEqual(await subscriptionSettings(), {
+    chatgpt: false,
+    claudeCode: false,
+  });
+  await subscriptionSettings(
+    { provider: "chatgpt", enabled: true, confirmed: false },
+    400,
+  );
+  assert.deepEqual(
+    await subscriptionSettings({
+      provider: "chatgpt",
+      enabled: true,
+      confirmed: true,
+    }),
+    { chatgpt: true, claudeCode: false },
+  );
+  assert.deepEqual(
+    await subscriptionSettings({
+      provider: "claude-code",
+      enabled: true,
+      confirmed: true,
+    }),
+    { chatgpt: true, claudeCode: true },
+  );
   const id = randomUUID();
   const publicKey = await publicKeyForPair(await generateHpkeKeyPair());
   await request(
@@ -600,6 +643,11 @@ try {
   const proxy = new URL(portable.url).origin;
   const workers = [await launchWorker(1, proxy), await launchWorker(2, proxy)];
   assert.notEqual(workers[0], workers[1]);
+  const chatgptCatalog = await request(
+    workers[0],
+    "/v1/cantrip/codex-models?chatgpt=true",
+  );
+  assert.deepEqual(await chatgptCatalog.json(), { models: [] });
   for (const [index, worker] of workers.entries()) {
     const list = await (await request(worker, "/v1/models")).json();
     assert.ok(list.data.some(({ id }) => id === "compatible:fixture"));
@@ -1193,6 +1241,18 @@ try {
     { cwd: dir, env },
   );
   assert.equal((await endpointSettings()).enabled, true);
+  assert.deepEqual(await subscriptionSettings(), {
+    chatgpt: true,
+    claudeCode: true,
+  });
+  assert.deepEqual(
+    await subscriptionSettings({
+      provider: "chatgpt",
+      enabled: false,
+      confirmed: false,
+    }),
+    { chatgpt: false, claudeCode: true },
+  );
   assert.ok(
     newKey === (await endpointSettings("GET", "/key")).apiKey,
     "Server restart must preserve the key",
@@ -1220,6 +1280,7 @@ try {
       deepSeekHarness: Boolean(executables["deepseek-harness"]),
       claudeCode: Boolean(executables["claude-code"]),
       hostedKeyLifecycle: true,
+      subscriptionConsentLifecycle: true,
       remoteTlsEnforced: true,
       remoteOpenCode: Boolean(executables["remote-opencode"]),
     }),

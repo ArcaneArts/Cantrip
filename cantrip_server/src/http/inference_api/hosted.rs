@@ -3,7 +3,7 @@ use super::dispatch;
 use crate::{
     auth::service::AuthService,
     http::middleware::{self, Context},
-    settings::repository::SettingsRepository,
+    settings::{inference_api::Subscription, repository::SettingsRepository},
 };
 use axum::{
     Extension, Json, Router,
@@ -13,7 +13,8 @@ use axum::{
     routing::{get, post},
 };
 use cantrip_inference_api::{
-    CODEX_CATALOG_PATH, Catalog, Error, HOP_HEADER, Operation, anthropic, codex_catalog, parse_http,
+    CODEX_CATALOG_PATH, Catalog, CodexCatalogQuery, Error, HOP_HEADER, Operation, anthropic,
+    codex_catalog, parse_http,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,6 +25,7 @@ const CHAT: &str = "/v1/chat/completions";
 const RESPONSES: &str = "/v1/responses";
 const SETTINGS: &str = "/api/settings/inference-endpoint";
 const KEY: &str = "/api/settings/inference-endpoint/key";
+const SUBSCRIPTIONS: &str = "/api/settings/inference-subscriptions";
 
 pub(in crate::http) fn is_public_route(path: &str) -> bool {
     anthropic::is_route(path)
@@ -34,7 +36,7 @@ pub(in crate::http) fn is_public_route(path: &str) -> bool {
 }
 
 pub(in crate::http) fn requires_secure_transport(path: &str) -> bool {
-    is_public_route(path) || matches!(path, SETTINGS | KEY)
+    is_public_route(path) || matches!(path, SETTINGS | KEY | SUBSCRIPTIONS)
 }
 
 fn unauthorized() -> Error {
@@ -139,11 +141,13 @@ async fn catalog(
 
 async fn codex_models(
     State(service): State<Arc<AuthService>>,
+    Query(query): Query<CodexCatalogQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let owner = authenticate(&service, &headers).await?;
     Ok(reply(codex_catalog(
         &dispatch::catalog(&service, &owner).await?,
+        query,
     )))
 }
 
@@ -224,6 +228,44 @@ async fn status(
     Ok(settings(enabled))
 }
 
+async fn subscriptions(
+    State(service): State<Arc<AuthService>>,
+    Extension(context): Extension<Arc<Context>>,
+) -> Result<Response, Error> {
+    let owner = settings_owner(&context)?;
+    let settings = SettingsRepository::new(service.repository.database.clone())
+        .inference_subscriptions(owner)
+        .await
+        .map_err(|_| control_error())?;
+    Ok(reply(json!(settings)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionChange {
+    provider: Subscription,
+    enabled: bool,
+    confirmed: bool,
+}
+
+async fn set_subscription(
+    State(service): State<Arc<AuthService>>,
+    Extension(context): Extension<Arc<Context>>,
+    Json(input): Json<SubscriptionChange>,
+) -> Result<Response, Error> {
+    let owner = settings_owner(&context)?;
+    if input.enabled && !input.confirmed {
+        return Err(Error::invalid(
+            "Confirm the provider terms notice to enable subscription inference.",
+        ));
+    }
+    let settings = SettingsRepository::new(service.repository.database.clone())
+        .set_inference_subscription(owner, input.provider, input.enabled)
+        .await
+        .map_err(|_| control_error())?;
+    Ok(reply(json!(settings)))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Toggle {
@@ -293,5 +335,6 @@ pub(super) fn routes() -> Router<Arc<AuthService>> {
         .route(CHAT, post(chat))
         .route(RESPONSES, post(responses))
         .route(SETTINGS, get(status).patch(toggle))
+        .route(SUBSCRIPTIONS, get(subscriptions).patch(set_subscription))
         .route(KEY, get(reveal).post(regenerate))
 }

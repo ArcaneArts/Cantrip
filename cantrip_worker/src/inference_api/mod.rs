@@ -2,6 +2,7 @@
 pub(crate) mod commands;
 mod health;
 mod responses_bridge;
+mod subscriptions;
 mod upstream;
 
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
     logging::Logs,
     metadata::{Abort, Guard},
     protected_secrets::open_runtime_provider,
+    provider_access::Access,
 };
 use axum::{
     body::Body,
@@ -41,6 +43,8 @@ pub(crate) struct Gateway {
     encryption: Arc<Service>,
     worker: Worker,
     client: reqwest::Client,
+    provider_access: Access,
+    claude_code: Arc<crate::claude_code::Manager>,
 }
 
 impl Gateway {
@@ -48,6 +52,8 @@ impl Gateway {
         config: Arc<Mutex<Config>>,
         encryption: Arc<Service>,
         worker: Worker,
+        provider_access: Access,
+        claude_code: Arc<crate::claude_code::Manager>,
     ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -59,6 +65,8 @@ impl Gateway {
             encryption,
             worker,
             client,
+            provider_access,
+            claude_code,
         })
     }
 
@@ -144,16 +152,7 @@ impl Gateway {
                 server.as_js_string().ok_or_else(Error::unavailable)?,
             )
             .map_err(|_| Error::unavailable())?;
-        let base = provider["baseUrl"]
-            .as_str()
-            .and_then(|url| normalize_base_url(url).ok())
-            .ok_or_else(Error::unavailable)?;
-        let family = provider_family(provider["kind"].as_str().unwrap_or(""), &base)
-            .ok_or_else(Error::missing_model)?;
         let native = route["modelName"].as_str().ok_or_else(Error::unavailable)?;
-        if Model::new(family, native).id != request.model {
-            return Err(Error::missing_model());
-        }
         let provider_id = provider["id"]
             .as_js_string()
             .ok_or_else(Error::unavailable)?
@@ -167,15 +166,28 @@ impl Gateway {
             }))
             .map_err(|_| Error::unavailable())?;
 
-        let call = upstream::Call::new(
-            &self.client,
-            &route,
-            request,
-            base,
-            native,
-            family,
-            provider["apiKey"].as_str(),
-        )?;
+        let kind = provider["kind"].as_str().unwrap_or("");
+        let call = if matches!(kind, "chatgpt" | "claude-code") {
+            subscriptions::Call::new(self, (&owner, &server), &route, request, native, kind)?
+        } else {
+            let base = provider["baseUrl"]
+                .as_str()
+                .and_then(|url| normalize_base_url(url).ok())
+                .ok_or_else(Error::unavailable)?;
+            let family = provider_family(kind, &base).ok_or_else(Error::missing_model)?;
+            if Model::new(family, native).id != request.model {
+                return Err(Error::missing_model());
+            }
+            subscriptions::Call::Http(Box::new(upstream::Call::new(
+                &self.client,
+                &route,
+                request,
+                base,
+                native,
+                family,
+                provider["apiKey"].as_str(),
+            )?))
+        };
         let (cancel, signal) = Abort::new();
         let cancel = CancelOnDrop(cancel);
         let source = Source::claimed(
@@ -189,12 +201,8 @@ impl Gateway {
         let (send, items) = mpsc::channel(8);
         let pending = manager.run_direct(admission, move |signal| {
             Box::pin(async move {
-                Guard::request(Some(signal))
-                    .run(async {
-                        call.relay(started, send, receipt)
-                            .await
-                            .map_err(anyhow::Error::from)
-                    })
+                Guard::request(Some(signal.clone()))
+                    .run(call.relay(started, send, receipt, signal))
                     .await
             })
         });

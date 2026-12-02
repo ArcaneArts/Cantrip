@@ -81,8 +81,40 @@ pub(super) async fn infer(
     if candidates.is_empty() {
         return Err(Error::missing_model());
     }
-    candidates.retain(|candidate| candidate.select_worker(&connected, origin).is_some());
+    let accepts_operation = |candidate: &Candidate| {
+        !matches!(
+            candidate.catalog.model.owned_by.as_str(),
+            "chatgpt" | "claude-code"
+        ) || candidate.catalog.protocols.contains(&request.operation)
+    };
+    if !candidates.iter().any(accepts_operation) {
+        return Err(Error::invalid(
+            "This subscription model uses the Responses API.",
+        ));
+    }
+    candidates.retain(|candidate| {
+        accepts_operation(candidate) && candidate.select_worker(&connected, origin).is_some()
+    });
     let repository = SettingsRepository::new(service.repository.database.clone());
+    if candidates
+        .first()
+        .is_some_and(|candidate| candidate.catalog.model.owned_by == "chatgpt")
+        && let Some(conversation) = request.body["prompt_cache_key"]
+            .as_str()
+            .filter(|key| !key.is_empty() && key.len() <= 1024)
+    {
+        let route = repository
+            .inference_chatgpt_conversation(&owner, &request.model, conversation, candidates)
+            .await
+            .map_err(|_| Error::unavailable())?
+            .ok_or_else(|| Error::from_code("subscription_account_unavailable"))?;
+        let worker = route
+            .select_worker(&connected, origin)
+            .ok_or_else(Error::unavailable)?;
+        return attempt(service, owner, worker.to_owned(), &request, route)
+            .await
+            .map_err(|failure| failure.error);
+    }
     // A single retry is reserved for an explicit upstream rejection before response output.
     let mut rejection = None;
     for _ in 0..2 {
@@ -114,6 +146,7 @@ pub(super) async fn infer(
                     .map_err(|_| Error::unavailable())?;
                 candidates.retain(|candidate| {
                     candidate.catalog.model.id == request.model
+                        && accepts_operation(candidate)
                         && candidate.select_worker(&connected, origin).is_some()
                 });
             }
@@ -351,6 +384,7 @@ fn usage_input(
     json!({
         "sourceKey":format!("inference-api:{operation}"),
         "modelRouteId":candidate.runtime["routeId"],
+        "providerAccountId":candidate.runtime["provider"]["accountId"],
         "workerId":worker,
         "executionAttemptId":operation,
         "attemptKind":"external-inference",

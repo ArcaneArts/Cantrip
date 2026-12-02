@@ -44,6 +44,9 @@ pub(crate) enum Command {
         /// Export ModelInfo JSON for Codex versions that require model_catalog_json.
         #[arg(long)]
         catalog: bool,
+        /// Export a ChatGPT subscription profile with native OpenAI compaction.
+        #[arg(long)]
+        chatgpt: bool,
     },
 }
 
@@ -123,7 +126,13 @@ pub(crate) fn run(command: Command, json_output: bool) -> Result<(), String> {
                 .map_err(|_| "The Messages endpoint URL is invalid.")?;
             return print_configuration(&formats::claude_code(&catalog, messages.as_str(), local));
         }
-        Command::Codex { endpoint, catalog } => return codex_setup(endpoint, catalog, json_output),
+        Command::Codex {
+            endpoint,
+            catalog,
+            chatgpt,
+        } => {
+            return codex_setup(endpoint, catalog, chatgpt, json_output);
+        }
     };
     let base = endpoint.base_url()?;
     let (catalog, local) = connect(&base)?;
@@ -178,12 +187,22 @@ fn print_configuration(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn codex_setup(endpoint: Endpoint, export_catalog: bool, json_output: bool) -> Result<(), String> {
+fn codex_setup(
+    endpoint: Endpoint,
+    export_catalog: bool,
+    chatgpt: bool,
+    json_output: bool,
+) -> Result<(), String> {
     let mut base = endpoint.base_url()?;
     if base.path() == "/v1/" {
         base.set_path("/v1");
     }
-    let (catalog, local) = fetch_catalog(&base, CODEX_CATALOG_PATH)?;
+    let path = if chatgpt {
+        format!("{CODEX_CATALOG_PATH}?chatgpt=true")
+    } else {
+        CODEX_CATALOG_PATH.to_owned()
+    };
+    let (catalog, local) = fetch_catalog(&base, &path)?;
     let catalog: Value = serde_json::from_slice(&catalog)
         .map_err(|_| "The endpoint did not return a Codex model catalog.")?;
     let models = catalog["models"]
@@ -198,11 +217,16 @@ fn codex_setup(endpoint: Endpoint, export_catalog: bool, json_output: bool) -> R
         return Ok(());
     }
     let catalog_url = base
-        .join(CODEX_CATALOG_PATH)
+        .join(&path)
         .map_err(|_| "The Codex model catalog URL is invalid.")?;
+    let (profile, name, compaction) = if chatgpt {
+        ("cantrip-chatgpt", "Cantrip ChatGPT", "v2")
+    } else {
+        ("cantrip", "Cantrip", "unsupported")
+    };
     let mut config = format!(
-        "[model_providers.cantrip]
-name = \"Cantrip\"
+        "[model_providers.{profile}]
+name = {name:?}
 base_url = {:?}
 model_catalog_url = {:?}
 wire_api = \"responses\"
@@ -223,20 +247,18 @@ requires_openai_auth = false
 "
         ));
     }
-    config.push_str(concat!(
+    config.push_str(&format!(
         "
-[model_providers.cantrip.capabilities]
-remote_compaction = \"unsupported\"
-",
-        "
-[profiles.cantrip]
-model_provider = \"cantrip\"
+[model_providers.{profile}.capabilities]
+remote_compaction = {compaction:?}
+
+[profiles.{profile}]
+model_provider = {profile:?}
 web_search = \"disabled\"
-",
-        "
-[profiles.cantrip.features]
+
+[profiles.{profile}.features]
 api_key_model_discovery = true
-",
+"
     ));
     if json_output {
         println!(
