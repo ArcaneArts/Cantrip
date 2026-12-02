@@ -184,6 +184,13 @@ pub fn safe_endpoint(message: &JsString) -> JsString {
         "The connection was refused."
     } else if test(&text, expression!(r"enotfound|eai_again|dns", "")) {
         "The endpoint hostname could not be resolved."
+    } else if status == Some("504")
+        && test(
+            &text,
+            expression!(r"claude code (?:inference|gateway) timed out\.", ""),
+        )
+    {
+        "Cantrip's Claude Code gateway timed out."
     } else if test(&text, expression!(r"timed?\s*out|timeout", "")) {
         "The inference request timed out."
     } else if test(&text, expression!(r"certificate|tls|ssl", "")) {
@@ -235,5 +242,21 @@ pub fn safe_payload(value: &Value, depth: usize) -> Value {
             }))
         }
         value => value.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_endpoint;
+
+    #[test]
+    fn identifies_local_claude_timeout_without_exposing_the_endpoint() {
+        let failure = "unexpected status 504 Gateway Timeout: Claude Code inference timed out., url: http://127.0.0.1/capability/responses".into();
+        let safe = safe_endpoint(&failure);
+        assert_eq!(
+            safe.as_str(),
+            Some("Cantrip's Claude Code gateway timed out. HTTP 504.")
+        );
+        assert_eq!(safe_endpoint(&safe), safe);
     }
 }

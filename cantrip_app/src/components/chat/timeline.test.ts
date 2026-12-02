@@ -243,6 +243,53 @@ describe("chat activity timeline", () => {
     );
   });
 
+  it("uses the resumed goal turn's own timing after a long idle gap", () => {
+    const startedAt = "2026-08-07T13:00:00.000Z";
+    const endedAt = "2026-08-07T13:02:30.000Z";
+    const timeline = buildChatTimeline([
+      message("user", "user", "2026-08-07T12:00:00.000Z", [
+        { type: "text", text: "Goal", correlation: turnCorrelation("initial") },
+      ]),
+      message("command", "assistant", startedAt, [
+        {
+          type: "activity",
+          activity: {
+            type: "command",
+            id: "command",
+            command: "pwd",
+            cwd: ".",
+            status: "completed",
+            exitCode: 0,
+            output: null,
+            correlation: turnCorrelation("resumed"),
+          },
+        },
+      ]),
+      message("summary", "assistant", endedAt, [
+        {
+          type: "activity",
+          activity: {
+            type: "turnSummary",
+            id: "summary",
+            status: "failed",
+            startedAt: Date.parse(startedAt) / 1_000,
+            completedAt: Date.parse(endedAt) / 1_000,
+            durationMs: 150_000,
+            correlation: turnCorrelation("resumed"),
+          },
+        },
+      ]),
+    ]);
+
+    expect(timeline[1]).toMatchObject({
+      type: "activityGroup",
+      kind: "turn",
+      turnId: "resumed",
+      startedAt,
+      endedAt,
+    });
+  });
+
   it("does not revive an unfinished old command after a newer prompt", () => {
     const timeline = buildChatTimeline([
       message("old-command", "assistant", "2026-08-07T12:00:00.000Z", [

@@ -29,7 +29,9 @@ use tokio::{
 };
 
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
-const RESPONSE_TIME: Duration = Duration::from_secs(150);
+const EXTERNAL_RESPONSE_TIME: Duration = Duration::from_secs(150);
+// Claude Code returns the structured decision only when its subprocess exits.
+const MANAGED_RESPONSE_TIME: Duration = Duration::from_secs(5 * 60);
 const CONTINUATION_LIFETIME: Duration = Duration::from_secs(30 * 60);
 const TURN_LIMIT: usize = 128;
 
@@ -57,7 +59,8 @@ impl Manager {
             cantrip_inference_api::Error::from_code("unsupported_inference_operation")
         })?;
         let turn = self.turn(owner, server, account, signal).await?;
-        let mut output = input.reply(infer(&turn, &input, RESPONSE_TIME, signal).await?)?;
+        let mut output =
+            input.reply(infer(&turn, &input, EXTERNAL_RESPONSE_TIME, signal).await?)?;
         output.response["model"] = json!(public_model);
         let usage = output
             .response
@@ -378,7 +381,7 @@ impl Service {
                 );
             }
             let turn = pending.lease.as_ref().unwrap();
-            let deadline = Instant::now() + RESPONSE_TIME;
+            let deadline = Instant::now() + MANAGED_RESPONSE_TIME;
             let attempt = || {
                 infer(
                     turn,

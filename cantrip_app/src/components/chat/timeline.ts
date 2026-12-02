@@ -521,7 +521,9 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
     const turnSummary = [...grouped]
       .reverse()
       .find(
-        (activity) =>
+        (
+          activity,
+        ): activity is Extract<AgentActivity, { type: "turnSummary" }> =>
           activity.type === "turnSummary" && activity.status !== "running",
       );
     const terminalStatus = terminalActivityStatus(terminal, turnSummary);
@@ -580,11 +582,23 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
       const visible = visibleWorkMessage(groupedMessage, terminalStatus);
       return visible ? [visible] : [];
     });
-    const endedAt = terminalMessage(followingMessage)
-      ? followingMessage!.createdAt
-      : turnSummary?.type === "turnSummary" && turnSummary.completedAt !== null
-        ? new Date(turnSummary.completedAt * 1_000).toISOString()
-        : null;
+    const nativeStartedAtMs =
+      turnSummary?.startedAtMs ??
+      (turnSummary?.startedAt == null ? null : turnSummary.startedAt * 1_000);
+    const nativeEndedAtMs =
+      turnSummary?.completedAtMs ??
+      (turnSummary?.completedAt == null
+        ? null
+        : turnSummary.completedAt * 1_000);
+    const nativeStartedAt =
+      nativeStartedAtMs === null
+        ? null
+        : new Date(nativeStartedAtMs).toISOString();
+    const nativeEndedAt =
+      nativeEndedAtMs === null ? null : new Date(nativeEndedAtMs).toISOString();
+    const endedAt =
+      nativeEndedAt ??
+      (terminalMessage(followingMessage) ? followingMessage!.createdAt : null);
     const identity = resolveChatTurnIdentity({
       messages,
       startIndex: index,
@@ -598,6 +612,12 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
         metadata,
       );
       if (previousActivityEntry) {
+        if (previousActivityEntry.kind === "turn") {
+          previousActivityEntry.startedAt =
+            nativeStartedAt ?? previousActivityEntry.startedAt;
+          previousActivityEntry.endedAt =
+            nativeEndedAt ?? previousActivityEntry.endedAt;
+        }
         const trailingIdentity = resolveChatTurnIdentity({
           messages,
           startIndex: index,
@@ -622,9 +642,10 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
           const trailingEntries = projectWorkEntries({
             anchorSequence: trailingTerminal.message.sequence,
             displayedMessages,
-            endedAt: trailingTerminal.message.createdAt,
+            endedAt: nativeEndedAt ?? trailingTerminal.message.createdAt,
             identity,
             startedAt:
+              nativeStartedAt ??
               precedingTurnAnchor(messages, index)?.createdAt ??
               trailingTerminal.message.createdAt,
           });
@@ -651,7 +672,7 @@ function buildAgentChatTimeline(messages: ChatMessage[]): ChatTimelineEntry[] {
           displayedMessages,
           endedAt,
           identity,
-          startedAt: precedingTurnStart(messages, index),
+          startedAt: nativeStartedAt ?? precedingTurnStart(messages, index),
         }),
       );
     }
