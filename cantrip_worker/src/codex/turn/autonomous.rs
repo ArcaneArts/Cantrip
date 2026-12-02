@@ -312,19 +312,31 @@ impl Autonomous {
                     Err(error) => Err(error),
                 };
                 owner.active.set(Phase::Running { runtime: runtime.clone(), thread: thread.clone(), turn: turn.clone() });
+                let (notify_started, started) = tokio::sync::oneshot::channel();
                 let acceptance = async {
-                    let result = match allowed {
-                        Ok(ref result) => receipt.admitted_goal(result).await,
-                        Err(_) => receipt.uncertain().await,
-                    };
-                    binding.published(result.is_ok());
-                    result
+                    let result: Result<bool> = async {
+                        // Resolving the producer authorizes execution. Core can
+                        // still decline the attempt before it starts the turn.
+                        if allowed.is_err() {
+                            receipt.uncertain().await?;
+                        }
+                        if started.await.is_err() {
+                            return Ok(false);
+                        }
+                        match &allowed {
+                            Ok(result) => receipt.applied(result, Some(turn)).await?,
+                            Err(_) => receipt.observed(turn, None).await?,
+                        }
+                        Ok(true)
+                    }.await;
+                    binding.published(matches!(result, Ok(true)));
+                    result.map(|_| ())
                 };
                 let terminal = async {
                     let collecting = async {
                         tokio::select! {
                             biased;
-                            result = output::collect(&mut events, &transport, thread, turn, &emit) => result.map(Some),
+                            result = output::collect_goal(&mut events, &transport, thread, turn, &emit, notify_started) => result.map(Some),
                             declined = attempt.declined() => declined.map(|()| None),
                         }
                     };

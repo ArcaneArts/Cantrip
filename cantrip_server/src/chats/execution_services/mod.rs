@@ -172,6 +172,8 @@ impl Service {
                             &event["projectId"],
                             Some(&event["context"]),
                         );
+                    } else if event["resource"] == "chat-queue" {
+                        live.publish_invalidation(owner, chat, "chat-queue", None);
                     } else {
                         live.publish_invalidation(owner, chat, "chat", None);
                     }

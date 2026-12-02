@@ -239,6 +239,62 @@ pub(super) async fn collect_restored(
     saved: &Value,
     task_summary: bool,
 ) -> Result<Settled> {
+    collect_frames(
+        events,
+        signal,
+        thread,
+        turn,
+        emit,
+        Collection {
+            saved,
+            task_summary,
+            started: None,
+        },
+    )
+    .await
+}
+
+pub(super) async fn collect_goal(
+    events: &mut Events,
+    signal: &Signal,
+    thread: &JsString,
+    turn: &JsString,
+    emit: &Emit,
+    started: oneshot::Sender<()>,
+) -> Result<Settled> {
+    collect_frames(
+        events,
+        signal,
+        thread,
+        turn,
+        emit,
+        Collection {
+            saved: &Value::Null,
+            task_summary: false,
+            started: Some(started),
+        },
+    )
+    .await
+}
+
+struct Collection<'a> {
+    saved: &'a Value,
+    task_summary: bool,
+    started: Option<oneshot::Sender<()>>,
+}
+
+async fn collect_frames(
+    events: &mut Events,
+    signal: &Signal,
+    thread: &JsString,
+    turn: &JsString,
+    emit: &Emit,
+    Collection {
+        saved,
+        task_summary,
+        mut started,
+    }: Collection<'_>,
+) -> Result<Settled> {
     let restored = &saved["streamingAgentMessage"];
     let mut message = restored["id"].as_js_string().map(|id| {
         let text = restored["text"]
@@ -311,8 +367,15 @@ pub(super) async fn collect_restored(
             continue;
         }
         match method {
-            "turn/started" if task_summary => {
-                publisher.summary(&params["turn"], "running", method);
+            "turn/started" => {
+                if params["threadId"].as_js_string() == Some(thread)
+                    && let Some(started) = started.take()
+                {
+                    let _ = started.send(());
+                }
+                if task_summary {
+                    publisher.summary(&params["turn"], "running", method);
+                }
             }
             "item/agentMessage/delta" => {
                 let (Some(id), Some(part)) = (

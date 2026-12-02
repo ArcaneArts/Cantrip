@@ -69,6 +69,11 @@ impl ReceiptService {
         }
         self.notices.notify(chat);
         let complete = truthy(input.get("executionComplete"));
+        if !complete && receipt["status"] == "applied" && truthy(input.get("reconciliation")) {
+            (self.publish)(
+                json!({"type":"invalidation","ownerId":owner,"chatId":receipt["chatId"],"resource":"chat-queue"}),
+            );
+        }
         let wakes = (complete && !truthy(input.get("deferred")))
             || (receipt["status"] == "applied"
                 && matches!(

@@ -608,10 +608,6 @@ impl<'a> Receipt<'a> {
         &self.operation
     }
 
-    pub async fn admitted_goal(&self, result: &Value) -> Result<()> {
-        self.report("uncertain", Some(result), None, None).await
-    }
-
     pub async fn not_started(&self) -> Result<()> {
         self.reject_start(
             &json!({"code":-32000,"message":"The native attempt was not dispatched."}),
