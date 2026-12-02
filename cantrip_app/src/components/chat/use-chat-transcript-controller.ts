@@ -348,8 +348,7 @@ export function useChatTranscriptController({
   const [selectedGithubReferences, setSelectedGithubReferences] = useState<
     GithubReference[]
   >([]);
-  const [composerCaret, setComposerCaret] = useState(0);
-  const [composerScrollTop, setComposerScrollTop] = useState(0);
+  const [composerCaret, setComposerCaret] = useState<number | null>(0);
   const [draftAttachments, setDraftAttachments] = useState<
     ComposerAttachmentState[]
   >(() =>
@@ -442,9 +441,9 @@ export function useChatTranscriptController({
         },
         nativeModeIntent,
         composerSelection: {
-          start: textarea?.selectionStart ?? composerCaret,
-          end: textarea?.selectionEnd ?? composerCaret,
-          scrollTop: Math.max(0, textarea?.scrollTop ?? composerScrollTop),
+          start: textarea?.selectionStart ?? composerCaret ?? 0,
+          end: textarea?.selectionEnd ?? composerCaret ?? 0,
+          scrollTop: Math.max(0, textarea?.scrollTop ?? 0),
         },
         transcript: {
           ...captureScrollState(),
@@ -499,8 +498,8 @@ export function useChatTranscriptController({
           setInspectWidth(state.inspectWidth);
         if (state.inspectOpen !== undefined)
           onInspectOpenChange(state.inspectOpen);
-        setComposerCaret(state.composerSelection.end);
-        setComposerScrollTop(state.composerSelection.scrollTop);
+        const { start, end } = state.composerSelection;
+        setComposerCaret(start === end ? start : null);
       });
       signal.throwIfAborted();
       const textarea = composerRef.current;
@@ -1034,7 +1033,7 @@ export function useChatTranscriptController({
   }, [composerDraftPersistence, stagePersistedComposerDraft]);
   const githubMention = useMemo(
     () =>
-      capabilities.projectReferences
+      capabilities.projectReferences && composerCaret !== null
         ? activeGithubMention(draft, composerCaret)
         : null,
     [capabilities.projectReferences, composerCaret, draft],
@@ -1157,10 +1156,13 @@ export function useChatTranscriptController({
     slashQuery,
   ]);
   const slashMenuOpen =
-    !slashMenuDismissed && slashQuery !== null && slashSuggestions.length > 0;
+    !slashMenuDismissed &&
+    composerCaret !== null &&
+    slashQuery !== null &&
+    slashSuggestions.length > 0;
   const skillMention = useMemo(
     () =>
-      capabilities.skillPicker
+      capabilities.skillPicker && composerCaret !== null
         ? activeSkillMention(draft, composerCaret)
         : null,
     [capabilities.skillPicker, composerCaret, draft],
@@ -1189,13 +1191,17 @@ export function useChatTranscriptController({
     !githubMenuDismissed &&
     githubMention !== null &&
     githubSuggestions.length > 0;
-  const highlightedDraft = useMemo(
-    () =>
-      capabilities.skillPicker
-        ? skillMentionSegments(draft, skills.data ?? [])
-        : [{ text: draft, skill: null }],
-    [capabilities.skillPicker, draft, skills.data],
-  );
+  const highlightedDraft = useMemo(() => {
+    if (
+      !capabilities.skillPicker ||
+      !skills.data?.length ||
+      !draft.includes("$")
+    ) {
+      return null;
+    }
+    const segments = skillMentionSegments(draft, skills.data);
+    return segments.some(({ skill }) => skill) ? segments : null;
+  }, [capabilities.skillPicker, draft, skills.data]);
   const latestAssistantText = useMemo(
     () =>
       [...agentProjection.rootMessages]
@@ -2164,7 +2170,6 @@ export function useChatTranscriptController({
     composerNotice,
     composerReasoningEffort,
     composerRef,
-    composerScrollTop,
     copiedMessageId,
     copyResponse,
     currentModelConfiguration,
@@ -2251,7 +2256,6 @@ export function useChatTranscriptController({
     setComposerMode,
     changeComposerMode,
     setComposerReasoningEffort,
-    setComposerScrollTop,
     setDraft,
     setDraftAttachments,
     setDraggingFiles,
